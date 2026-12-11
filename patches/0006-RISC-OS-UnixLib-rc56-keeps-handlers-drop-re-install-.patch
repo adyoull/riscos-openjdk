@@ -1,7 +1,7 @@
 From b79e117d6a91f4e1b088e5c441ae6413f950c882 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 15:04:36 +0000
-Subject: [PATCH 06/15] RISC OS: UnixLib rc56 keeps handlers (drop re-install);
+Subject: [PATCH 06/20] RISC OS: UnixLib rc56 keeps handlers (drop re-install);
  RISCOS_JAVA_DEBUG signal trace
 
 ---

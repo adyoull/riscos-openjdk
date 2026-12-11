@@ -1,7 +1,7 @@
 From 91a5d9d5f6aaad74a7d7cf3d84f4da41df3e1426 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 16:00:46 +0000
-Subject: [PATCH 08/15] RISC OS: MWC support - Java$MWC opt-in, MWC-aware
+Subject: [PATCH 08/20] RISC OS: MWC support - Java$MWC opt-in, MWC-aware
  processor count, fault-free C1 polls and not-entrant entry
 
 - launcher: Java$MWC (not 0) calls pthread_mwc_default_np(1) before the

@@ -1,7 +1,7 @@
 From fbcbcd2da76fb3b96ed90c268b24174a9c495af5 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 15:25:47 +0000
-Subject: [PATCH 07/15] RISC OS: explicit null checks (page 0 is readable)
+Subject: [PATCH 07/20] RISC OS: explicit null checks (page 0 is readable)
 
 MacroAssembler::riscos_null_trap: cmp reg,#0 ; ldreq tmp,[reg,#-4] faults at
 0xFFFFFFFC only when reg is null. Used by MacroAssembler::null_check, the

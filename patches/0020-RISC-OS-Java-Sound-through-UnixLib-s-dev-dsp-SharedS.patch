@@ -1,0 +1,553 @@
+From 19426494ca0d57176b1b2a28db191b7d7b454808 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 22:34:02 +0000
+Subject: [PATCH 20/20] RISC OS: Java Sound through UnixLib's /dev/dsp
+ (SharedSoundBuffer) and /dev/midi
+
+PLATFORM_API_RISCOS_OSS.c in place of ALSA: one playback device, 8/16-bit
+PCM and u-law, mono or stereo, any rate; MIDI out to MIDISynth or the MIDI
+module. No capture, ports or MIDI in. libjsound gets DEF_STATIC_JNI_OnLoad
+(the static JDK can't load it otherwise) and no -lasound on RISC OS.
+
+---
+ make/modules/java.desktop/Lib.gmk             |  32 +-
+ .../libjsound/PLATFORM_API_RISCOS_OSS.c       | 463 ++++++++++++++++++
+ 2 files changed, 491 insertions(+), 4 deletions(-)
+ create mode 100644 src/java.desktop/linux/native/libjsound/PLATFORM_API_RISCOS_OSS.c
+
+diff --git a/make/modules/java.desktop/Lib.gmk b/make/modules/java.desktop/Lib.gmk
+index 3f5d16f58..8d82da979 100644
+--- a/make/modules/java.desktop/Lib.gmk
++++ b/make/modules/java.desktop/Lib.gmk
+@@ -37,9 +37,7 @@ $(call FillFindCache, $(wildcard $(TOPDIR)/src/java.desktop/*/native))
+ include lib/AwtLibraries.gmk
+ include lib/ClientLibraries.gmk
+ 
+-# RISC OS (arm-riscos-gnueabihf): no ALSA, so no libjsound; Java Sound then
+-# reports no devices.
+-ifeq ($(call isTargetOs, aix)$(findstring riscos, $(CC)), false)
++ifeq ($(call isTargetOs, aix), false)
+   ##############################################################################
+   # Build libjsound
+   ##############################################################################
+@@ -53,6 +51,31 @@ ifeq ($(call isTargetOs, aix)$(findstring riscos, $(CC)), false)
+       -DUSE_PLATFORM_MIDI_IN=TRUE \
+       #
+ 
++  # RISC OS (arm-riscos-gnueabihf): no ALSA. PLATFORM_API_RISCOS_OSS.c plays
++  # through UnixLib's /dev/dsp (SharedSoundBuffer) and /dev/midi (MIDISynth);
++  # no capture, mixer ports or MIDI in.
++  LIBJSOUND_EXCLUDE_FILES :=
++  LIBJSOUND_LIBS_LINUX := $(ALSA_LIBS)
++  ifneq ($(findstring riscos, $(CC)), )
++    LIBJSOUND_LIBS_LINUX :=
++    LIBJSOUND_CFLAGS := \
++        -DX_PLATFORM=X_LINUX \
++        -DUSE_PORTS=FALSE \
++        -DUSE_DAUDIO=TRUE \
++        -DUSE_PLATFORM_MIDI_OUT=TRUE \
++        -DUSE_PLATFORM_MIDI_IN=FALSE \
++        #
++    LIBJSOUND_EXCLUDE_FILES := \
++        PLATFORM_API_LinuxOS_ALSA_CommonUtils.c \
++        PLATFORM_API_LinuxOS_ALSA_MidiIn.c \
++        PLATFORM_API_LinuxOS_ALSA_MidiOut.c \
++        PLATFORM_API_LinuxOS_ALSA_MidiUtils.c \
++        PLATFORM_API_LinuxOS_ALSA_PCM.c \
++        PLATFORM_API_LinuxOS_ALSA_PCMUtils.c \
++        PLATFORM_API_LinuxOS_ALSA_Ports.c \
++        #
++  endif
++
+   LIBJSOUND_LINK_TYPE := C
+   ifeq ($(call isTargetOs, macosx), true)
+     LIBJSOUND_LINK_TYPE := C++
+@@ -60,6 +83,7 @@ ifeq ($(call isTargetOs, aix)$(findstring riscos, $(CC)), false)
+ 
+   $(eval $(call SetupJdkLibrary, BUILD_LIBJSOUND, \
+       NAME := jsound, \
++      EXCLUDE_FILES := $(LIBJSOUND_EXCLUDE_FILES), \
+       LINK_TYPE := $(LIBJSOUND_LINK_TYPE), \
+       OPTIMIZATION := LOW, \
+       EXTRA_HEADER_DIRS := java.base:libjava, \
+@@ -70,7 +94,7 @@ ifeq ($(call isTargetOs, aix)$(findstring riscos, $(CC)), false)
+       DISABLED_WARNINGS_clang_PLATFORM_API_MacOSX_MidiUtils.c := \
+           unused-but-set-variable, \
+       DISABLED_WARNINGS_clang_DirectAudioDevice.c := unused-function, \
+-      LIBS_linux := $(ALSA_LIBS), \
++      LIBS_linux := $(LIBJSOUND_LIBS_LINUX), \
+       LIBS_macosx := \
+           -framework AudioToolbox \
+           -framework AudioUnit \
+diff --git a/src/java.desktop/linux/native/libjsound/PLATFORM_API_RISCOS_OSS.c b/src/java.desktop/linux/native/libjsound/PLATFORM_API_RISCOS_OSS.c
+new file mode 100644
+index 000000000..6dc5e49b6
+--- /dev/null
++++ b/src/java.desktop/linux/native/libjsound/PLATFORM_API_RISCOS_OSS.c
+@@ -0,0 +1,463 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++/*
++ * Java Sound for RISC OS (the OpenJDK RISC OS port), in place of ALSA.
++ *
++ * Playback goes to UnixLib's /dev/dsp (OSS), which plays through
++ * SharedSoundBuffer (mixed with other programs, any rate resampled) when
++ * SharedSound, StreamManager and SharedSoundBuffer are loaded, else
++ * DigitalRenderer. MIDI out goes to UnixLib's /dev/midi: the MIDISynth
++ * module, else the MIDI module. There's no capture, no mixer ports and no
++ * MIDI in (UnixLib has none).
++ *
++ * One playback device, "RISC OS sound". Its lines are SourceDataLines
++ * (and so Clips, through Java's DirectClip): 16-bit or 8-bit PCM, mono or
++ * stereo, at the usual rates.
++ */
++
++#ifdef __riscos__
++
++#include <errno.h>
++#include <fcntl.h>
++#include <pthread.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <sys/soundcard.h>
++#include <sys/time.h>
++#include <unistd.h>
++
++#include "DirectAudio.h"
++#include "PlatformMidi.h"
++#include "Ports.h"
++#include "jni_util.h"
++
++/* The static JDK finds a library by its JNI_OnLoad_<name>; libjsound has
++ * none upstream, so Java Sound couldn't load in a static build. */
++DEF_STATIC_JNI_OnLoad
++
++/* ------------------------------------------------------------------ */
++/* Direct audio                                                        */
++/* ------------------------------------------------------------------ */
++
++#if USE_DAUDIO == TRUE
++
++typedef struct {
++    int fd;
++    int frameSize;
++    int bufferSize;          /* bytes Java may have queued in the device */
++    INT64 written;           /* bytes written since open or flush */
++    int started;
++} RiscosLine;
++
++static int dsp_available(void) {
++    /* Opening and closing checks that a backend (SharedSoundBuffer or
++     * DigitalRenderer) is there; UnixLib keeps the device per program. */
++    int fd = open("/dev/dsp", O_WRONLY | O_NONBLOCK);
++    if (fd < 0) {
++        return 0;
++    }
++    close(fd);
++    return 1;
++}
++
++INT32 DAUDIO_GetDirectAudioDeviceCount() {
++    return dsp_available() ? 1 : 0;
++}
++
++INT32 DAUDIO_GetDirectAudioDeviceDescription(INT32 mixerIndex,
++                                             DirectAudioDeviceDescription* d) {
++    if (mixerIndex != 0) {
++        return FALSE;
++    }
++    d->deviceID = 0;
++    d->maxSimulLines = 1;
++    strncpy(d->name, "RISC OS sound", DAUDIO_STRING_LENGTH);
++    strncpy(d->vendor, "RISC OS (UnixLib /dev/dsp)", DAUDIO_STRING_LENGTH);
++    strncpy(d->description,
++            "SharedSoundBuffer, or DigitalRenderer when it isn't loaded",
++            DAUDIO_STRING_LENGTH);
++    strncpy(d->version, "1.0", DAUDIO_STRING_LENGTH);
++    return TRUE;
++}
++
++void DAUDIO_GetFormats(INT32 mixerIndex, INT32 deviceID, int isSource, void* creator) {
++    static const int channels[] = { 1, 2 };
++    int c;
++    if (!isSource) {
++        return;              /* no capture */
++    }
++    for (c = 0; c < 2; c++) {
++        int ch = channels[c];
++        /* -1: any rate (UnixLib/SharedSoundBuffer resample 4000-96000 Hz) */
++        DAUDIO_AddAudioFormat(creator, 16, 2 * ch, ch, -1, DAUDIO_PCM, TRUE, FALSE);
++        DAUDIO_AddAudioFormat(creator, 16, 2 * ch, ch, -1, DAUDIO_PCM, TRUE, TRUE);
++        DAUDIO_AddAudioFormat(creator, 8, ch, ch, -1, DAUDIO_PCM, TRUE, FALSE);
++        DAUDIO_AddAudioFormat(creator, 8, ch, ch, -1, DAUDIO_PCM, FALSE, FALSE);
++        DAUDIO_AddAudioFormat(creator, 8, ch, ch, -1, DAUDIO_ULAW, FALSE, FALSE);
++    }
++}
++
++void* DAUDIO_Open(INT32 mixerIndex, INT32 deviceID, int isSource,
++                  int encoding, float sampleRate, int sampleSizeInBits,
++                  int frameSize, int channels,
++                  int isSigned, int isBigEndian, int bufferSizeInBytes) {
++    RiscosLine* line;
++    int fmt, ch = channels, rate = (int) (sampleRate + 0.5f), frags, frag_bytes, shift;
++
++    if (!isSource || mixerIndex != 0 || channels < 1 || channels > 2) {
++        return NULL;
++    }
++    if (encoding == DAUDIO_ULAW) {
++        fmt = AFMT_MU_LAW;
++    } else if (encoding != DAUDIO_PCM) {
++        return NULL;
++    } else if (sampleSizeInBits == 16) {
++        fmt = isBigEndian ? AFMT_S16_BE : AFMT_S16_LE;
++    } else if (sampleSizeInBits == 8) {
++        fmt = isSigned ? AFMT_S8 : AFMT_U8;
++    } else {
++        return NULL;
++    }
++
++    line = (RiscosLine*) calloc(1, sizeof(RiscosLine));
++    if (line == NULL) {
++        return NULL;
++    }
++    line->fd = open("/dev/dsp", O_WRONLY | O_NONBLOCK);
++    if (line->fd < 0) {
++        free(line);
++        return NULL;
++    }
++    line->frameSize = frameSize;
++
++    /* Fragments: Java's buffer in 4 to 16 of them, each a power of two of
++     * 256 to 8192 bytes (UnixLib then bounds the total to 20 ms - 2 s). */
++    if (bufferSizeInBytes <= 0) {
++        bufferSizeInBytes = (int) (sampleRate * frameSize / 4);   /* 250 ms */
++    }
++    frag_bytes = bufferSizeInBytes / 8;
++    for (shift = 8; shift < 13 && (1 << (shift + 1)) <= frag_bytes; shift++) { }
++    frags = bufferSizeInBytes >> shift;
++    if (frags < 4) frags = 4;
++    if (frags > 16) frags = 16;
++    frags = (frags << 16) | shift;
++    ioctl(line->fd, SNDCTL_DSP_SETFRAGMENT, &frags);
++
++    if (ioctl(line->fd, SNDCTL_DSP_SETFMT, &fmt) < 0
++        || ioctl(line->fd, SNDCTL_DSP_CHANNELS, &ch) < 0 || ch != channels
++        || ioctl(line->fd, SNDCTL_DSP_SPEED, &rate) < 0) {
++        close(line->fd);
++        free(line);
++        return NULL;
++    }
++    {
++        audio_buf_info info;
++        if (ioctl(line->fd, SNDCTL_DSP_GETOSPACE, &info) == 0
++            && info.fragstotal > 0 && info.fragsize > 0) {
++            line->bufferSize = info.fragstotal * info.fragsize;
++        } else {
++            line->bufferSize = bufferSizeInBytes;
++        }
++    }
++    line->bufferSize -= line->bufferSize % frameSize;
++    return line;
++}
++
++int DAUDIO_Start(void* id, int isSource) {
++    RiscosLine* line = (RiscosLine*) id;
++    line->started = 1;
++    /* Play what's queued even if it's less than a fragment. */
++    ioctl(line->fd, SNDCTL_DSP_POST, 0);
++    return TRUE;
++}
++
++int DAUDIO_Stop(void* id, int isSource) {
++    /* OSS has no pause: what's queued plays out; Java stops writing. */
++    ((RiscosLine*) id)->started = 0;
++    return TRUE;
++}
++
++void DAUDIO_Close(void* id, int isSource) {
++    RiscosLine* line = (RiscosLine*) id;
++    ioctl(line->fd, SNDCTL_DSP_RESET, 0);
++    close(line->fd);
++    free(line);
++}
++
++int DAUDIO_Write(void* id, char* data, int byteSize) {
++    RiscosLine* line = (RiscosLine*) id;
++    int n;
++    byteSize -= byteSize % line->frameSize;
++    if (byteSize <= 0) {
++        return 0;
++    }
++    n = (int) write(line->fd, data, byteSize);
++    if (n < 0) {
++        return (errno == EAGAIN || errno == EINTR) ? 0 : -1;
++    }
++    line->written += n;
++    if (line->started) {
++        ioctl(line->fd, SNDCTL_DSP_POST, 0);
++    }
++    return n;
++}
++
++int DAUDIO_Read(void* id, char* data, int byteSize) {
++    return -1;               /* no capture */
++}
++
++int DAUDIO_GetBufferSize(void* id, int isSource) {
++    return ((RiscosLine*) id)->bufferSize;
++}
++
++static int queued_bytes(RiscosLine* line) {
++    int delay = 0;
++    if (ioctl(line->fd, SNDCTL_DSP_GETODELAY, &delay) < 0 || delay < 0) {
++        return 0;
++    }
++    return delay;
++}
++
++int DAUDIO_StillDraining(void* id, int isSource) {
++    return queued_bytes((RiscosLine*) id) > 0;
++}
++
++int DAUDIO_Flush(void* id, int isSource) {
++    RiscosLine* line = (RiscosLine*) id;
++    ioctl(line->fd, SNDCTL_DSP_RESET, 0);
++    line->written = 0;
++    return TRUE;
++}
++
++int DAUDIO_GetAvailable(void* id, int isSource) {
++    RiscosLine* line = (RiscosLine*) id;
++    audio_buf_info info;
++    int avail;
++    if (ioctl(line->fd, SNDCTL_DSP_GETOSPACE, &info) == 0) {
++        avail = info.bytes;
++    } else {
++        avail = line->bufferSize - queued_bytes(line);
++    }
++    if (avail > line->bufferSize) avail = line->bufferSize;
++    if (avail < 0) avail = 0;
++    return avail - avail % line->frameSize;
++}
++
++INT64 DAUDIO_GetBytePosition(void* id, int isSource, INT64 javaBytePos) {
++    /* Java's position is what it has written; what has been heard is that
++     * less what is still queued. */
++    RiscosLine* line = (RiscosLine*) id;
++    INT64 pos = javaBytePos - queued_bytes(line);
++    return pos < 0 ? 0 : pos;
++}
++
++void DAUDIO_SetBytePosition(void* id, int isSource, INT64 javaBytePos) {
++}
++
++int DAUDIO_RequiresServicing(void* id, int isSource) {
++    return FALSE;
++}
++
++void DAUDIO_Service(void* id, int isSource) {
++}
++
++#endif /* USE_DAUDIO */
++
++/* ------------------------------------------------------------------ */
++/* Ports (mixer controls): none                                        */
++/* ------------------------------------------------------------------ */
++
++#if USE_PORTS == TRUE
++INT32 PORT_GetPortMixerCount() { return 0; }
++INT32 PORT_GetPortMixerDescription(INT32 mixerIndex, PortMixerDescription* d) { return FALSE; }
++void* PORT_Open(INT32 mixerIndex) { return NULL; }
++void PORT_Close(void* id) { }
++INT32 PORT_GetPortCount(void* id) { return 0; }
++INT32 PORT_GetPortType(void* id, INT32 portIndex) { return 0; }
++INT32 PORT_GetPortName(void* id, INT32 portIndex, char* name, INT32 len) { return FALSE; }
++void PORT_GetControls(void* id, INT32 portIndex, PortControlCreator* creator) { }
++float PORT_GetFloatValue(void* controlID) { return 0; }
++INT32 PORT_GetIntValue(void* controlIDV) { return 0; }
++void PORT_SetFloatValue(void* controlID, float value) { }
++void PORT_SetIntValue(void* controlIDV, INT32 value) { }
++#endif
++
++/* ------------------------------------------------------------------ */
++/* MIDI out                                                            */
++/* ------------------------------------------------------------------ */
++
++#if USE_PLATFORM_MIDI_OUT == TRUE
++
++void* MIDI_CreateLock() {
++    pthread_mutex_t* m = (pthread_mutex_t*) malloc(sizeof(pthread_mutex_t));
++    if (m != NULL) {
++        pthread_mutex_init(m, NULL);
++    }
++    return m;
++}
++
++void MIDI_DestroyLock(void* lock) {
++    if (lock != NULL) {
++        pthread_mutex_destroy((pthread_mutex_t*) lock);
++        free(lock);
++    }
++}
++
++void MIDI_Lock(void* lock) {
++    if (lock != NULL) {
++        pthread_mutex_lock((pthread_mutex_t*) lock);
++    }
++}
++
++void MIDI_Unlock(void* lock) {
++    if (lock != NULL) {
++        pthread_mutex_unlock((pthread_mutex_t*) lock);
++    }
++}
++
++char* MIDI_OUT_GetErrorStr(INT32 err) {
++    return "the MIDI output (/dev/midi: MIDISynth or the MIDI module) failed";
++}
++
++static INT64 now_us(void) {
++    struct timeval tv;
++    gettimeofday(&tv, NULL);
++    return (INT64) tv.tv_sec * 1000000 + tv.tv_usec;
++}
++
++INT32 MIDI_OUT_GetNumDevices() {
++    int fd = open("/dev/midi", O_WRONLY | O_NONBLOCK);
++    if (fd < 0) {
++        return 0;            /* neither MIDISynth nor the MIDI module */
++    }
++    close(fd);
++    return 1;
++}
++
++static INT32 copy_str(INT32 deviceID, const char* s, char* name, UINT32 len) {
++    if (deviceID != 0) {
++        return MIDI_INVALID_DEVICEID;
++    }
++    strncpy(name, s, len - 1);
++    name[len - 1] = '\0';
++    return MIDI_SUCCESS;
++}
++
++INT32 MIDI_OUT_GetDeviceName(INT32 deviceID, char* name, UINT32 len) {
++    return copy_str(deviceID, "RISC OS MIDI", name, len);
++}
++
++INT32 MIDI_OUT_GetDeviceVendor(INT32 deviceID, char* name, UINT32 len) {
++    return copy_str(deviceID, "RISC OS (UnixLib /dev/midi)", name, len);
++}
++
++INT32 MIDI_OUT_GetDeviceDescription(INT32 deviceID, char* name, UINT32 len) {
++    return copy_str(deviceID, "MIDISynth, or the MIDI module (external or USB MIDI)", name, len);
++}
++
++INT32 MIDI_OUT_GetDeviceVersion(INT32 deviceID, char* name, UINT32 len) {
++    return copy_str(deviceID, "1.0", name, len);
++}
++
++INT32 MIDI_OUT_OpenDevice(INT32 deviceID, MidiDeviceHandle** handle) {
++    MidiDeviceHandle* h;
++    int fd;
++    if (deviceID != 0) {
++        return MIDI_INVALID_DEVICEID;
++    }
++    fd = open("/dev/midi", O_WRONLY);
++    if (fd < 0) {
++        return MIDI_NOT_SUPPORTED;
++    }
++    h = (MidiDeviceHandle*) calloc(1, sizeof(MidiDeviceHandle));
++    if (h == NULL) {
++        close(fd);
++        return MIDI_OUT_OF_MEMORY;
++    }
++    h->deviceHandle = (void*) (intptr_t) fd;
++    h->startTime = now_us();
++    *handle = h;
++    return MIDI_SUCCESS;
++}
++
++INT32 MIDI_OUT_CloseDevice(MidiDeviceHandle* handle) {
++    if (handle == NULL) {
++        return MIDI_INVALID_HANDLE;
++    }
++    close((int) (intptr_t) handle->deviceHandle);   /* UnixLib turns notes off */
++    free(handle);
++    return MIDI_SUCCESS;
++}
++
++INT64 MIDI_OUT_GetTimeStamp(MidiDeviceHandle* handle) {
++    return handle == NULL ? -1 : now_us() - handle->startTime;
++}
++
++static INT32 send_bytes(MidiDeviceHandle* handle, const UBYTE* b, UINT32 n) {
++    int fd;
++    if (handle == NULL) {
++        return MIDI_INVALID_HANDLE;
++    }
++    fd = (int) (intptr_t) handle->deviceHandle;
++    while (n > 0) {
++        ssize_t w = write(fd, b, n);
++        if (w < 0) {
++            if (errno == EINTR) {
++                continue;
++            }
++            return MIDI_NOT_SUPPORTED;
++        }
++        b += w;
++        n -= (UINT32) w;
++    }
++    return MIDI_SUCCESS;
++}
++
++INT32 MIDI_OUT_SendShortMessage(MidiDeviceHandle* handle, UINT32 packedMsg, UINT32 timestamp) {
++    UBYTE b[3];
++    UINT32 n;
++    int status = packedMsg & 0xFF;
++    b[0] = (UBYTE) status;
++    b[1] = (UBYTE) ((packedMsg >> 8) & 0xFF);
++    b[2] = (UBYTE) ((packedMsg >> 16) & 0xFF);
++    switch (status & 0xF0) {
++    case 0xC0: case 0xD0: n = 2; break;               /* program, pressure */
++    case 0xF0:
++        n = (status == 0xF1 || status == 0xF3) ? 2 : (status == 0xF2) ? 3 : 1;
++        break;
++    default: n = 3; break;
++    }
++    return send_bytes(handle, b, n);
++}
++
++INT32 MIDI_OUT_SendLongMessage(MidiDeviceHandle* handle, UBYTE* data, UINT32 size, UINT32 timestamp) {
++    return send_bytes(handle, data, size);
++}
++
++#endif /* USE_PLATFORM_MIDI_OUT */
++
++#endif /* __riscos__ */
+-- 
+2.43.0
+

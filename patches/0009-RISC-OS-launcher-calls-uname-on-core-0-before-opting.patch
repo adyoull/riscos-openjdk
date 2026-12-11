@@ -1,7 +1,7 @@
 From b15ce334b8a29e329c779720d16356f5125f4446 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 16:50:06 +0000
-Subject: [PATCH 09/15] RISC OS: launcher calls uname() on core 0 before opting
+Subject: [PATCH 09/20] RISC OS: launcher calls uname() on core 0 before opting
  in to MWC (port wraps uname)
 
 UnixLib's uname reads the CPU ID register after XOS_EnterOS, which a worker

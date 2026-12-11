@@ -1,7 +1,7 @@
 From 4a840921c20488bc4582314d23e40bdbfe213829 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 18:24:33 +0000
-Subject: [PATCH] RISC OS: ProcessBuilder with a bare command name
+Subject: [PATCH 16/20] RISC OS: ProcessBuilder with a bare command name
 
 UnixLib's execve hands a name without a path to the OS as a * command,
 which doesn't fail back when there is nothing to run. Look where the OS

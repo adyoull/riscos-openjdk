@@ -1,7 +1,7 @@
 From 03c411d039425452db5185ac59560834687fb822 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:41:36 +0000
-Subject: [PATCH 05/15] RISC OS M2: C1 JIT runs (Hello, Bench)
+Subject: [PATCH 05/20] RISC OS M2: C1 JIT runs (Hello, Bench)
 
 - vfp3_32/simd only with COMPILER2, as upstream (D16 doesn't exist in a C1-only VM)
 - re-install the Java signal handler on entry (UnixLib resets to SIG_DFL)

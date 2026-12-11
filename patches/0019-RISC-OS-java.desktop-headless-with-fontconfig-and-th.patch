@@ -1,0 +1,76 @@
+From c2dafa3bd40d3e501252ad76193b02f1f5eca5a8 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 22:19:04 +0000
+Subject: [PATCH 19/20] RISC OS: java.desktop headless with fontconfig and the
+ desktop's fonts
+
+- libjsound isn't built (no ALSA); a RISC OS backend is to follow
+- fontpath.c: fontconfig is linked into the program (port ro-link.sh) and
+  found through its symbol table; the port's riscos_fontconfig_setup()
+  adds the riscos-gtk converter's OpenType copies of the desktop fonts and
+  prefers Homerton/Trinity/Corpus for sans-serif/serif/monospace
+- CFF-flavoured OpenType accepted on RISC OS as on Linux
+
+---
+ make/modules/java.desktop/Lib.gmk             |  4 +++-
+ .../unix/native/common/awt/fontpath.c         | 22 +++++++++++++++++--
+ 2 files changed, 23 insertions(+), 3 deletions(-)
+
+diff --git a/make/modules/java.desktop/Lib.gmk b/make/modules/java.desktop/Lib.gmk
+index 830e0553c..3f5d16f58 100644
+--- a/make/modules/java.desktop/Lib.gmk
++++ b/make/modules/java.desktop/Lib.gmk
+@@ -37,7 +37,9 @@ $(call FillFindCache, $(wildcard $(TOPDIR)/src/java.desktop/*/native))
+ include lib/AwtLibraries.gmk
+ include lib/ClientLibraries.gmk
+ 
+-ifeq ($(call isTargetOs, aix), false)
++# RISC OS (arm-riscos-gnueabihf): no ALSA, so no libjsound; Java Sound then
++# reports no devices.
++ifeq ($(call isTargetOs, aix)$(findstring riscos, $(CC)), false)
+   ##############################################################################
+   # Build libjsound
+   ##############################################################################
+diff --git a/src/java.desktop/unix/native/common/awt/fontpath.c b/src/java.desktop/unix/native/common/awt/fontpath.c
+index 95499cfc9..358cdc952 100644
+--- a/src/java.desktop/unix/native/common/awt/fontpath.c
++++ b/src/java.desktop/unix/native/common/awt/fontpath.c
+@@ -399,7 +399,23 @@ static void* openFontConfig() {
+         return NULL;
+     }
+ 
+-#if defined(_AIX)
++#if defined(__riscos__)
++    /* RISC OS: fontconfig is linked into the static program (ro-link.sh)
++     * and its functions are found by name through the port's symbol
++     * table, so the program itself is the "library". The port's set-up
++     * adds the desktop's fonts and the native-look preferences first. */
++    {
++        extern void riscos_fontconfig_setup(void) __attribute__((weak));
++        if (riscos_fontconfig_setup == NULL) {
++            return NULL;
++        }
++        riscos_fontconfig_setup();
++        libfontconfig = dlopen(NULL, RTLD_LAZY);
++        if (libfontconfig == NULL) {
++            return NULL;
++        }
++    }
++#elif defined(_AIX)
+     /* On AIX, fontconfig is not a standard package supported by IBM.
+      * instead it has to be installed from the "AIX Toolbox for Linux Applications"
+      * site http://www-03.ibm.com/systems/power/software/aix/linux/toolbox/alpha.html
+@@ -1060,7 +1076,9 @@ Java_sun_font_FontConfigManager_getFontConfig
+              */
+             if (fontformat != NULL
+                 && (strcmp((char*)fontformat, "TrueType") != 0)
+-#if defined(__linux__) || defined(_AIX)
++#if defined(__linux__) || defined(_AIX) || defined(__riscos__)
++                /* RISC OS: the desktop's fonts, as the riscos-gtk converter
++                 * writes them, are OpenType with CFF outlines. */
+                 && (strcmp((char*)fontformat, "Type 1") != 0)
+                 && (strcmp((char*)fontformat, "CFF") != 0)
+ #endif
+-- 
+2.43.0
+

@@ -1,7 +1,7 @@
 From 0c7cc0bd717efdd0b30f71c56ab6fb502cf99606 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 23:08:04 +0000
-Subject: [PATCH 11/15] RISC OS: UnixLib rc62 - stack guard pages on (mmap
+Subject: [PATCH 11/20] RISC OS: UnixLib rc62 - stack guard pages on (mmap
  stacks), ProcessBuilder via VFORK on a core-0 thread
 
 - launcher defines __unixlib_mmap_stacks = 1 (P100): thread stacks are mmap

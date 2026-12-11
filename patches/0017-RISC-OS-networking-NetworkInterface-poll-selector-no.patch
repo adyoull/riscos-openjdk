@@ -1,8 +1,8 @@
 From 7fa737b31e4fe3b2a193f3b5644ac21fce200b79 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 19:03:18 +0000
-Subject: [PATCH] RISC OS: networking (NetworkInterface, poll selector, no
- blocking socket calls)
+Subject: [PATCH 17/20] RISC OS: networking (NetworkInterface, poll selector,
+ no blocking socket calls)
 
 - NetworkInterface: interfaces and IPv4 addresses from UnixLib's getifaddrs,
   flags and MTU from the BSD ioctls, MAC from SIOCGIFCONF's AF_LINK entry

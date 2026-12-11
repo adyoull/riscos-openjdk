@@ -1,0 +1,159 @@
+/*
+ * Copyright (c) 2026, Andrew Youll. All rights reserved.
+ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ *
+ * This code is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 only, as
+ * published by the Free Software Foundation.  Oracle designates this
+ * particular file as subject to the "Classpath" exception as provided
+ * by Oracle in the LICENSE file that accompanied this code.
+ *
+ * This code is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * version 2 for more details (a copy is included in the LICENSE file that
+ * accompanied this code).
+ *
+ * You should have received a copy of the GNU General Public License version
+ * 2 along with this work; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+ *
+ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+ * or visit www.oracle.com if you need additional information or have any
+ * questions.
+ */
+
+/* riscos_fcglue.c: fontconfig for the static RISC OS JDK.
+ *
+ * libfontconfig.a and libexpat.a come from the riscos-gtk SDK (fontconfig
+ * 2.14.1 with its RISC OS patches) and are linked in by ro-link.sh, which
+ * also lists their symbols for dlsym: the JDK's fontpath.c looks every Fc
+ * function up by name.
+ *
+ * riscos_fontconfig_setup() is called once, before the JDK's first
+ * fontconfig query, and makes the config Java uses, as riscos-gtk's
+ * gdkfontconfig-riscos.c does for GTK programs:
+ * - With PackMan's FontConfig (UnixFC$Dir, fonts/fonts.conf): the system's
+ *   set-up, its fonts (UnixFont:) and its shared cache.
+ * - Without it: an empty config (no "can't load the default config" error).
+ * - The desktop's fonts, as the riscos-gtk converter wrote them (OpenType
+ *   copies in <Choices$Write>.GTK.FontCache), added one file at a time
+ *   (FileCore doesn't change a folder's date when files are added, so a
+ *   cached folder scan could miss new ones).
+ * - Homerton, Trinity and Corpus first for sans-serif, serif and
+ *   monospace, so Java's logical fonts (Dialog, SansSerif, Serif,
+ *   Monospaced) look like the desktop.
+ * RISCOS_JAVA_FONTS=0 leaves out the desktop fonts and the preferences;
+ * RISCOS_JAVA_DEBUG prints what was set up.
+ */
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <fontconfig/fontconfig.h>
+#include <unixlib/local.h>
+#include <dirent.h>
+#include <unistd.h>
+
+/* FreeType's BDF module isn't in the JDK's FreeType; fontconfig asks it
+   only for BDF/PCF bitmap fonts, which RISC OS doesn't have. */
+typedef struct BDF_PropertyRec_ *BDF_Property;
+int FT_Get_BDF_Property(void *face, const char *prop_name, BDF_Property aproperty)
+{
+  (void)face; (void)prop_name; (void)aproperty;
+  return 6;   /* FT_Err_Invalid_Argument */
+}
+
+static const char prefer_rules[] =
+  "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n"
+  " <alias><family>sans-serif</family><prefer><family>Homerton</family></prefer></alias>\n"
+  " <alias><family>serif</family><prefer><family>Trinity</family></prefer></alias>\n"
+  " <alias><family>monospace</family><prefer><family>Corpus</family></prefer></alias>\n"
+  "</fontconfig>\n";
+
+/* A RISC OS variable holding a RISC OS path, as a Unix path in OUT. */
+static int unix_path_of(const char *var, const char *leaf, char *out, size_t len)
+{
+  char ro[1024];
+  const char *v = getenv(var);       /* UnixLib reuses this buffer: copy now */
+  if (v == NULL || *v == '\0')
+    return 0;
+  snprintf(ro, sizeof ro, "%s%s", v, leaf);
+  return __unixify_std(ro, out, len, __RISCOSIFY_FILETYPE_NOTFOUND) != NULL;
+}
+
+static int add_desktop_fonts(FcConfig *config, const char *dir)
+{
+  DIR *d = opendir(dir);
+  struct dirent *e;
+  char path[1280];
+  int n = 0;
+  if (d == NULL)
+    return 0;
+  while ((e = readdir(d)) != NULL)
+    {
+      size_t l = strlen(e->d_name);
+      if (l < 5 || strcmp(e->d_name + l - 4, ".otf") != 0)
+        continue;
+      snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+      if (FcConfigAppFontAddFile(config, (const FcChar8 *)path))
+        n++;
+    }
+  closedir(d);
+  return n;
+}
+
+void riscos_fontconfig_setup(void)
+{
+  static int done;
+  char fcdir[1024], conf[1100], path[1100], cache[1024];
+  const char *off = getenv("RISCOS_JAVA_FONTS");
+  int desktop = !(off != NULL && strcmp(off, "0") == 0);
+  int debug = getenv("RISCOS_JAVA_DEBUG") != NULL;
+  const char *setup = "an empty set-up (PackMan's FontConfig isn't installed)";
+  FcConfig *config = NULL;
+  FcFontSet *sys, *app;
+  int n = 0;
+
+  cache[0] = '\0';
+
+  if (done)
+    return;
+  done = 1;
+  /* another program's settings mustn't redirect ours */
+  unsetenv("FONTCONFIG_SYSROOT");
+  if (unix_path_of("UnixFC$Dir", "", fcdir, sizeof fcdir))
+    {
+      snprintf(conf, sizeof conf, "%s/fonts/fonts.conf", fcdir);
+      snprintf(path, sizeof path, "%s/fonts", fcdir);
+      if (access(conf, R_OK) == 0)
+        {
+          setenv("FONTCONFIG_FILE", conf, 1);
+          setenv("FONTCONFIG_PATH", path, 1);
+          config = FcInitLoadConfigAndFonts();
+          setup = config ? "the system's (UnixFC)" : "an empty set-up (UnixFC's didn't load)";
+        }
+    }
+  if (config == NULL)
+    config = FcConfigCreate();
+  if (config == NULL)
+    {
+      fprintf(stderr, "java: fonts: fontconfig couldn't make a set-up\n");
+      return;
+    }
+  if (desktop)
+    {
+      if (unix_path_of("Choices$Write", ".GTK.FontCache", cache, sizeof cache))
+        n = add_desktop_fonts(config, cache);
+      if (!FcConfigParseAndLoadFromMemory(config, (const FcChar8 *)prefer_rules, FcFalse))
+        fprintf(stderr, "java: fonts: the desktop font preferences didn't load\n");
+    }
+  FcConfigSetCurrent(config);
+  if (debug)
+    {
+      sys = FcConfigGetFonts(config, FcSetSystem);
+      app = FcConfigGetFonts(config, FcSetApplication);
+      fprintf(stderr, "java: fonts: %s; %d system fonts, %d application fonts (%d desktop fonts from %s)\n",
+              setup, sys ? sys->nfont : 0, app ? app->nfont : 0, n, desktop ? cache : "-");
+    }
+  FcConfigDestroy(config);           /* FcConfigSetCurrent holds it */
+}

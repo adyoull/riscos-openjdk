@@ -1,7 +1,7 @@
 From 2802be2d08cbbf2427f1fdeac140ecc1740cb9b3 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 23:20:49 +0000
-Subject: [PATCH 12/15] RISC OS: Java marks its threads' MWC attribute from
+Subject: [PATCH 12/20] RISC OS: Java marks its threads' MWC attribute from
  Java$MWC; exec checks the file first
 
 - launcher: riscos_java_mwc_attr() sets pthread_attr_setmwc_np from Java's own

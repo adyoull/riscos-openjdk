@@ -1,7 +1,7 @@
 From 5483e9cfa4b3a60f715f7e12b4c4697fa57c466f Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:24:57 +0000
-Subject: [PATCH 02/15] riscos: HotSpot and java.base compile (port headers in
+Subject: [PATCH 02/20] riscos: HotSpot and java.base compile (port headers in
  jdk/port)
 
 ---

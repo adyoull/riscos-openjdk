@@ -1,7 +1,7 @@
 # OpenJDK 25 for RISC OS
 
 A port of OpenJDK (jdk25u, tag `jdk-25.0.5-ga`) to RISC OS on ARM: HotSpot
-ARM32 with the C1 JIT and Serial GC, 23 modules (below), headless, linked as one
+ARM32 with the C1 JIT and Serial GC, 25 modules (below), headless, linked as one
 static ELF against UnixLib. On a Raspberry Pi 4 with Multicore's MWC module,
 Java threads can run on the worker cores.
 
@@ -29,6 +29,9 @@ Status (11 Dec 2026, UnixLib 5.0.3.14-rc1, MWC 0.46c, Pi 4):
 | javac on the Pi (`javax.tools`, about 3 s for a small class) | ok | ok |
 | java.prefs (store under `java.util.prefs.userRoot`), java.rmi on loopback | ok | ok |
 | java.lang.management and com.sun.management beans (memory, threads, GC, OS) | ok | ok |
+| Java2D into images (shapes, gradients, alpha, transforms), PNG/JPEG, colour conversion | ok | not yet run |
+| Fonts: the desktop's own (Homerton, Trinity, Corpus... 39 families) through fontconfig | ok | not yet run |
+| Java Sound: SourceDataLine and Clip through /dev/dsp (SharedSoundBuffer), real time | ok | not yet run |
 
 Modules in the image: java.base, java.logging, java.xml, java.net.http,
 java.naming, java.sql, java.transaction.xa, java.scripting, java.compiler,
@@ -39,6 +42,22 @@ java.management, jdk.management, java.rmi, java.management.rmi (61 MB
 and java.rmi are linked into `bin.java` (`make <module>-static-libs` before
 `static-launcher-only`). Not in yet: java.desktop (AWT), jdk.net (Linux
 socket options), and the attach/diagnostic services, JVMTI and JFR.
+java.desktop is headless for now: Java2D, ImageIO, fonts and sound, no
+windows yet (the Wimp toolkit is next).
+
+**Fonts.** fontconfig is linked in (`port/src/riscos_fcglue.c`). It uses
+PackMan's FontConfig set-up when installed (`UnixFC$Dir`), and adds the
+desktop's fonts as the riscos-gtk converter writes them
+(`<Choices$Write>.GTK.FontCache`, OpenType). Dialog/SansSerif are Homerton,
+Serif Trinity, Monospaced Corpus. `RISCOS_JAVA_FONTS=0` leaves the desktop
+fonts out. Without a cache, the first font use reads every font file
+(about 10 s for 114 files on a Pi 4).
+
+**Sound.** `PLATFORM_API_RISCOS_OSS.c` (patch) plays through UnixLib's
+`/dev/dsp`: SharedSoundBuffer when SharedSound, StreamManager and
+SharedSoundBuffer are loaded, else DigitalRenderer. MIDI out goes to
+`/dev/midi` (MIDISynth, or the MIDI module). No capture, mixer ports or MIDI
+in. Java's own software synthesizer (Gervill) also plays through it.
 
 ## Layout
 
@@ -53,7 +72,7 @@ socket options), and the attach/diagnostic services, JVMTI and JFR.
 - `port/gen-symtab.py`: makes that table from the static libraries.
 - `port/ro-*.sh`: configure, make, link and runtime-image scripts.
 - `tests/`: the programs run on the Pi (Npe, Sof, Proc with `kid.c`, Fs,
-  Gc, Par, Bench, Hello, Bad, Hi, Exit, MntProbe, Pb, NetT (argument: a step 1-7 or all), Nat (prefs, mgmt, rmi; with RmiHello and RmiHelloImpl), Mods (argument: a step:
+  Gc, Par, Bench, Hello, Bad, Hi, Exit, MntProbe, Pb, NetT (argument: a step 1-7 or all), Nat (prefs, mgmt, rmi; with RmiHello and RmiHelloImpl), Gfx (draw, image, fonts, fontfile <files>), Snd (list, tone, clip, midi), Mods (argument: a step:
 logging, xml, charsets, zipfs, server, http, https, dns, javac; then the test directory), ifconf.c, and `rv/`, which needs
   `RvC` compiled against `v1/RvI.java` and `Rv` against `v2/RvI.java`).
 
@@ -66,8 +85,14 @@ build machine. The scripts use `$OPENJDK_WORK/jdk` (source in `src/`, this
 
     git clone https://github.com/openjdk/jdk25u.git src
     cd src && git checkout -b riscos jdk-25.0.5-ga && git am ../patches/*.patch
+    # fontconfig for java.desktop, from the riscos-gtk SDK
+    # (riscos-gtk-sdk-3.24.41-riscos1.0-rc14.tar.gz, sysroot/riscos-gtk):
+    #   lib/libfontconfig.a lib/libexpat.a  -> ../port/lib/fontconfig/
+    #   include/fontconfig/                 -> ../port/include/fc/fontconfig/
     ../port/ro-configure.sh
-    make CONF=riscos hotspot-server-static-libs java.base-static-libs
+    make CONF=riscos hotspot-server-static-libs java.base-static-libs \
+         java.prefs-static-libs java.management-static-libs \
+         jdk.management-static-libs java.rmi-static-libs java.desktop-static-libs
     make CONF=riscos static-launcher-only
     ../port/ro-link.sh            # adds the symbol table; must run after every relink
     ../port/ro-image.sh           # lib/modules and friends
@@ -101,9 +126,18 @@ and `release`. Run it in a TaskWindow, not from a Wimp task's own context.
 - No IPv6. No MAC addresses: the Internet module's SIOCGIFCONF lists no
   link-level entries (`tests/ifconf.c` shows what it lists).
 - Virtual threads doing socket I/O would use the epoll poller, which isn't
-  there. Only `java.base` is built. No AWT yet (a Wimp toolkit is planned).
+  there. No AWT windows yet (a Wimp toolkit is planned).
 
-## Licence
+## Copyright and licence
 
-The patches modify OpenJDK and are under its licence, GPL v2 with the
-Classpath Exception. `port/include/elf.h` is from the GNU C Library (LGPL).
+The RISC OS port (the patches, `port/` and `tests/`) is Copyright (c) 2026,
+Andrew Youll, and is licensed as OpenJDK is: the GNU General Public
+License version 2 with the Classpath Exception (`LICENSE`, with
+`ASSEMBLY_EXCEPTION` and `ADDITIONAL_LICENSE_INFO` as in OpenJDK). Each of
+the port's files carries OpenJDK's standard header. The patches modify
+OpenJDK, which is Copyright Oracle and/or its affiliates and other
+contributors under the same licence.
+
+Not ours, and under their own licences: `port/include/elf.h` (the GNU C
+Library, LGPL 2.1 or later); fontconfig and expat, linked from the
+riscos-gtk SDK (MIT-style licences).
