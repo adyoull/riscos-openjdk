@@ -1,0 +1,165 @@
+From 1c8855c4d29d165a861788e9817ac6934ee99be8 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:05:01 +0000
+Subject: [PATCH 04/15] RISC OS M1: java -version and Hello run on the Pi
+ (interpreter, static)
+
+- static launcher: SetExecname from argv[0]/JAVA_HOME
+- sched_getcpu syscall fallback returns CPU 0
+- no stack guard pages (UnixLib thread stacks aren't mmap regions)
+- path separator ';' (RISC OS paths contain ':') in VM, launcher and path.separator
+
+---
+ src/hotspot/os/linux/os_linux.cpp             | 11 ++++++++++
+ src/hotspot/os/linux/os_linux.inline.hpp      |  6 ++++++
+ src/hotspot/os/posix/os_posix.cpp             |  5 +++++
+ .../unix/native/libjava/java_props_md.c       |  4 ++++
+ src/java.base/unix/native/libjli/java_md.c    | 21 ++++++++++++++-----
+ src/java.base/unix/native/libjli/java_md.h    |  4 ++++
+ 6 files changed, 46 insertions(+), 5 deletions(-)
+
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index ca9983165..544e5bac0 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -643,6 +643,14 @@ void os::init_system_properties_values() {
+       }
+     }
+     Arguments::set_java_home(buf);
++#ifdef __riscos__
++    if (::getenv("RISCOS_JAVA_DEBUG") != nullptr) {
++      char jp[MAXPATHLEN];
++      os::jvm_path(jp, sizeof(jp));
++      fprintf(stderr, "riscos: JAVA_HOME env=%s jvm_path=%s java_home=%s\n",
++              ::getenv("JAVA_HOME") ? ::getenv("JAVA_HOME") : "(unset)", jp, buf);
++    }
++#endif
+     if (!set_boot_path('/', ':')) {
+       vm_exit_during_initialization("Failed setting boot class path.", nullptr);
+     }
+@@ -3318,6 +3326,9 @@ int os::Linux::sched_getcpu_syscall(void) {
+   typedef long (*vgetcpu_t)(unsigned int *cpu, unsigned int *node, unsigned long *tcache);
+   vgetcpu_t vgetcpu = (vgetcpu_t)VSYSCALL_ADDR(__NR_vgetcpu);
+   retval = vgetcpu(&cpu, nullptr, nullptr);
++#elif defined(__riscos__)
++  // RISC OS: the program runs on core 0 (MWC worker cores aren't visible here).
++  retval = 0;
+ #endif
+ 
+   return (retval == -1) ? -1 : cpu;
+diff --git a/src/hotspot/os/linux/os_linux.inline.hpp b/src/hotspot/os/linux/os_linux.inline.hpp
+index f9d798404..0afa001a7 100644
+--- a/src/hotspot/os/linux/os_linux.inline.hpp
++++ b/src/hotspot/os/linux/os_linux.inline.hpp
+@@ -35,7 +35,13 @@ inline bool os::zero_page_read_protected() {
+ }
+ 
+ inline bool os::uses_stack_guard_pages() {
++#ifdef __riscos__
++  // UnixLib thread stacks aren't mmap()ed regions, so they can't be
++  // committed over or mprotect()ed. No guard pages for now (M1).
++  return false;
++#else
+   return true;
++#endif
+ }
+ 
+ inline bool os::must_commit_stack_guard_pages() {
+diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.cpp
+index 0b514cd29..521817f57 100644
+--- a/src/hotspot/os/posix/os_posix.cpp
++++ b/src/hotspot/os/posix/os_posix.cpp
+@@ -2135,7 +2135,12 @@ void os::die() {
+ 
+ const char* os::file_separator() { return "/"; }
+ const char* os::line_separator() { return "\n"; }
++#ifdef __riscos__
++// RISC OS paths contain ':' (SDFS::Disc.$...), so use ';' like Windows.
++const char* os::path_separator() { return ";"; }
++#else
+ const char* os::path_separator() { return ":"; }
++#endif
+ 
+ // Map file into memory; uses mmap().
+ // Notes:
+diff --git a/src/java.base/unix/native/libjava/java_props_md.c b/src/java.base/unix/native/libjava/java_props_md.c
+index 30d0ca676..e45f4bce1 100644
+--- a/src/java.base/unix/native/libjava/java_props_md.c
++++ b/src/java.base/unix/native/libjava/java_props_md.c
+@@ -542,7 +542,11 @@ GetJavaProperties(JNIEnv *env)
+     }
+ 
+     sprops.file_separator = "/";
++#ifdef __riscos__
++    sprops.path_separator = ";";
++#else
+     sprops.path_separator = ":";
++#endif
+     sprops.line_separator = "\n";
+ 
+ #ifdef MACOSX
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index 386003a85..243f74377 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -284,6 +284,11 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+         // with the launcher executable. No need to manipulate LD_LIBRARY_PATH
+         // by adding <jdk_path>/lib and etc. The 'jrepath', 'jvmpath' and
+         // 'jvmcfg' are not used by the caller for static builds. Simply return.
++#ifdef __riscos__
++        // RISC OS: work out the program's path now; that sets JAVA_HOME,
++        // which is how the VM finds its home (os::jvm_path).
++        SetExecname(*pargv);
++#endif
+         return;
+     }
+ 
+@@ -591,18 +596,24 @@ SetExecname(char **argv)
+     }
+ #elif defined(__riscos__)
+     {
+-        /* RISC OS: JAVA_HOME (a Unix-style path) if it's set, else the
+-           program's own name, which RISC OS gives in its own form. */
++        /* RISC OS: JAVA_HOME (a Unix-style path) if it's set; else the
++           program's own name. UnixLib usually gives argv[0] in Unix form
++           already ("/SDFS::ePic.$/Test/Java/bin/java"); a RISC OS form is
++           converted. The VM finds its home through JAVA_HOME, so it is set
++           here when it wasn't. */
+         const char *home = getenv("JAVA_HOME");
+         char buf[PATH_MAX+1];
+         if (home != NULL && *home != '\0') {
+             JLI_Snprintf(buf, sizeof(buf), "%s/bin/java", home);
+             exec_path = JLI_StringDup(buf);
+-        } else if (argv[0] != NULL && argv[0][0] != '/' &&
+-                   __unixify_std(argv[0], buf, sizeof(buf), __RISCOSIFY_FILETYPE_NOTSPECIFIED) != NULL) {
++        } else if (argv[0] != NULL &&
++                   (argv[0][0] == '/' ||
++                    __unixify_std(argv[0], buf, sizeof(buf), __RISCOSIFY_FILETYPE_NOTSPECIFIED) != NULL)) {
+             char *slash;
++            if (argv[0][0] == '/')
++                JLI_Snprintf(buf, sizeof(buf), "%s", argv[0]);
+             exec_path = JLI_StringDup(buf);
+-            /* Tell the VM where its home is: <home>/bin/java -> <home>. */
++            /* <home>/bin/java -> <home> */
+             slash = strrchr(buf, '/');
+             if (slash != NULL) {
+                 *slash = '\0';
+diff --git a/src/java.base/unix/native/libjli/java_md.h b/src/java.base/unix/native/libjli/java_md.h
+index 55c125db0..cba5de992 100644
+--- a/src/java.base/unix/native/libjli/java_md.h
++++ b/src/java.base/unix/native/libjli/java_md.h
+@@ -37,7 +37,11 @@
+ #include "manifest_info.h"
+ #include "jli_util.h"
+ 
++#ifdef __riscos__
++#define PATH_SEPARATOR       ';'
++#else
+ #define PATH_SEPARATOR       ':'
++#endif
+ #define FILESEP              "/"
+ #define FILE_SEPARATOR       '/'
+ #define IS_FILE_SEPARATOR(c) ((c) == '/')
+-- 
+2.43.0
+

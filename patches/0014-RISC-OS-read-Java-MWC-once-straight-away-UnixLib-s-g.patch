@@ -1,0 +1,51 @@
+From 6eef7d520d7d66d4ccea0195536b531ee2e6f369 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 10:26:51 +0000
+Subject: [PATCH 14/15] RISC OS: read Java$MWC once, straight away (UnixLib's
+ getenv buffer is reused)
+
+The launcher kept getenv("Java$MWC")'s pointer across pthread_create (the
+core-0 helper), which calls getenv itself, so the decision read leftover
+bytes: one build went to the workers, the next didn't. Decide at once.
+
+Pi (MWC 0.46, UnixLib rc65): Par 2.28x with Java$MWC, 0.98x without;
+StackOverflowError and NPE on the workers pass (UnixLib$MWCFaults 1).
+
+---
+ src/java.base/unix/native/libjli/java_md.c | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index e13f98e8e..a0230c751 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -383,7 +383,11 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+         // thread, goes to a worker core. Weak, so an older UnixLib links.
+         {
+             extern int pthread_mwc_default_np(int) __attribute__((weak));
+-            const char *m = getenv("Java$MWC");
++            /* UnixLib's getenv returns a buffer the next getenv reuses (and
++               pthread_create below calls getenv), so decide at once. */
++            const char *m0 = getenv("Java$MWC");
++            const int want_mwc = (m0 != NULL && *m0 != '\0' && *m0 != '0');
++            const char *m = want_mwc ? "1" : "0";
+             /* The core-0 thread for fork/exec (ProcessBuilder) first, made
+                while this thread's children still go to core 0. */
+             riscos_start_core0_thread();
+@@ -392,10 +396,10 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+                they stay on core 0, even if UnixLib$MWC is set machine-wide
+                (Java needs resumable faults, which workers only give with
+                UnixLib$MWCFaults). */
+-            if (pthread_mwc_default_np != NULL && !(m != NULL && *m != '\0' && *m != '0'))
++            if (pthread_mwc_default_np != NULL && !want_mwc)
+                 pthread_mwc_default_np(0);
+-            riscos_java_mwc = (m != NULL && *m != '\0' && *m != '0');
+-            if (m != NULL && *m != '\0' && *m != '0' && pthread_mwc_default_np != NULL) {
++            riscos_java_mwc = want_mwc;
++            if (want_mwc && pthread_mwc_default_np != NULL) {
+                 int r;
+                 r = pthread_mwc_default_np(1);
+                 if (getenv("RISCOS_JAVA_DEBUG") != NULL)
+-- 
+2.43.0
+

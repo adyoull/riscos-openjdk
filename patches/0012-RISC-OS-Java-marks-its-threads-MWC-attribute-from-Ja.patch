@@ -1,0 +1,129 @@
+From 2802be2d08cbbf2427f1fdeac140ecc1740cb9b3 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 23:20:49 +0000
+Subject: [PATCH 12/15] RISC OS: Java marks its threads' MWC attribute from
+ Java$MWC; exec checks the file first
+
+- launcher: riscos_java_mwc_attr() sets pthread_attr_setmwc_np from Java's own
+  decision; used for the Java main thread and by os::create_thread, so a
+  machine-wide UnixLib$MWC no longer sends Java's threads to workers
+- childproc.c: stat the program before execve (RISC OS reports a missing file
+  itself rather than failing the exec) - not yet effective, see handoff
+
+---
+ src/hotspot/os/linux/os_linux.cpp             |  7 +++++
+ src/java.base/unix/native/libjava/childproc.c | 16 ++++++++++
+ src/java.base/unix/native/libjli/java_md.c    | 29 ++++++++++++++++++-
+ 3 files changed, 51 insertions(+), 1 deletion(-)
+
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index 22b4c9a38..b8af8220d 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -1051,6 +1051,13 @@ bool os::create_thread(Thread* thread, ThreadType thr_type,
+     return false;
+   }
+   pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++#ifdef __riscos__
++  {
++    // Java decides where its threads run (Java$MWC, read by the launcher).
++    extern void riscos_java_mwc_attr(pthread_attr_t *) __attribute__((weak));
++    if (riscos_java_mwc_attr != nullptr) riscos_java_mwc_attr(&attr);
++  }
++#endif
+ 
+   // Calculate stack size if it's not specified by caller.
+   size_t stack_size = os::Posix::get_initial_stack_size(thr_type, req_stack_size);
+diff --git a/src/java.base/unix/native/libjava/childproc.c b/src/java.base/unix/native/libjava/childproc.c
+index de66fa325..c19924da7 100644
+--- a/src/java.base/unix/native/libjava/childproc.c
++++ b/src/java.base/unix/native/libjava/childproc.c
+@@ -32,6 +32,7 @@
+ #include <string.h>
+ #include <unistd.h>
+ #include <limits.h>
++#include <sys/stat.h>
+ 
+ #include "childproc.h"
+ #include "jni_util.h"
+@@ -239,6 +240,21 @@ execve_with_shell_fallback(int mode, const char *file,
+                            const char *argv[],
+                            const char *const envp[])
+ {
++#ifdef __riscos__
++    /* RISC OS: exec of a file that isn't there doesn't fail back to us; the
++       OS reports "File not found" and the child ends. So check first, and
++       fail the usual way (errno to the parent through the fail pipe), which
++       also lets JDK_execvpe go on along the PATH. */
++    {
++        struct stat st;
++        if (stat(file, &st) != 0)
++            return;                 /* errno from stat: ENOENT etc. */
++        if (S_ISDIR(st.st_mode)) {
++            errno = EACCES;
++            return;
++        }
++    }
++#endif
+     if (mode == MODE_VFORK) {
+         /* shared address space; be very careful. */
+         execve(file, (char **) argv, (char **) envp);
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index c8d44bd84..e13f98e8e 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -49,6 +49,20 @@ int __unixlib_mmap_stacks = 1;
+    opts in is a worker thread, and a thread made by a worker is too. So the
+    launcher makes this one core-0 thread first; riscos_run_on_core0 () runs a
+    function on it and waits. ProcessImpl_md.c sends its vfork here. */
++/* Java's own MWC decision (Java$MWC), set by the launcher. UnixLib sends a
++   thread to a worker if its attribute asks, the program default is on, or
++   UnixLib$MWC is set; only an explicit "no" in the attribute wins. So
++   every thread Java makes is marked from this decision. */
++static int riscos_java_mwc;
++
++JNIEXPORT void
++riscos_java_mwc_attr(pthread_attr_t *a)
++{
++    extern int pthread_attr_setmwc_np(pthread_attr_t *, int) __attribute__((weak));
++    if (pthread_attr_setmwc_np != NULL)
++        pthread_attr_setmwc_np(a, riscos_java_mwc);
++}
++
+ static pthread_mutex_t c0_lock = PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t c0_cond = PTHREAD_COND_INITIALIZER;
+ static int (*c0_fn)(void *);
+@@ -370,9 +384,19 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+         {
+             extern int pthread_mwc_default_np(int) __attribute__((weak));
+             const char *m = getenv("Java$MWC");
++            /* The core-0 thread for fork/exec (ProcessBuilder) first, made
++               while this thread's children still go to core 0. */
++            riscos_start_core0_thread();
++            /* Java decides for itself: Java$MWC on sends its threads to the
++               workers (with UnixLib$MWCFaults for faults there); otherwise
++               they stay on core 0, even if UnixLib$MWC is set machine-wide
++               (Java needs resumable faults, which workers only give with
++               UnixLib$MWCFaults). */
++            if (pthread_mwc_default_np != NULL && !(m != NULL && *m != '\0' && *m != '0'))
++                pthread_mwc_default_np(0);
++            riscos_java_mwc = (m != NULL && *m != '\0' && *m != '0');
+             if (m != NULL && *m != '\0' && *m != '0' && pthread_mwc_default_np != NULL) {
+                 int r;
+-                riscos_start_core0_thread();
+                 r = pthread_mwc_default_np(1);
+                 if (getenv("RISCOS_JAVA_DEBUG") != NULL)
+                     fprintf(stderr, "riscos: Java$MWC=%s pthread_mwc_default_np -> %d, cores %ld\n",
+@@ -799,6 +823,9 @@ CallJavaMainInNewThread(jlong stack_size, void* args) {
+     pthread_t tid;
+     pthread_attr_t attr;
+     pthread_attr_init(&attr);
++#ifdef __riscos__
++    riscos_java_mwc_attr(&attr);
++#endif
+     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);
+     size_t adjusted_stack_size;
+ 
+-- 
+2.43.0
+

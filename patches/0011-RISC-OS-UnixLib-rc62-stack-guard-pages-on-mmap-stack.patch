@@ -1,0 +1,191 @@
+From 0c7cc0bd717efdd0b30f71c56ab6fb502cf99606 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 23:08:04 +0000
+Subject: [PATCH 11/15] RISC OS: UnixLib rc62 - stack guard pages on (mmap
+ stacks), ProcessBuilder via VFORK on a core-0 thread
+
+- launcher defines __unixlib_mmap_stacks = 1 (P100): thread stacks are mmap
+  regions, so HotSpot's MAP_FIXED + mprotect guard zones work; guard pages
+  switched back on (os::uses_stack_guard_pages)
+- launcher makes a core-0 helper thread before opting in to MWC;
+  riscos_run_on_core0 runs a function there (fork/exec are core 0 only, P98)
+- ProcessImpl_md.c: POSIX_SPAWN -> VFORK on RISC OS (a vfork/posix_spawn
+  child runs to its end first, so jspawnhelper would wait for ever); the
+  vfork goes through riscos_run_on_core0
+
+---
+ src/hotspot/os/linux/os_linux.inline.hpp      |  8 +-
+ .../unix/native/libjava/ProcessImpl_md.c      | 25 ++++++
+ src/java.base/unix/native/libjli/java_md.c    | 80 ++++++++++++++++++-
+ 3 files changed, 106 insertions(+), 7 deletions(-)
+
+diff --git a/src/hotspot/os/linux/os_linux.inline.hpp b/src/hotspot/os/linux/os_linux.inline.hpp
+index 0afa001a7..1ed2a4f4a 100644
+--- a/src/hotspot/os/linux/os_linux.inline.hpp
++++ b/src/hotspot/os/linux/os_linux.inline.hpp
+@@ -35,13 +35,9 @@ inline bool os::zero_page_read_protected() {
+ }
+ 
+ inline bool os::uses_stack_guard_pages() {
+-#ifdef __riscos__
+-  // UnixLib thread stacks aren't mmap()ed regions, so they can't be
+-  // committed over or mprotect()ed. No guard pages for now (M1).
+-  return false;
+-#else
++  // RISC OS: since UnixLib rc62 (P100, with __unixlib_mmap_stacks set by
++  // the launcher) thread stacks are mmap regions, so guard pages work.
+   return true;
+-#endif
+ }
+ 
+ inline bool os::must_commit_stack_guard_pages() {
+diff --git a/src/java.base/unix/native/libjava/ProcessImpl_md.c b/src/java.base/unix/native/libjava/ProcessImpl_md.c
+index 6199d0e7c..8749eec57 100644
+--- a/src/java.base/unix/native/libjava/ProcessImpl_md.c
++++ b/src/java.base/unix/native/libjava/ProcessImpl_md.c
+@@ -651,12 +651,29 @@ spawnChild(JNIEnv *env, jobject process, ChildStuff *c, const char *helperpath)
+  * Start a child process running function childProcess.
+  * This function only returns in the parent.
+  */
++#ifdef __riscos__
++static int
++riscos_vfork_trampoline(void *c)
++{
++    return (int)vforkChild((ChildStuff *)c);
++}
++#endif
++
+ static pid_t
+ startChild(JNIEnv *env, jobject process, ChildStuff *c, const char *helperpath) {
+     switch (c->mode) {
+ /* vfork(2) is deprecated on Darwin*/
+       #ifndef __APPLE__
+       case MODE_VFORK:
++#ifdef __riscos__
++      {
++        /* On MWC, vfork only works on core 0: run it on the launcher's
++           core-0 thread (java_md.c). Without MWC this calls it directly. */
++        extern int riscos_run_on_core0(int (*)(void *), void *) __attribute__((weak));
++        if (riscos_run_on_core0 != NULL)
++            return (pid_t)riscos_run_on_core0(riscos_vfork_trampoline, c);
++      }
++#endif
+         return vforkChild(c);
+       #endif
+       case MODE_FORK:
+@@ -789,6 +806,14 @@ Java_java_lang_ProcessImpl_forkAndExec(JNIEnv *env,
+     copyPipe(childenv, c->childenv);
+ 
+     c->redirectErrorStream = redirectErrorStream;
++#ifdef __riscos__
++    /* RISC OS: a vfork child (and so a posix_spawn child) runs to its end
++       before the parent goes on. POSIX_SPAWN mode's jspawnhelper would wait
++       for the ChildStuff the parent only sends after the spawn returns, so
++       use VFORK: the child sets up its descriptors and execs directly. */
++    if (mode == MODE_POSIX_SPAWN)
++        mode = MODE_VFORK;
++#endif
+     c->mode = mode;
+ 
+     /* In posix_spawn mode, require the child process to signal aliveness
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index 85b3eea7b..c8d44bd84 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -37,6 +37,82 @@
+ #include <stdlib.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
++#ifdef __riscos__
++#include <pthread.h>
++
++/* UnixLib rc62 (P100): thread stacks come from UnixLib's mmap area, so
++   HotSpot can MAP_FIXED and mprotect its own guard zones at their low end. */
++int __unixlib_mmap_stacks = 1;
++
++/* MWC: fork, vfork and exec only work on core 0 (UnixLib rc62 P98 refuses
++   them on a worker). With Java$MWC, every thread made after the launcher
++   opts in is a worker thread, and a thread made by a worker is too. So the
++   launcher makes this one core-0 thread first; riscos_run_on_core0 () runs a
++   function on it and waits. ProcessImpl_md.c sends its vfork here. */
++static pthread_mutex_t c0_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t c0_cond = PTHREAD_COND_INITIALIZER;
++static int (*c0_fn)(void *);
++static void *c0_arg;
++static int c0_result;
++static int c0_state;            /* 0 idle, 1 asked, 2 done */
++static int c0_running;
++
++static void *
++c0_main(void *unused)
++{
++    (void)unused;
++    pthread_mutex_lock(&c0_lock);
++    for (;;) {
++        while (c0_state != 1)
++            pthread_cond_wait(&c0_cond, &c0_lock);
++        pthread_mutex_unlock(&c0_lock);
++        int r = c0_fn(c0_arg);
++        pthread_mutex_lock(&c0_lock);
++        c0_result = r;
++        c0_state = 2;
++        pthread_cond_broadcast(&c0_cond);
++    }
++    return NULL;
++}
++
++JNIEXPORT int
++riscos_run_on_core0(int (*fn)(void *), void *arg)
++{
++    int r;
++    if (!c0_running)
++        return fn(arg);
++    pthread_mutex_lock(&c0_lock);
++    while (c0_state != 0)
++        pthread_cond_wait(&c0_cond, &c0_lock);
++    c0_fn = fn;
++    c0_arg = arg;
++    c0_state = 1;
++    pthread_cond_broadcast(&c0_cond);
++    while (c0_state != 2)
++        pthread_cond_wait(&c0_cond, &c0_lock);
++    r = c0_result;
++    c0_state = 0;
++    pthread_cond_broadcast(&c0_cond);
++    pthread_mutex_unlock(&c0_lock);
++    return r;
++}
++
++static void
++riscos_start_core0_thread(void)
++{
++    extern int pthread_attr_setmwc_np(pthread_attr_t *, int) __attribute__((weak));
++    pthread_attr_t a;
++    pthread_t t;
++    if (pthread_attr_setmwc_np == NULL || pthread_attr_init(&a) != 0)
++        return;
++    pthread_attr_setmwc_np(&a, 0);
++    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
++    if (pthread_create(&t, &a, c0_main, NULL) == 0)
++        c0_running = 1;
++    pthread_attr_destroy(&a);
++}
++#endif
++
+ #include <sys/types.h>
+ #include "manifest_info.h"
+ 
+@@ -295,7 +371,9 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+             extern int pthread_mwc_default_np(int) __attribute__((weak));
+             const char *m = getenv("Java$MWC");
+             if (m != NULL && *m != '\0' && *m != '0' && pthread_mwc_default_np != NULL) {
+-                int r = pthread_mwc_default_np(1);
++                int r;
++                riscos_start_core0_thread();
++                r = pthread_mwc_default_np(1);
+                 if (getenv("RISCOS_JAVA_DEBUG") != NULL)
+                     fprintf(stderr, "riscos: Java$MWC=%s pthread_mwc_default_np -> %d, cores %ld\n",
+                             m, r, sysconf(_SC_NPROCESSORS_ONLN));
+-- 
+2.43.0
+

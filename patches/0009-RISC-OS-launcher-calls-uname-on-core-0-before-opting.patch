@@ -1,0 +1,47 @@
+From b15ce334b8a29e329c779720d16356f5125f4446 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 16:50:06 +0000
+Subject: [PATCH 09/15] RISC OS: launcher calls uname() on core 0 before opting
+ in to MWC (port wraps uname)
+
+UnixLib's uname reads the CPU ID register after XOS_EnterOS, which a worker
+core forwards to core 0, so the MRC is undefined on the worker. The port's
+-Wl,--wrap=uname keeps the launcher's first answer.
+
+Tested on the Pi 4 (MWC 0.44, UnixLib rc57) with Java$MWC=1: -version,
+Bench, Gc (77 safepoints) and Par (2.56x with 4 threads) all run.
+
+---
+ src/java.base/unix/native/libjli/java_md.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index 85b3eea7b..ff9812a09 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -37,6 +37,9 @@
+ #include <stdlib.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
++#ifdef __riscos__
++#include <sys/utsname.h>
++#endif
+ #include <sys/types.h>
+ #include "manifest_info.h"
+ 
+@@ -293,7 +296,12 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+         // thread, goes to a worker core. Weak, so an older UnixLib links.
+         {
+             extern int pthread_mwc_default_np(int) __attribute__((weak));
++            extern int uname(struct utsname *);
+             const char *m = getenv("Java$MWC");
++            struct utsname un;
++            /* Once here on core 0: the port's uname wrapper keeps this
++               answer, because UnixLib's uname can't run on a worker. */
++            (void)uname(&un);
+             if (m != NULL && *m != '\0' && *m != '0' && pthread_mwc_default_np != NULL) {
+                 int r = pthread_mwc_default_np(1);
+                 if (getenv("RISCOS_JAVA_DEBUG") != NULL)
+-- 
+2.43.0
+

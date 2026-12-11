@@ -1,0 +1,39 @@
+From 76a0c03bc304abe7fd30ca086f7c53c46815ef3a Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 11:48:14 +0000
+Subject: [PATCH 01/15] riscos: configure target arm-riscos-gnueabihf as a
+ Linux variant
+
+---
+ make/autoconf/platform.m4 | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/make/autoconf/platform.m4 b/make/autoconf/platform.m4
+index 28aea489f..ae6361b4a 100644
+--- a/make/autoconf/platform.m4
++++ b/make/autoconf/platform.m4
+@@ -186,6 +186,12 @@ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_CPU],
+ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_OS],
+ [
+   case "$1" in
++    gnueabihf)
++      # RISC OS: GCCSDK's arm-riscos-gnueabihf (host_os is just "gnueabihf").
++      # Built as a Linux variant; the RISC OS parts are under __riscos__.
++      VAR_OS=linux
++      VAR_OS_TYPE=unix
++      ;;
+     *linux*)
+       VAR_OS=linux
+       VAR_OS_TYPE=unix
+@@ -253,7 +259,7 @@ AC_DEFUN([PLATFORM_EXTRACT_VARS_FROM_ABI],
+     *linux*-gnueabi)
+       VAR_ABI=gnueabi
+       ;;
+-    *linux*-gnueabihf)
++    *linux*-gnueabihf|gnueabihf)
+       VAR_ABI=gnueabihf
+       ;;
+     *linux*-gnuabi64)
+-- 
+2.43.0
+

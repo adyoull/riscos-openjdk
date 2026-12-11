@@ -1,0 +1,246 @@
+From 19ab0797ba5f54a2bc04d57a5e6527a9f62049e4 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 17:52:06 +0000
+Subject: [PATCH 15/15] RISC OS: fixes from code review
+
+- mntent token holds a zeroed FILE (feof/ferror macros read FILE fields)
+- os_linux: riscos_java_mwc_attr declared extern "C" (weak ref never resolved)
+- methodHandles: null trap before receiver klass load (linkToVirtual/Interface)
+- itable stub: null trap at ame_addr for AbstractMethodError
+- launcher: errno carried back from the core-0 helper; relative argv[0]
+- ProcessImpl: POSIX_SPAWN->VFORK before pipes are made (CLOEXEC)
+- signals: RISCOS_JAVA_DEBUG read at init, not in the handler
+
+---
+ src/hotspot/cpu/arm/methodHandles_arm.cpp     |  5 +++
+ src/hotspot/cpu/arm/vtableStubs_arm.cpp       |  6 ++++
+ src/hotspot/os/linux/os_linux.cpp             | 13 +++++---
+ src/hotspot/os/posix/signals_posix.cpp        | 11 +++++--
+ .../unix/native/libjava/ProcessImpl_md.c      | 17 +++++-----
+ src/java.base/unix/native/libjli/java_md.c    | 32 +++++++++++++++----
+ 6 files changed, 62 insertions(+), 22 deletions(-)
+
+diff --git a/src/hotspot/cpu/arm/methodHandles_arm.cpp b/src/hotspot/cpu/arm/methodHandles_arm.cpp
+index 752a08e92..a3c1636d5 100644
+--- a/src/hotspot/cpu/arm/methodHandles_arm.cpp
++++ b/src/hotspot/cpu/arm/methodHandles_arm.cpp
+@@ -334,6 +334,11 @@ void MethodHandles::generate_method_handle_dispatch(MacroAssembler* _masm,
+         __ null_check(receiver_reg, temp3);
+       } else {
+         // load receiver klass itself
++#ifdef __riscos__
++        // Page 0 is readable on RISC OS: a null receiver must trap here, or
++        // the klass comes from page 0 and the vtable/itable lookup goes wild.
++        __ riscos_null_trap(receiver_reg, temp1_recv_klass);
++#endif
+         __ load_klass(temp1_recv_klass, receiver_reg);
+         __ verify_klass_ptr(temp1_recv_klass);
+       }
+diff --git a/src/hotspot/cpu/arm/vtableStubs_arm.cpp b/src/hotspot/cpu/arm/vtableStubs_arm.cpp
+index 1e9329a98..b7cb89b2b 100644
+--- a/src/hotspot/cpu/arm/vtableStubs_arm.cpp
++++ b/src/hotspot/cpu/arm/vtableStubs_arm.cpp
+@@ -199,6 +199,12 @@ VtableStub* VtableStubs::create_itable_stub(int itable_index) {
+ #endif
+ 
+   address ame_addr = __ pc();
++#ifdef __riscos__
++  // A null Method* (abstract or unimplemented) must fault for
++  // AbstractMethodError; page 0 is readable on RISC OS, so trap. The handler
++  // looks up pc-4, the cmp at ame_addr, as for npe_addr.
++  __ riscos_null_trap(Rmethod, Rtemp);
++#endif
+ 
+   __ ldr(PC, Address(Rmethod, Method::from_compiled_offset()));
+ 
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index b8af8220d..c9a2b556f 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -1027,6 +1027,10 @@ static void init_adjust_stacksize_for_guard_pages() {
+ }
+ #endif // GLIBC
+ 
++#ifdef __riscos__
++extern "C" void riscos_java_mwc_attr(pthread_attr_t *) __attribute__((weak));
++#endif
++
+ bool os::create_thread(Thread* thread, ThreadType thr_type,
+                        size_t req_stack_size) {
+   assert(thread->osthread() == nullptr, "caller responsible");
+@@ -1052,11 +1056,10 @@ bool os::create_thread(Thread* thread, ThreadType thr_type,
+   }
+   pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+ #ifdef __riscos__
+-  {
+-    // Java decides where its threads run (Java$MWC, read by the launcher).
+-    extern void riscos_java_mwc_attr(pthread_attr_t *) __attribute__((weak));
+-    if (riscos_java_mwc_attr != nullptr) riscos_java_mwc_attr(&attr);
+-  }
++  // Java decides where its threads run (Java$MWC, read by the launcher).
++  // riscos_java_mwc_attr is C (java_md.c): declared extern "C" at file scope
++  // above, or the weak reference is to a C++ name and never resolves.
++  if (riscos_java_mwc_attr != nullptr) riscos_java_mwc_attr(&attr);
+ #endif
+ 
+   // Calculate stack size if it's not specified by caller.
+diff --git a/src/hotspot/os/posix/signals_posix.cpp b/src/hotspot/os/posix/signals_posix.cpp
+index 03d30ff65..ec6063128 100644
+--- a/src/hotspot/os/posix/signals_posix.cpp
++++ b/src/hotspot/os/posix/signals_posix.cpp
+@@ -659,12 +659,16 @@ int JVM_HANDLE_XXX_SIGNAL(int sig, siginfo_t* info,
+ }
+ 
+ // Entry point for the hotspot signal handler.
++#ifdef __riscos__
++// RISCOS_JAVA_DEBUG, read once in PosixSignals::init: getenv isn't
++// async-signal-safe (UnixLib reuses one buffer for RISC OS variables).
++static bool riscos_sigdebug = false;
++#endif
++
+ static void javaSignalHandler(int sig, siginfo_t* info, void* context) {
+   // Do not add any code here!
+   // Only add code to either JVM_HANDLE_XXX_SIGNAL or PosixSignals::pd_hotspot_signal_handler.
+ #ifdef __riscos__
+-  static int riscos_sigdebug = -1;
+-  if (riscos_sigdebug < 0) riscos_sigdebug = ::getenv("RISCOS_JAVA_DEBUG") != nullptr;
+   if (riscos_sigdebug) {
+     char b[160];
+     const ucontext_t* u = (const ucontext_t*)context;
+@@ -1863,6 +1867,9 @@ void SuspendedThreadTask::internal_do_task() {
+ }
+ 
+ int PosixSignals::init() {
++#ifdef __riscos__
++  riscos_sigdebug = ::getenv("RISCOS_JAVA_DEBUG") != nullptr;
++#endif
+   // initialize suspend/resume support - must do this before signal_sets_init()
+   if (SR_initialize() != 0) {
+     vm_exit_during_initialization("SR_initialize failed");
+diff --git a/src/java.base/unix/native/libjava/ProcessImpl_md.c b/src/java.base/unix/native/libjava/ProcessImpl_md.c
+index 8749eec57..03fd9b04e 100644
+--- a/src/java.base/unix/native/libjava/ProcessImpl_md.c
++++ b/src/java.base/unix/native/libjava/ProcessImpl_md.c
+@@ -768,6 +768,15 @@ Java_java_lang_ProcessImpl_forkAndExec(JNIEnv *env,
+     fds = (*env)->GetIntArrayElements(env, std_fds, NULL);
+     if (fds == NULL) goto Catch;
+ 
++#ifdef __riscos__
++    /* RISC OS: a vfork child (and so a posix_spawn child) runs to its end
++       before the parent goes on. POSIX_SPAWN mode's jspawnhelper would wait
++       for the ChildStuff the parent only sends after the spawn returns, so
++       use VFORK: the child sets up its descriptors and execs directly.
++       Done before the pipes are made, so they get VFORK's CLOEXEC. */
++    if (mode == MODE_POSIX_SPAWN)
++        mode = MODE_VFORK;
++#endif
+     if (mode == MODE_FORK || mode == MODE_VFORK) {
+         /* We cannot downport the full breadth of JDK-8377907 to JDK 25 and earlier, since such
+          * a change (including prerequisites) would be far too invasive for LTS releases. We
+@@ -806,14 +815,6 @@ Java_java_lang_ProcessImpl_forkAndExec(JNIEnv *env,
+     copyPipe(childenv, c->childenv);
+ 
+     c->redirectErrorStream = redirectErrorStream;
+-#ifdef __riscos__
+-    /* RISC OS: a vfork child (and so a posix_spawn child) runs to its end
+-       before the parent goes on. POSIX_SPAWN mode's jspawnhelper would wait
+-       for the ChildStuff the parent only sends after the spawn returns, so
+-       use VFORK: the child sets up its descriptors and execs directly. */
+-    if (mode == MODE_POSIX_SPAWN)
+-        mode = MODE_VFORK;
+-#endif
+     c->mode = mode;
+ 
+     /* In posix_spawn mode, require the child process to signal aliveness
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index a0230c751..e343f4cba 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -39,6 +39,7 @@
+ #include <unistd.h>
+ #ifdef __riscos__
+ #include <pthread.h>
++#include <errno.h>
+ 
+ /* UnixLib rc62 (P100): thread stacks come from UnixLib's mmap area, so
+    HotSpot can MAP_FIXED and mprotect its own guard zones at their low end. */
+@@ -68,6 +69,7 @@ static pthread_cond_t c0_cond = PTHREAD_COND_INITIALIZER;
+ static int (*c0_fn)(void *);
+ static void *c0_arg;
+ static int c0_result;
++static int c0_errno;            /* errno is per thread: carry it back */
+ static int c0_state;            /* 0 idle, 1 asked, 2 done */
+ static int c0_running;
+ 
+@@ -80,9 +82,12 @@ c0_main(void *unused)
+         while (c0_state != 1)
+             pthread_cond_wait(&c0_cond, &c0_lock);
+         pthread_mutex_unlock(&c0_lock);
++        errno = 0;
+         int r = c0_fn(c0_arg);
++        int e = errno;
+         pthread_mutex_lock(&c0_lock);
+         c0_result = r;
++        c0_errno = e;
+         c0_state = 2;
+         pthread_cond_broadcast(&c0_cond);
+     }
+@@ -92,7 +97,7 @@ c0_main(void *unused)
+ JNIEXPORT int
+ riscos_run_on_core0(int (*fn)(void *), void *arg)
+ {
+-    int r;
++    int r, e;
+     if (!c0_running)
+         return fn(arg);
+     pthread_mutex_lock(&c0_lock);
+@@ -105,9 +110,11 @@ riscos_run_on_core0(int (*fn)(void *), void *arg)
+     while (c0_state != 2)
+         pthread_cond_wait(&c0_cond, &c0_lock);
+     r = c0_result;
++    e = c0_errno;
+     c0_state = 0;
+     pthread_cond_broadcast(&c0_cond);
+     pthread_mutex_unlock(&c0_lock);
++    errno = e;
+     return r;
+ }
+ 
+@@ -729,17 +736,28 @@ SetExecname(char **argv)
+                    (argv[0][0] == '/' ||
+                     __unixify_std(argv[0], buf, sizeof(buf), __RISCOSIFY_FILETYPE_NOTSPECIFIED) != NULL)) {
+             char *slash;
++            char real[PATH_MAX+1];
+             if (argv[0][0] == '/')
+                 JLI_Snprintf(buf, sizeof(buf), "%s", argv[0]);
+-            exec_path = JLI_StringDup(buf);
+-            /* <home>/bin/java -> <home> */
+-            slash = strrchr(buf, '/');
+-            if (slash != NULL) {
+-                *slash = '\0';
++            /* A relative name ("bin/java", or "java" run from its own
++               directory) needs the current directory in front before the
++               last two parts can be taken off. */
++            if (buf[0] != '/' && realpath(buf, real) != NULL)
++                JLI_Snprintf(buf, sizeof(buf), "%s", real);
++            if (buf[0] != '/') {
++                JLI_ReportErrorMessage("java: can't tell where Java is from "
++                                       "\"%s\"; set JAVA_HOME", argv[0]);
++            } else {
++                exec_path = JLI_StringDup(buf);
++                /* <home>/bin/java -> <home> */
+                 slash = strrchr(buf, '/');
+                 if (slash != NULL) {
+                     *slash = '\0';
+-                    setenv("JAVA_HOME", buf, 1);
++                    slash = strrchr(buf, '/');
++                    if (slash != NULL) {
++                        *slash = '\0';
++                        setenv("JAVA_HOME", buf, 1);
++                    }
+                 }
+             }
+         }
+-- 
+2.43.0
+

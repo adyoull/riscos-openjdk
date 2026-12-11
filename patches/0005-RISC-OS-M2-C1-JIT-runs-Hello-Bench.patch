@@ -1,0 +1,58 @@
+From 03c411d039425452db5185ac59560834687fb822 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:41:36 +0000
+Subject: [PATCH 05/15] RISC OS M2: C1 JIT runs (Hello, Bench)
+
+- vfp3_32/simd only with COMPILER2, as upstream (D16 doesn't exist in a C1-only VM)
+- re-install the Java signal handler on entry (UnixLib resets to SIG_DFL)
+- port ucontext.h: uc_mcontext first (UnixLib passes struct sigcontext *)
+
+---
+ src/hotspot/cpu/arm/vm_version_arm_32.cpp |  8 +++++++-
+ src/hotspot/os/posix/signals_posix.cpp    | 11 +++++++++++
+ 2 files changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/src/hotspot/cpu/arm/vm_version_arm_32.cpp b/src/hotspot/cpu/arm/vm_version_arm_32.cpp
+index dce8be507..551693cd3 100644
+--- a/src/hotspot/cpu/arm/vm_version_arm_32.cpp
++++ b/src/hotspot/cpu/arm/vm_version_arm_32.cpp
+@@ -169,7 +169,13 @@ void VM_Version::initialize() {
+   // ARMv7 machine RISC OS 5 runs on (Pi 2-4, ARMX6/Cortex-A9, Titanium/
+   // Cortex-A15) has VFPv3 with 32 double registers, NEON and the
+   // multiprocessing extensions. TODO: ask VFPSupport_Features instead.
+-  _features |= vfp_m | vfp3_32_m | simd_m | mp_ext_m;
++  _features |= vfp_m | mp_ext_m;
++#ifdef COMPILER2
++  // As upstream: D16-D31 and NEON are only used (and only exist as
++  // FloatRegisters) when C2 is built in. Claiming vfp3_32 in a C1-only VM
++  // makes save_live_registers emit vpush {d16-d31} with an invalid register.
++  _features |= vfp3_32_m | simd_m;
++#endif
+ #else
+ #ifndef __SOFTFP__
+   address check_vfp_pc = g.generate_check_vfp();
+diff --git a/src/hotspot/os/posix/signals_posix.cpp b/src/hotspot/os/posix/signals_posix.cpp
+index 0157d354f..aaed19f76 100644
+--- a/src/hotspot/os/posix/signals_posix.cpp
++++ b/src/hotspot/os/posix/signals_posix.cpp
+@@ -662,6 +662,17 @@ int JVM_HANDLE_XXX_SIGNAL(int sig, siginfo_t* info,
+ static void javaSignalHandler(int sig, siginfo_t* info, void* context) {
+   // Do not add any code here!
+   // Only add code to either JVM_HANDLE_XXX_SIGNAL or PosixSignals::pd_hotspot_signal_handler.
++#ifdef __riscos__
++  // UnixLib resets a handler to SIG_DFL before calling it (System V
++  // semantics, whatever SA_RESETHAND says), so put ours back first.
++  {
++    struct sigaction sa;
++    sigemptyset(&sa.sa_mask);
++    sa.sa_sigaction = javaSignalHandler;
++    sa.sa_flags = SA_SIGINFO | SA_RESTART;
++    ::sigaction(sig, &sa, nullptr);
++  }
++#endif
+   (void)JVM_HANDLE_XXX_SIGNAL(sig, info, context, true);
+ }
+ 
+-- 
+2.43.0
+

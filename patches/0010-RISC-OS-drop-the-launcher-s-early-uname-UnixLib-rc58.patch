@@ -1,0 +1,42 @@
+From b47d06b29d60fdc153c93516026ef34915025fa1 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 17:16:55 +0000
+Subject: [PATCH 10/15] RISC OS: drop the launcher's early uname (UnixLib rc58
+ P90 makes uname worker-safe)
+
+Reverts b15ce334b.
+
+---
+ src/java.base/unix/native/libjli/java_md.c | 8 --------
+ 1 file changed, 8 deletions(-)
+
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index ff9812a09..85b3eea7b 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -37,9 +37,6 @@
+ #include <stdlib.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+-#ifdef __riscos__
+-#include <sys/utsname.h>
+-#endif
+ #include <sys/types.h>
+ #include "manifest_info.h"
+ 
+@@ -296,12 +293,7 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+         // thread, goes to a worker core. Weak, so an older UnixLib links.
+         {
+             extern int pthread_mwc_default_np(int) __attribute__((weak));
+-            extern int uname(struct utsname *);
+             const char *m = getenv("Java$MWC");
+-            struct utsname un;
+-            /* Once here on core 0: the port's uname wrapper keeps this
+-               answer, because UnixLib's uname can't run on a worker. */
+-            (void)uname(&un);
+             if (m != NULL && *m != '\0' && *m != '0' && pthread_mwc_default_np != NULL) {
+                 int r = pthread_mwc_default_np(1);
+                 if (getenv("RISCOS_JAVA_DEBUG") != NULL)
+-- 
+2.43.0
+

@@ -1,0 +1,217 @@
+From 5af1e74f6e52dff29c398316479bd3ebd7fedeb4 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 12:33:14 +0000
+Subject: [PATCH 03/15] riscos: launcher finds JAVA_HOME; CPU features without
+ SIGILL probes; no kuser helper; NetworkInterface/TimeZone stubs
+
+---
+ src/hotspot/cpu/arm/vm_version_arm_32.cpp     | 15 +++++++
+ src/hotspot/os/linux/os_linux.cpp             | 12 ++++++
+ .../linux_arm/vm_version_linux_arm_32.cpp     |  4 ++
+ .../unix/native/libjava/TimeZone_md.c         |  4 +-
+ src/java.base/unix/native/libjli/java_md.c    | 28 +++++++++++++
+ .../unix/native/libnet/NetworkInterface.c     | 41 +++++++++++++++++++
+ 6 files changed, 102 insertions(+), 2 deletions(-)
+
+diff --git a/src/hotspot/cpu/arm/vm_version_arm_32.cpp b/src/hotspot/cpu/arm/vm_version_arm_32.cpp
+index d09419360..dce8be507 100644
+--- a/src/hotspot/cpu/arm/vm_version_arm_32.cpp
++++ b/src/hotspot/cpu/arm/vm_version_arm_32.cpp
+@@ -131,7 +131,12 @@ void VM_Version::early_initialize() {
+   // any alternative solutions. At present this allows for the theoretical
+   // possibility of building for ARMv7 and then running on ARMv5 or 6. If that
+   // is impossible then the ARM port folk should clean this up.
++#ifdef __riscos__
++  // RISC OS has no Linux kernel helper page at 0xffff0f..; ARMv7 has LDREXD.
++  _kuser_helper_version = 0;
++#else
+   _kuser_helper_version = *(int*)KUSER_HELPER_VERSION_ADDR;
++#endif
+ #ifndef SUPPORTS_NATIVE_CX8
+   // armv7 has the ldrexd instruction that can be used to implement cx8
+   // armv5 with linux >= 3.1 can use kernel helper routine
+@@ -158,6 +163,14 @@ void VM_Version::initialize() {
+ 
+   VM_Version::_stored_pc_adjustment = pc_adjustment;
+ 
++#ifdef __riscos__
++  // RISC OS (OpenJDK port): the probes below rely on SIGILL with a ucontext
++  // whose PC the handler can move on, which UnixLib doesn't give yet. Every
++  // ARMv7 machine RISC OS 5 runs on (Pi 2-4, ARMX6/Cortex-A9, Titanium/
++  // Cortex-A15) has VFPv3 with 32 double registers, NEON and the
++  // multiprocessing extensions. TODO: ask VFPSupport_Features instead.
++  _features |= vfp_m | vfp3_32_m | simd_m | mp_ext_m;
++#else
+ #ifndef __SOFTFP__
+   address check_vfp_pc = g.generate_check_vfp();
+   check_vfp_t check_vfp = CAST_TO_FN_PTR(check_vfp_t, check_vfp_pc);
+@@ -196,6 +209,8 @@ void VM_Version::initialize() {
+     _features |= mp_ext_m;
+   }
+ 
++#endif // __riscos__
++
+   if (UseAESIntrinsics && !FLAG_IS_DEFAULT(UseAESIntrinsics)) {
+     warning("AES intrinsics are not available on this CPU");
+     FLAG_SET_DEFAULT(UseAESIntrinsics, false);
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index bb6e13282..ca9983165 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -2912,6 +2912,18 @@ void os::jvm_path(char *buf, jint buflen) {
+     return;
+   }
+ 
++#ifdef __riscos__
++  // A static program on RISC OS: the launcher sets JAVA_HOME (Unix form).
++  {
++    const char* home = ::getenv("JAVA_HOME");
++    if (home != nullptr && home[0] != '\0') {
++      jio_snprintf(buf, buflen, "%s/bin/java", home);
++      strncpy(saved_jvm_path, buf, MAXPATHLEN);
++      saved_jvm_path[MAXPATHLEN - 1] = '\0';
++      return;
++    }
++  }
++#endif
+   char dli_fname[MAXPATHLEN];
+   dli_fname[0] = '\0';
+   bool ret = dll_address_to_library_name(
+diff --git a/src/hotspot/os_cpu/linux_arm/vm_version_linux_arm_32.cpp b/src/hotspot/os_cpu/linux_arm/vm_version_linux_arm_32.cpp
+index d1ef511d9..425f4ec1e 100644
+--- a/src/hotspot/os_cpu/linux_arm/vm_version_linux_arm_32.cpp
++++ b/src/hotspot/os_cpu/linux_arm/vm_version_linux_arm_32.cpp
+@@ -36,6 +36,10 @@ void VM_Version::get_os_cpu_info() {
+   if (done) return;
+   done = true;
+ 
++#ifdef __riscos__
++  _arm_arch = 7;  // RISC OS 5 on ARMv7 or later (run as ARMv7).
++  return;
++#endif
+   uname(&name);
+   if (strncmp(name.machine, "aarch64", 7) == 0) {
+     _arm_arch = 8;
+diff --git a/src/java.base/unix/native/libjava/TimeZone_md.c b/src/java.base/unix/native/libjava/TimeZone_md.c
+index bc2ed500d..c46c3afae 100644
+--- a/src/java.base/unix/native/libjava/TimeZone_md.c
++++ b/src/java.base/unix/native/libjava/TimeZone_md.c
+@@ -45,7 +45,7 @@
+ #define filegets        fgets
+ #define fileclose       fclose
+ 
+-#if defined(__linux__) || defined(_ALLBSD_SOURCE)
++#if defined(__linux__) || defined(_ALLBSD_SOURCE) || defined(__riscos__)
+ static const char *ZONEINFO_DIR = "/usr/share/zoneinfo";
+ static const char *DEFAULT_ZONEINFO_FILE = "/etc/localtime";
+ #else
+@@ -56,7 +56,7 @@ static const char *DEFAULT_ZONEINFO_FILE = "/usr/share/lib/zoneinfo/localtime";
+ 
+ static const char popularZones[][4] = {"UTC", "GMT"};
+ 
+-#if defined(__linux__) || defined(MACOSX)
++#if defined(__linux__) || defined(MACOSX) || defined(__riscos__)
+ static char *isFileIdentical(char* buf, size_t size, char *pathname);
+ 
+ /*
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index 0a61971b0..386003a85 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -24,6 +24,9 @@
+  */
+ 
+ #include "java.h"
++#ifdef __riscos__
++#include <unixlib/local.h>
++#endif
+ #include "jvm_md.h"
+ #include <dirent.h>
+ #include <dlfcn.h>
+@@ -586,6 +589,31 @@ SetExecname(char **argv)
+             exec_path = JLI_StringDup(buf);
+         }
+     }
++#elif defined(__riscos__)
++    {
++        /* RISC OS: JAVA_HOME (a Unix-style path) if it's set, else the
++           program's own name, which RISC OS gives in its own form. */
++        const char *home = getenv("JAVA_HOME");
++        char buf[PATH_MAX+1];
++        if (home != NULL && *home != '\0') {
++            JLI_Snprintf(buf, sizeof(buf), "%s/bin/java", home);
++            exec_path = JLI_StringDup(buf);
++        } else if (argv[0] != NULL && argv[0][0] != '/' &&
++                   __unixify_std(argv[0], buf, sizeof(buf), __RISCOSIFY_FILETYPE_NOTSPECIFIED) != NULL) {
++            char *slash;
++            exec_path = JLI_StringDup(buf);
++            /* Tell the VM where its home is: <home>/bin/java -> <home>. */
++            slash = strrchr(buf, '/');
++            if (slash != NULL) {
++                *slash = '\0';
++                slash = strrchr(buf, '/');
++                if (slash != NULL) {
++                    *slash = '\0';
++                    setenv("JAVA_HOME", buf, 1);
++                }
++            }
++        }
++    }
+ #else /* !__linux__ */
+     {
+         /* Not implemented */
+diff --git a/src/java.base/unix/native/libnet/NetworkInterface.c b/src/java.base/unix/native/libnet/NetworkInterface.c
+index 5ed99f256..ea2d5c3f2 100644
+--- a/src/java.base/unix/native/libnet/NetworkInterface.c
++++ b/src/java.base/unix/native/libnet/NetworkInterface.c
+@@ -1389,6 +1389,47 @@ static int getFlags(int sock, const char *ifname, int *flags) {
+ #endif /* __linux__ */
+ 
+ /** AIX **/
++#if defined(__riscos__)
++
++/*
++ * RISC OS (OpenJDK port, M1): no interface enumeration yet. The machine
++ * reports no network interfaces; sockets themselves still work.
++ */
++static int openSocketWithFallback(JNIEnv *env, const char *ifname) {
++    int sock;
++    if ((sock = socket(AF_INET, SOCK_DGRAM, 0)) < 0) {
++        JNU_ThrowByNameWithMessageAndLastError
++            (env, JNU_JAVANETPKG "SocketException", "IPV4 Socket creation failed");
++        return -1;
++    }
++    return sock;
++}
++
++static netif *enumIPv4Interfaces(JNIEnv *env, int sock, netif *ifs) {
++    return ifs;
++}
++
++static netif *enumIPv6Interfaces(JNIEnv *env, int sock, netif *ifs) {
++    return ifs;
++}
++
++static int getMacAddress
++  (JNIEnv *env, const char *ifname, const struct in_addr *addr,
++   unsigned char *buf)
++{
++    return -1;
++}
++
++static int getMTU(JNIEnv *env, int sock, const char *ifname) {
++    return -1;
++}
++
++static int getFlags(int sock, const char *ifname, int *flags) {
++    return -1;
++}
++
++#endif /* __riscos__ */
++
+ #if defined(_AIX)
+ 
+ /* seems getkerninfo is guarded by _KERNEL in the system headers */
+-- 
+2.43.0
+

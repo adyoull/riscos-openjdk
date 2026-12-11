@@ -1,0 +1,167 @@
+From 91a5d9d5f6aaad74a7d7cf3d84f4da41df3e1426 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 16:00:46 +0000
+Subject: [PATCH 08/15] RISC OS: MWC support - Java$MWC opt-in, MWC-aware
+ processor count, fault-free C1 polls and not-entrant entry
+
+- launcher: Java$MWC (not 0) calls pthread_mwc_default_np(1) before the
+  Java main thread is made, so Java threads run on MWC worker cores
+- processor count = max(CONF, ONLN): UnixLib counts the workers, is_MP()
+  true, barriers emitted
+- C1 loop and return safepoint polls test the polling word and branch to
+  the safepoint blobs (saved_exception_pc set by hand) instead of loading
+  from the polling page: no fault, so safe on a worker where faults can't
+  be resumed
+- not-entrant: B to the handle-wrong-method stub instead of udf (SIGILL)
+
+---
+ src/hotspot/cpu/arm/c1_LIRAssembler_arm.cpp | 44 +++++++++++++++++++++
+ src/hotspot/cpu/arm/nativeInst_arm_32.cpp   | 10 +++++
+ src/hotspot/os/linux/os_linux.cpp           | 11 ++++++
+ src/java.base/unix/native/libjli/java_md.c  | 13 ++++++
+ 4 files changed, 78 insertions(+)
+
+diff --git a/src/hotspot/cpu/arm/c1_LIRAssembler_arm.cpp b/src/hotspot/cpu/arm/c1_LIRAssembler_arm.cpp
+index 5afeaf058..cd5c9a103 100644
+--- a/src/hotspot/cpu/arm/c1_LIRAssembler_arm.cpp
++++ b/src/hotspot/cpu/arm/c1_LIRAssembler_arm.cpp
+@@ -35,6 +35,7 @@
+ #include "nativeInst_arm.hpp"
+ #include "oops/objArrayKlass.hpp"
+ #include "runtime/frame.inline.hpp"
++#include "runtime/safepointMechanism.hpp"
+ #include "runtime/sharedRuntime.hpp"
+ #include "runtime/stubRoutines.hpp"
+ #include "utilities/powerOfTwo.hpp"
+@@ -286,17 +287,60 @@ int LIR_Assembler::emit_deopt_handler() {
+ void LIR_Assembler::return_op(LIR_Opr result, C1SafepointPollStub* code_stub) {
+   // Pop the frame before safepoint polling
+   __ remove_frame(initial_frame_size_in_bytes());
++#ifdef __riscos__
++  // RISC OS: no fault-based polls, so a thread on an MWC worker core (where
++  // a fault can't be resumed) never faults here. Test the polling word; if
++  // armed, record the poll pc and enter the return-poll blob as the signal
++  // handler would.
++  Label check, poll;
++  __ b(check);
++  __ bind(poll);
++  __ relocate(relocInfo::poll_return_type);
++  __ nop();                                   // the "poll instruction"
++  __ bind(check);
++  __ ldr_u32(Rtemp, Address(Rthread, JavaThread::polling_word_offset()));
++  __ tst(Rtemp, SafepointMechanism::poll_bit());
++  __ bx(LR, eq);
++  __ adr(Rtemp, poll);
++  __ str(Rtemp, Address(Rthread, JavaThread::saved_exception_pc_offset()));
++  __ jump(SharedRuntime::polling_page_return_handler_blob()->entry_point(),
++          relocInfo::runtime_call_type, Rtemp);
++#else
+   __ read_polling_page(Rtemp, relocInfo::poll_return_type);
+   __ ret();
++#endif
+ }
+ 
+ int LIR_Assembler::safepoint_poll(LIR_Opr tmp, CodeEmitInfo* info) {
+ 
++#ifdef __riscos__
++  // RISC OS: polling-word test instead of a polling-page load (see
++  // return_op). The safepoint blob resumes at the poll pc + 4, which is
++  // the "b done" after the nop.
++  Label check, poll, done;
++  __ b(check);
++  __ bind(poll);
++  int offset = __ offset();
++  __ relocate(relocInfo::poll_type);
++  add_debug_info_for_branch(info); // help pc_desc_at to find correct scope for current PC
++  __ nop();                                   // the "poll instruction"
++  __ b(done);
++  __ bind(check);
++  __ ldr_u32(Rtemp, Address(Rthread, JavaThread::polling_word_offset()));
++  __ tst(Rtemp, SafepointMechanism::poll_bit());
++  __ b(done, eq);
++  __ adr(Rtemp, poll);
++  __ str(Rtemp, Address(Rthread, JavaThread::saved_exception_pc_offset()));
++  __ jump(SharedRuntime::polling_page_safepoint_handler_blob()->entry_point(),
++          relocInfo::runtime_call_type, Rtemp);
++  __ bind(done);
++#else
+   int offset = __ offset();
+   __ get_polling_page(Rtemp);
+   __ relocate(relocInfo::poll_type);
+   add_debug_info_for_branch(info); // help pc_desc_at to find correct scope for current PC
+   __ ldr(Rtemp, Address(Rtemp));
++#endif
+ 
+   return offset;
+ }
+diff --git a/src/hotspot/cpu/arm/nativeInst_arm_32.cpp b/src/hotspot/cpu/arm/nativeInst_arm_32.cpp
+index 2caf2d758..6b894423c 100644
+--- a/src/hotspot/cpu/arm/nativeInst_arm_32.cpp
++++ b/src/hotspot/cpu/arm/nativeInst_arm_32.cpp
+@@ -288,6 +288,16 @@ void RawNativeJump::check_verified_entry_alignment(address entry, address verifi
+ void RawNativeJump::patch_verified_entry(address entry, address verified_entry, address dest) {
+   assert(dest == SharedRuntime::get_handle_wrong_method_stub(), "should be");
+   int *a = (int *)verified_entry;
++#ifdef __riscos__
++  // RISC OS: branch to the handle-wrong-method stub rather than trapping
++  // through SIGILL, which a thread on an MWC worker core can't resume from.
++  // The code cache (32 MB for C1) is within a B's reach; keep the illegal
++  // instruction as the fallback.
++  intptr_t off = (intptr_t)dest - (intptr_t)verified_entry - 8;
++  if (off > -0x2000000 && off < 0x2000000) {
++    a[0] = 0xea000000 | (((unsigned int)off >> 2) & 0x00ffffff);
++  } else
++#endif
+   a[0] = not_entrant_illegal_instruction; // always illegal
+   ICache::invalidate_range((address)&a[0], sizeof a[0]);
+ }
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index 544e5bac0..22b4c9a38 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -537,7 +537,18 @@ static const char *unstable_chroot_error = "/proc file system not found.\n"
+                      "environment on Linux when /proc filesystem is not mounted.";
+ 
+ void os::Linux::initialize_system_info() {
++#ifdef __riscos__
++  // RISC OS: UnixLib counts MWC's worker cores only once the program has
++  // opted in (the launcher does that before the VM starts, for Java$MWC),
++  // and _SC_NPROCESSORS_ONLN is the one that knows. More than 1 makes
++  // is_MP() true, so the generated code has its memory barriers.
++  {
++    long conf = sysconf(_SC_NPROCESSORS_CONF), onln = sysconf(_SC_NPROCESSORS_ONLN);
++    set_processor_count((int)MAX2(MAX2(conf, onln), 1L));
++  }
++#else
+   set_processor_count((int)sysconf(_SC_NPROCESSORS_CONF));
++#endif
+   if (processor_count() == 1) {
+     pid_t pid = os::Linux::gettid();
+     char fname[32];
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index 243f74377..85b3eea7b 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -288,6 +288,19 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+         // RISC OS: work out the program's path now; that sets JAVA_HOME,
+         // which is how the VM finds its home (os::jvm_path).
+         SetExecname(*pargv);
++        // MWC (worker cores on the Pi 4): with Java$MWC set to anything but
++        // 0, every thread made from here on, starting with the Java main
++        // thread, goes to a worker core. Weak, so an older UnixLib links.
++        {
++            extern int pthread_mwc_default_np(int) __attribute__((weak));
++            const char *m = getenv("Java$MWC");
++            if (m != NULL && *m != '\0' && *m != '0' && pthread_mwc_default_np != NULL) {
++                int r = pthread_mwc_default_np(1);
++                if (getenv("RISCOS_JAVA_DEBUG") != NULL)
++                    fprintf(stderr, "riscos: Java$MWC=%s pthread_mwc_default_np -> %d, cores %ld\n",
++                            m, r, sysconf(_SC_NPROCESSORS_ONLN));
++            }
++        }
+ #endif
+         return;
+     }
+-- 
+2.43.0
+

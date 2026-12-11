@@ -1,0 +1,43 @@
+From e06b697c8416a9f3a6b525672adc8b75b337e2b6 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 08:03:26 +0000
+Subject: [PATCH 13/15] RISC OS: check a program path exists before exec in
+ JDK_execvpe (also the execvp branch)
+
+Tested on the Pi with UnixLib rc63: ProcessBuilder passes in full on core 0
+and with Java$MWC (missing program -> IOException ENOENT); StackOverflowError
+on core 0: 1000 overflows, 20 threads.
+
+---
+ src/java.base/unix/native/libjava/childproc.c | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/src/java.base/unix/native/libjava/childproc.c b/src/java.base/unix/native/libjava/childproc.c
+index c19924da7..4770a732b 100644
+--- a/src/java.base/unix/native/libjava/childproc.c
++++ b/src/java.base/unix/native/libjava/childproc.c
+@@ -279,6 +279,21 @@ JDK_execvpe(int mode, const char *file,
+             const char *argv[],
+             const char *const envp[])
+ {
++#ifdef __riscos__
++    /* RISC OS: exec of a missing file doesn't fail back to us (the OS
++       reports it and the child ends), so check a path first. This also
++       covers the execvp branch below, which execve_with_shell_fallback's
++       own check doesn't reach. */
++    if (strchr(file, '/') != NULL) {
++        struct stat st;
++        if (stat(file, &st) != 0)
++            return;                 /* errno from stat */
++        if (S_ISDIR(st.st_mode)) {
++            errno = EACCES;
++            return;
++        }
++    }
++#endif
+     if (envp == NULL || (char **) envp == environ) {
+         execvp(file, (char **) argv);
+         return;
+-- 
+2.43.0
+

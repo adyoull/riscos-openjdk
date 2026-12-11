@@ -1,0 +1,41 @@
+From b79e117d6a91f4e1b088e5c441ae6413f950c882 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 15:04:36 +0000
+Subject: [PATCH 06/15] RISC OS: UnixLib rc56 keeps handlers (drop re-install);
+ RISCOS_JAVA_DEBUG signal trace
+
+---
+ src/hotspot/os/posix/signals_posix.cpp | 17 +++++++++--------
+ 1 file changed, 9 insertions(+), 8 deletions(-)
+
+diff --git a/src/hotspot/os/posix/signals_posix.cpp b/src/hotspot/os/posix/signals_posix.cpp
+index aaed19f76..03d30ff65 100644
+--- a/src/hotspot/os/posix/signals_posix.cpp
++++ b/src/hotspot/os/posix/signals_posix.cpp
+@@ -663,14 +663,15 @@ static void javaSignalHandler(int sig, siginfo_t* info, void* context) {
+   // Do not add any code here!
+   // Only add code to either JVM_HANDLE_XXX_SIGNAL or PosixSignals::pd_hotspot_signal_handler.
+ #ifdef __riscos__
+-  // UnixLib resets a handler to SIG_DFL before calling it (System V
+-  // semantics, whatever SA_RESETHAND says), so put ours back first.
+-  {
+-    struct sigaction sa;
+-    sigemptyset(&sa.sa_mask);
+-    sa.sa_sigaction = javaSignalHandler;
+-    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+-    ::sigaction(sig, &sa, nullptr);
++  static int riscos_sigdebug = -1;
++  if (riscos_sigdebug < 0) riscos_sigdebug = ::getenv("RISCOS_JAVA_DEBUG") != nullptr;
++  if (riscos_sigdebug) {
++    char b[160];
++    const ucontext_t* u = (const ucontext_t*)context;
++    int n = os::snprintf_checked(b, sizeof b, "[riscos] javaSignalHandler sig=%d code=%d addr=%p pc=%lx\n",
++                         sig, info ? info->si_code : -1, info ? info->si_addr : nullptr,
++                         u ? (unsigned long)u->uc_mcontext.arm_pc : 0UL);
++    (void)::write(2, b, n);
+   }
+ #endif
+   (void)JVM_HANDLE_XXX_SIGNAL(sig, info, context, true);
+-- 
+2.43.0
+

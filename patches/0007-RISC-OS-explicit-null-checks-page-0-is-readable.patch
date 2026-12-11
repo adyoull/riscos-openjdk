@@ -1,0 +1,282 @@
+From fbcbcd2da76fb3b96ed90c268b24174a9c495af5 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 15:25:47 +0000
+Subject: [PATCH 07/15] RISC OS: explicit null checks (page 0 is readable)
+
+MacroAssembler::riscos_null_trap: cmp reg,#0 ; ldreq tmp,[reg,#-4] faults at
+0xFFFFFFFC only when reg is null. Used by MacroAssembler::null_check, the
+interpreter's array/arraylength/invoke receiver sites, vtable/itable stubs,
+the MethodHandle lambda-form entry, and every C1 memory op carrying null-check
+debug info (mem2reg, reg2mem, volatile moves, load_klass, array store check,
+lock_object). The SIGSEGV handler takes a fault at 0xFFFFF000+ as a null
+check and looks the pc up one instruction back (the cmp).
+
+Tested on the Pi (UnixLib rc56): 12 kinds of null access give NPE both
+interpreted and C1-compiled; 5000/5000 NPEs from a compiled loop.
+
+---
+ src/hotspot/cpu/arm/c1_LIRAssembler_arm.cpp   | 37 +++++++++++++++++++
+ src/hotspot/cpu/arm/c1_MacroAssembler_arm.cpp |  3 ++
+ src/hotspot/cpu/arm/macroAssembler_arm.cpp    |  4 ++
+ src/hotspot/cpu/arm/macroAssembler_arm.hpp    | 12 ++++++
+ src/hotspot/cpu/arm/methodHandles_arm.cpp     |  3 ++
+ src/hotspot/cpu/arm/templateTable_arm.cpp     | 12 ++++++
+ src/hotspot/cpu/arm/vtableStubs_arm.cpp       |  6 +++
+ src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp | 11 ++++++
+ 8 files changed, 88 insertions(+)
+
+diff --git a/src/hotspot/cpu/arm/c1_LIRAssembler_arm.cpp b/src/hotspot/cpu/arm/c1_LIRAssembler_arm.cpp
+index 2f7901db8..5afeaf058 100644
+--- a/src/hotspot/cpu/arm/c1_LIRAssembler_arm.cpp
++++ b/src/hotspot/cpu/arm/c1_LIRAssembler_arm.cpp
+@@ -498,12 +498,23 @@ void LIR_Assembler::reg2mem(LIR_Opr src, LIR_Opr dest, BasicType type,
+   Register base_reg = to_addr->base()->as_pointer_register();
+   const bool needs_patching = (patch_code != lir_patch_none);
+ 
++#ifdef __riscos__
++  int riscos_npe_offset = -1;
++  if (info != nullptr) {
++    riscos_npe_offset = code_offset();
++    __ riscos_null_trap(base_reg);
++  }
++#endif
++
+   PatchingStub* patch = nullptr;
+   if (needs_patching) {
+     patch = new PatchingStub(_masm, PatchingStub::access_field_id);
+   }
+ 
+   int null_check_offset = code_offset();
++#ifdef __riscos__
++  if (riscos_npe_offset >= 0) null_check_offset = riscos_npe_offset;
++#endif
+ 
+   switch (type) {
+     case T_ARRAY:
+@@ -700,13 +711,22 @@ void LIR_Assembler::mem2reg(LIR_Opr src, LIR_Opr dest, BasicType type,
+ 
+   Register base_reg = addr->base()->as_pointer_register();
+ 
++#ifdef __riscos__
++  // Null-check trap first, outside the region a PatchingStub copies.
++  if (info != nullptr) {
++    add_debug_info_for_null_check_here(info);
++    __ riscos_null_trap(base_reg);
++  }
++#endif
+   PatchingStub* patch = nullptr;
+   if (patch_code != lir_patch_none) {
+     patch = new PatchingStub(_masm, PatchingStub::access_field_id);
+   }
++#ifndef __riscos__
+   if (info != nullptr) {
+     add_debug_info_for_null_check_here(info);
+   }
++#endif
+ 
+   switch (type) {
+     case T_OBJECT:  // fall through
+@@ -1121,6 +1141,9 @@ void LIR_Assembler::emit_opTypeCheck(LIR_OpTypeCheck* op) {
+       }
+       assert_different_registers(k_RInfo, value);
+       add_debug_info_for_null_check_here(op->info_for_exception());
++#ifdef __riscos__
++      __ riscos_null_trap(array);
++#endif
+       __ load_klass(k_RInfo, array);
+       __ load_klass(klass_RInfo, value);
+       __ ldr(k_RInfo, Address(k_RInfo, ObjArrayKlass::element_klass_offset()));
+@@ -2460,6 +2483,9 @@ void LIR_Assembler::emit_load_klass(LIR_OpLoadKlass* op) {
+   CodeEmitInfo* info = op->info();
+   if (info != nullptr) {
+     add_debug_info_for_null_check_here(info);
++#ifdef __riscos__
++    __ riscos_null_trap(obj);
++#endif
+   }
+ 
+   if (UseCompressedClassPointers) { // On 32 bit arm??
+@@ -2648,6 +2674,14 @@ void LIR_Assembler::volatile_move_op(LIR_Opr src, LIR_Opr dest, BasicType type,
+          "Simple move_op is called for all other cases");
+ 
+   int null_check_offset;
++#ifdef __riscos__
++  int riscos_npe_offset = -1;
++  if (info != nullptr) {
++    const LIR_Address* a = dest->is_address() ? dest->as_address_ptr() : src->as_address_ptr();
++    riscos_npe_offset = code_offset();
++    __ riscos_null_trap(a->base()->as_register());
++  }
++#endif
+   if (dest->is_address()) {
+     // Store
+     const LIR_Address* addr = dest->as_address_ptr();
+@@ -2681,6 +2715,9 @@ void LIR_Assembler::volatile_move_op(LIR_Opr src, LIR_Opr dest, BasicType type,
+     }
+   }
+ 
++#ifdef __riscos__
++  if (riscos_npe_offset >= 0) null_check_offset = riscos_npe_offset;
++#endif
+   if (info != nullptr) {
+     add_debug_info_for_null_check(null_check_offset, info);
+   }
+diff --git a/src/hotspot/cpu/arm/c1_MacroAssembler_arm.cpp b/src/hotspot/cpu/arm/c1_MacroAssembler_arm.cpp
+index 195607d5c..35e368835 100644
+--- a/src/hotspot/cpu/arm/c1_MacroAssembler_arm.cpp
++++ b/src/hotspot/cpu/arm/c1_MacroAssembler_arm.cpp
+@@ -191,6 +191,9 @@ int C1_MacroAssembler::lock_object(Register hdr, Register obj, Register disp_hdr
+   str(obj, Address(disp_hdr, obj_offset));
+ 
+   null_check_offset = offset();
++#ifdef __riscos__
++  riscos_null_trap(obj);
++#endif
+ 
+   if (DiagnoseSyncOnValueBasedClasses != 0) {
+     load_klass(tmp2, obj);
+diff --git a/src/hotspot/cpu/arm/macroAssembler_arm.cpp b/src/hotspot/cpu/arm/macroAssembler_arm.cpp
+index 3dcde7d89..93057106e 100644
+--- a/src/hotspot/cpu/arm/macroAssembler_arm.cpp
++++ b/src/hotspot/cpu/arm/macroAssembler_arm.cpp
+@@ -936,6 +936,10 @@ void MacroAssembler::c2bool(Register x)
+ }
+ 
+ void MacroAssembler::null_check(Register reg, Register tmp, int offset) {
++#ifdef __riscos__
++  riscos_null_trap(reg, tmp == noreg ? Rtemp : tmp);
++  return;
++#endif
+   if (needs_explicit_null_check(offset)) {
+     assert_different_registers(reg, tmp);
+     if (tmp == noreg) {
+diff --git a/src/hotspot/cpu/arm/macroAssembler_arm.hpp b/src/hotspot/cpu/arm/macroAssembler_arm.hpp
+index d60b38e42..0177ffac1 100644
+--- a/src/hotspot/cpu/arm/macroAssembler_arm.hpp
++++ b/src/hotspot/cpu/arm/macroAssembler_arm.hpp
+@@ -338,6 +338,18 @@ class MacroAssembler: public Assembler {
+ #define verify_klass_ptr(reg) _verify_klass_ptr(reg, "broken klass " #reg, __FILE__, __LINE__)
+ 
+   void null_check(Register reg, Register tmp, int offset = -1);
++#ifdef __riscos__
++  // RISC OS: page 0 is mapped and readable (it holds &FDFDFDFD), so a null
++  // access with a small offset doesn't fault. This traps instead: when reg
++  // is null the load is from 0xFFFFFFFC, which faults; otherwise nothing is
++  // loaded. The signal handler treats a fault at 0xFFFFF000 and above as a
++  // null check and looks the pc up 4 bytes back, at the cmp, so callers
++  // record the null-check pc just before calling this.
++  void riscos_null_trap(Register reg, Register tmp = Rtemp) {
++    cmp(reg, 0);
++    ldr(tmp, Address(reg, -4), eq);
++  }
++#endif
+   inline void null_check(Register reg) { null_check(reg, noreg, -1); } // for C1 lir_null_check
+ 
+   // Puts address of allocated object into register `obj` and end of allocated object into register `obj_end`.
+diff --git a/src/hotspot/cpu/arm/methodHandles_arm.cpp b/src/hotspot/cpu/arm/methodHandles_arm.cpp
+index 3710fa33f..752a08e92 100644
+--- a/src/hotspot/cpu/arm/methodHandles_arm.cpp
++++ b/src/hotspot/cpu/arm/methodHandles_arm.cpp
+@@ -152,6 +152,9 @@ void MethodHandles::jump_to_lambda_form(MacroAssembler* _masm,
+   assert_different_registers(recv, tmp, Rmethod);
+ 
+   // Load the invoker, as MH -> MH.form -> LF.vmentry
++#ifdef __riscos__
++  __ riscos_null_trap(recv, tmp);
++#endif
+   __ load_heap_oop(tmp, Address(recv, NONZERO(java_lang_invoke_MethodHandle::form_offset())));
+   __ verify_oop(tmp);
+ 
+diff --git a/src/hotspot/cpu/arm/templateTable_arm.cpp b/src/hotspot/cpu/arm/templateTable_arm.cpp
+index 50e3761dc..730f6ef5d 100644
+--- a/src/hotspot/cpu/arm/templateTable_arm.cpp
++++ b/src/hotspot/cpu/arm/templateTable_arm.cpp
+@@ -822,6 +822,9 @@ void TemplateTable::index_check(Register array, Register index) {
+ 
+ void TemplateTable::index_check_without_pop(Register array, Register index) {
+   assert_different_registers(array, index, Rtemp);
++#ifdef __riscos__
++  __ null_check(array, Rtemp);
++#endif
+   // check index
+   __ ldr_s32(Rtemp, Address(array, arrayOopDesc::length_offset_in_bytes()));
+   __ cmp_32(index, Rtemp);
+@@ -3706,6 +3709,9 @@ void TemplateTable::invokevirtual_helper(Register index,
+   __ bind(notFinal);
+ 
+   // get receiver klass
++#ifdef __riscos__
++  __ null_check(recv, Rtemp);
++#endif
+   __ load_klass(recv_klass, recv);
+ 
+   // profile this call
+@@ -3811,6 +3817,9 @@ void TemplateTable::invokeinterface(int byte_no) {
+   __ bind(notObjectMethod);
+ 
+   // Get receiver klass into Rklass - also a null check
++#ifdef __riscos__
++  __ null_check(Rrecv, Rtemp);
++#endif
+   __ load_klass(Rklass, Rrecv);
+ 
+   // Check for private method invocation - indicated by vfinal
+@@ -4108,6 +4117,9 @@ void TemplateTable::anewarray() {
+ 
+ void TemplateTable::arraylength() {
+   transition(atos, itos);
++#ifdef __riscos__
++  __ null_check(R0_tos, Rtemp);
++#endif
+   __ ldr_s32(R0_tos, Address(R0_tos, arrayOopDesc::length_offset_in_bytes()));
+ }
+ 
+diff --git a/src/hotspot/cpu/arm/vtableStubs_arm.cpp b/src/hotspot/cpu/arm/vtableStubs_arm.cpp
+index 2d7ccd196..1e9329a98 100644
+--- a/src/hotspot/cpu/arm/vtableStubs_arm.cpp
++++ b/src/hotspot/cpu/arm/vtableStubs_arm.cpp
+@@ -77,6 +77,9 @@ VtableStub* VtableStubs::create_vtable_stub(int vtable_index) {
+   const Register tmp = Rtemp; // Rtemp OK, should be free at call sites
+ 
+   address npe_addr = __ pc();
++#ifdef __riscos__
++  __ riscos_null_trap(R0, tmp);
++#endif
+   __ load_klass(tmp, R0);
+ 
+ #ifndef PRODUCT
+@@ -156,6 +159,9 @@ VtableStub* VtableStubs::create_itable_stub(int itable_index) {
+ 
+   // get receiver klass (also an implicit null-check)
+   address npe_addr = __ pc();
++#ifdef __riscos__
++  __ riscos_null_trap(R0, Rclass);
++#endif
+   __ load_klass(Rclass, R0);
+ 
+   // Receiver subtype check against REFC.
+diff --git a/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp b/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp
+index 677e90883..63b815b59 100644
+--- a/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp
++++ b/src/hotspot/os_cpu/linux_arm/os_linux_arm.cpp
+@@ -359,6 +359,17 @@ bool PosixSignals::pd_hotspot_signal_handler(int sig, siginfo_t* info,
+              UnsafeMemoryAccess::contains_pc(pc))) {
+           unsafe_access = true;
+         }
++#ifdef __riscos__
++      } else if (sig == SIGSEGV && (uintptr_t)info->si_addr >= 0xFFFFF000u) {
++        // MacroAssembler::riscos_null_trap: "cmp reg,#0 ; ldreq tmp,[reg,#-4]"
++        // faulted, so reg was null. The null-check pc recorded for it is
++        // the cmp, one instruction back.
++        CodeBlob* cb = CodeCache::find_blob(pc);
++        if (cb != nullptr) {
++          stub = SharedRuntime::continuation_for_implicit_exception(
++              thread, pc - Assembler::InstructionSize, SharedRuntime::IMPLICIT_NULL);
++        }
++#endif
+       } else if (sig == SIGSEGV &&
+                  MacroAssembler::uses_implicit_null_check(info->si_addr)) {
+         // Determination of interpreter/vtable stub/compiled code null exception
+-- 
+2.43.0
+

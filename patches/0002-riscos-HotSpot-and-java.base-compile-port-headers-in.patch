@@ -1,0 +1,101 @@
+From 5483e9cfa4b3a60f715f7e12b4c4697fa57c466f Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 12:24:57 +0000
+Subject: [PATCH 02/15] riscos: HotSpot and java.base compile (port headers in
+ jdk/port)
+
+---
+ src/hotspot/os/linux/os_linux.cpp                          | 7 ++++++-
+ src/hotspot/share/runtime/safefetch_static.hpp             | 2 +-
+ src/hotspot/share/utilities/waitBarrier.hpp                | 2 +-
+ .../unix/classes/sun/nio/fs/UnixConstants.java.template    | 2 +-
+ src/java.base/unix/native/libnio/ch/NativeThread.c         | 2 +-
+ 5 files changed, 10 insertions(+), 5 deletions(-)
+
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index 4469e7d26..bb6e13282 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -137,7 +137,7 @@
+ 
+ #define MAX_PATH    (2 * K)
+ 
+-#ifdef MUSL_LIBC
++#if defined(MUSL_LIBC) || defined(__riscos__)
+ // dlvsym is not a part of POSIX
+ // and musl libc doesn't implement it.
+ static void *dlvsym(void *handle,
+@@ -689,6 +689,10 @@ void os::init_system_properties_values() {
+ 
+ void os::Linux::libpthread_init() {
+   // Save glibc and pthread version strings.
++#if defined(__riscos__)
++  os::Linux::set_libc_version("UnixLib");
++  os::Linux::set_libpthread_version("UnixLib");
++#else
+ #if !defined(_CS_GNU_LIBC_VERSION) || \
+     !defined(_CS_GNU_LIBPTHREAD_VERSION)
+   #error "glibc too old (< 2.3.2)"
+@@ -712,6 +716,7 @@ void os::Linux::libpthread_init() {
+   confstr(_CS_GNU_LIBPTHREAD_VERSION, str, n);
+   os::Linux::set_libpthread_version(str);
+ #endif
++#endif // __riscos__
+ }
+ 
+ /////////////////////////////////////////////////////////////////////////////
+diff --git a/src/hotspot/share/runtime/safefetch_static.hpp b/src/hotspot/share/runtime/safefetch_static.hpp
+index 72b8db18e..f61873da7 100644
+--- a/src/hotspot/share/runtime/safefetch_static.hpp
++++ b/src/hotspot/share/runtime/safefetch_static.hpp
+@@ -34,7 +34,7 @@ extern "C" int SafeFetch32_impl(int* adr, int errValue);
+ extern "C" intptr_t SafeFetchN_impl(intptr_t* adr, intptr_t errValue);
+ #else
+ inline intptr_t SafeFetchN_impl(intptr_t* adr, intptr_t errValue) {
+-  return SafeFetch32_impl(adr, errValue);
++  return SafeFetch32_impl((int*)adr, (int)errValue);
+ }
+ #endif // _LP64
+ 
+diff --git a/src/hotspot/share/utilities/waitBarrier.hpp b/src/hotspot/share/utilities/waitBarrier.hpp
+index 60164e62e..497b094bb 100644
+--- a/src/hotspot/share/utilities/waitBarrier.hpp
++++ b/src/hotspot/share/utilities/waitBarrier.hpp
+@@ -31,7 +31,7 @@
+ #include "utilities/globalDefinitions.hpp"
+ #include "utilities/waitBarrier_generic.hpp"
+ 
+-#if defined(LINUX)
++#if defined(LINUX) && !defined(__riscos__)
+ #include "waitBarrier_linux.hpp"
+ typedef LinuxWaitBarrier WaitBarrierDefault;
+ #else
+diff --git a/src/java.base/unix/classes/sun/nio/fs/UnixConstants.java.template b/src/java.base/unix/classes/sun/nio/fs/UnixConstants.java.template
+index 682383358..f7fb96e56 100644
+--- a/src/java.base/unix/classes/sun/nio/fs/UnixConstants.java.template
++++ b/src/java.base/unix/classes/sun/nio/fs/UnixConstants.java.template
+@@ -170,7 +170,7 @@ class UnixConstants {
+     static final int PREFIX_FSOPT_NOFOLLOW = 00;
+ #endif
+ 
+-#ifdef __linux__
++#if defined(__linux__) || defined(__riscos__)
+     // advice flags used with posix_fadvise(2)
+     static final int PREFIX_POSIX_FADV_SEQUENTIAL = POSIX_FADV_SEQUENTIAL;
+     static final int PREFIX_POSIX_FADV_NOREUSE    = POSIX_FADV_NOREUSE;
+diff --git a/src/java.base/unix/native/libnio/ch/NativeThread.c b/src/java.base/unix/native/libnio/ch/NativeThread.c
+index d6d31b2b1..c7774358a 100644
+--- a/src/java.base/unix/native/libnio/ch/NativeThread.c
++++ b/src/java.base/unix/native/libnio/ch/NativeThread.c
+@@ -40,7 +40,7 @@
+ #elif defined(_AIX)
+   /* Also defined in net/aix_close.c */
+   #define INTERRUPT_SIGNAL (SIGRTMAX - 1)
+-#elif defined(_ALLBSD_SOURCE)
++#elif defined(_ALLBSD_SOURCE) || defined(__riscos__)
+   /* Also defined in net/bsd_close.c */
+   #define INTERRUPT_SIGNAL SIGIO
+ #else
+-- 
+2.43.0
+
