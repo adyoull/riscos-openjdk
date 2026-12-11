@@ -5,7 +5,7 @@ ARM32 with the C1 JIT and Serial GC, 18 modules (below), headless, linked as one
 static ELF against UnixLib. On a Raspberry Pi 4 with Multicore's MWC module,
 Java threads can run on the worker cores.
 
-Status (11 Dec 2026, UnixLib rc69, MWC 0.46, Pi 4):
+Status (11 Dec 2026, UnixLib 5.0.3.14-rc1, MWC 0.46c, Pi 4):
 
 | | core 0 | worker cores (`Java$MWC 1`) |
 |---|---|---|
@@ -23,10 +23,10 @@ Status (11 Dec 2026, UnixLib rc69, MWC 0.46, Pi 4):
 | TCP, UDP, read timeouts, close() waking a blocked accept | ok | ok |
 | NIO Selector (poll based) | ok | ok |
 | DNS and HTTP to the internet | ok | ok |
-| HTTPS (TLS 1.3, HTTP/2) with java.net.http and HttpsURLConnection | ok | not yet run |
-| java.logging, java.xml (DOM, XPath, transform), java.sql, jdk.charsets | ok | not yet run |
-| jdk.zipfs, jdk.httpserver, JNDI DNS (jdk.naming.dns) | ok | not yet run |
-| javac on the Pi (`javax.tools`, about 3 s for a small class) | ok | not yet run |
+| HTTPS (TLS 1.3, HTTP/2) with java.net.http and HttpsURLConnection | ok | ok |
+| java.logging, java.xml (DOM, XPath, transform), java.sql, jdk.charsets | ok | ok |
+| jdk.zipfs, jdk.httpserver, JNDI DNS (jdk.naming.dns) | ok | ok |
+| javac on the Pi (`javax.tools`, about 3 s for a small class) | ok | ok |
 
 Modules in the image: java.base, java.logging, java.xml, java.net.http,
 java.naming, java.sql, java.transaction.xa, java.scripting, java.compiler,
