@@ -19,6 +19,10 @@ Status (11 Dec 2026, UnixLib rc69, MWC 0.46, Pi 4):
 | ProcessBuilder with a bare name (alias, module command, Run$Path; missing gives IOException) | ok | ok |
 | Files, DirectoryStream, FileStore | ok | ok |
 | Method handles, AbstractMethodError via itable | ok | ok |
+| NetworkInterface (IPv4, flags, MTU) | ok | ok |
+| TCP, UDP, read timeouts, close() waking a blocked accept | ok | ok |
+| NIO Selector (poll based) | ok | ok |
+| DNS and HTTP to the internet | ok | ok |
 
 ## Layout
 
@@ -33,7 +37,7 @@ Status (11 Dec 2026, UnixLib rc69, MWC 0.46, Pi 4):
 - `port/gen-symtab.py`: makes that table from the static libraries.
 - `port/ro-*.sh`: configure, make, link and runtime-image scripts.
 - `tests/`: the programs run on the Pi (Npe, Sof, Proc with `kid.c`, Fs,
-  Gc, Par, Bench, Hello, Bad, Hi, Exit, MntProbe, Pb, and `rv/`, which needs
+  Gc, Par, Bench, Hello, Bad, Hi, Exit, MntProbe, Pb, NetT (argument: a step 1-7 or all), and `rv/`, which needs
   `RvC` compiled against `v1/RvI.java` and `Rv` against `v2/RvI.java`).
 
 ## Building
@@ -67,14 +71,19 @@ and `release`. Run it in a TaskWindow, not from a Wimp task's own context.
   goes on.
 - A command name without a path is looked up as the OS would for `*name`:
   `Alias$name`, module commands, then Run$Path. PATH isn't used.
+- Sockets: a call on a blocking socket waits inside the Internet module, where
+  nothing can end it, and the whole program stops. So sockets are always
+  non-blocking underneath and blocking operations wait in UnixLib's poll,
+  100 ms at a time. The selector is the poll one (no epoll).
 - The path separator is `;` (RISC OS paths contain `:`).
 - Class names containing `$` can't be file names on RISC OS: no nested
   classes in your own code for now.
 
 ## Known gaps
 
-- NetworkInterface returns no interfaces; sockets and the NIO selector are
-  untested. Only `java.base` is built. No AWT yet (a Wimp toolkit is planned).
+- No IPv6; NetworkInterface gives no MAC addresses yet.
+- Virtual threads doing socket I/O would use the epoll poller, which isn't
+  there. Only `java.base` is built. No AWT yet (a Wimp toolkit is planned).
 
 ## Licence
 

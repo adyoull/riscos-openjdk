@@ -10,9 +10,9 @@ cp -a $B/jdk/modules/java.base/. $R/cls/
 rm -f $R/cls/_the.*
 # All three are needed at run time (time zones, cacerts/default.policy); fail if missing.
 cp $B/jdk/lib/jvm.cfg $B/jdk/lib/tzdb.dat $R/libs/
-cp -a $B/jdk/lib/security $R/libs/
+cp -RL $B/jdk/lib/security $R/libs/
 env -u JAVA_TOOL_OPTIONS -u _JAVA_OPTIONS $JDK/jmod create --class-path $R/cls --libs $R/libs \
-  --config $B/jdk/conf --legal-notices $B/jdk/legal/java.base \
+  --config $B/jdk/conf --legal-notices $B/support/modules_legal/java.base \
   --module-version 25.0.5-internal --target-platform linux-arm $R/jmods/java.base.jmod
 env -u JAVA_TOOL_OPTIONS -u _JAVA_OPTIONS $JDK/jlink --module-path $R/jmods --add-modules java.base --output $R/image
 echo "image in $R/image: copy lib/, conf/ and release beside bin.java on RISC OS (lib/modules is the big one)"

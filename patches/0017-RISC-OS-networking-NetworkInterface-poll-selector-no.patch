@@ -1,0 +1,356 @@
+From 7fa737b31e4fe3b2a193f3b5644ac21fce200b79 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 19:03:18 +0000
+Subject: [PATCH] RISC OS: networking (NetworkInterface, poll selector, no
+ blocking socket calls)
+
+- NetworkInterface: interfaces and IPv4 addresses from UnixLib's getifaddrs,
+  flags and MTU from the BSD ioctls, MAC from SIOCGIFCONF's AF_LINK entry
+- DefaultSelectorProvider: the poll selector when epoll isn't there
+- On RISC OS a call on a blocking socket waits inside the Internet module
+  and nothing ends it (another thread's close, a signal); the whole program
+  stopped. Sockets are now always non-blocking underneath (as for virtual
+  threads) and blocking operations wait in UnixLib's user-mode poll, at most
+  100 ms at a time, so a close is seen.
+
+---
+ .../sun/nio/ch/DefaultSelectorProvider.java   |  15 ++-
+ .../sun/nio/ch/DatagramChannelImpl.java       |   4 +-
+ .../share/classes/sun/nio/ch/IOUtil.java      |  23 ++++
+ .../classes/sun/nio/ch/NioSocketImpl.java     |   4 +-
+ .../share/classes/sun/nio/ch/SelChImpl.java   |   2 +-
+ .../sun/nio/ch/ServerSocketChannelImpl.java   |   2 +-
+ .../classes/sun/nio/ch/SocketChannelImpl.java |   2 +-
+ .../classes/sun/nio/ch/SinkChannelImpl.java   |   2 +-
+ .../classes/sun/nio/ch/SourceChannelImpl.java |   2 +-
+ .../unix/native/libnet/NetworkInterface.c     | 121 +++++++++++++++++-
+ 10 files changed, 161 insertions(+), 16 deletions(-)
+
+diff --git a/src/java.base/linux/classes/sun/nio/ch/DefaultSelectorProvider.java b/src/java.base/linux/classes/sun/nio/ch/DefaultSelectorProvider.java
+index 36e517f09..4fbe469c0 100644
+--- a/src/java.base/linux/classes/sun/nio/ch/DefaultSelectorProvider.java
++++ b/src/java.base/linux/classes/sun/nio/ch/DefaultSelectorProvider.java
+@@ -30,7 +30,20 @@
+  */
+ 
+ public class DefaultSelectorProvider {
+-    private static final SelectorProviderImpl INSTANCE = new EPollSelectorProvider();
++    private static final SelectorProviderImpl INSTANCE = create();
++
++    /**
++     * EPoll if the system has it; else the poll(2) based selector (the
++     * RISC OS port: the C library has poll but no epoll).
++     */
++    private static SelectorProviderImpl create() {
++        try {
++            FileDispatcherImpl.closeIntFD(EPoll.create());
++            return new EPollSelectorProvider();
++        } catch (java.io.IOException | UnsatisfiedLinkError e) {
++            return new PollSelectorProvider();
++        }
++    }
+ 
+     /**
+      * Prevent instantiation.
+diff --git a/src/java.base/share/classes/sun/nio/ch/DatagramChannelImpl.java b/src/java.base/share/classes/sun/nio/ch/DatagramChannelImpl.java
+index afb312ed7..ca8b9a900 100644
+--- a/src/java.base/share/classes/sun/nio/ch/DatagramChannelImpl.java
++++ b/src/java.base/share/classes/sun/nio/ch/DatagramChannelImpl.java
+@@ -493,7 +493,7 @@ public void park(int event, long nanos) throws IOException {
+                     millis++;
+                 }
+             }
+-            Net.poll(getFD(), event, millis);
++            Net.poll(getFD(), event, IOUtil.pollSlice((int) Math.min(millis, Integer.MAX_VALUE)));
+         }
+     }
+ 
+@@ -1185,7 +1185,7 @@ private void configureSocketNonBlocking() throws IOException {
+      * @throws IOException if there is an I/O error changing the blocking mode
+      */
+     private void configureSocketNonBlockingIfVirtualThread() throws IOException {
+-        if (Thread.currentThread().isVirtual()) {
++        if (Thread.currentThread().isVirtual() || IOUtil.ALWAYS_NONBLOCKING) {
+             configureSocketNonBlocking();
+         }
+     }
+diff --git a/src/java.base/share/classes/sun/nio/ch/IOUtil.java b/src/java.base/share/classes/sun/nio/ch/IOUtil.java
+index ad1aedc26..a60b901ee 100644
+--- a/src/java.base/share/classes/sun/nio/ch/IOUtil.java
++++ b/src/java.base/share/classes/sun/nio/ch/IOUtil.java
+@@ -39,6 +39,29 @@
+ 
+ public final class IOUtil {
+ 
++    /**
++     * RISC OS: a socket call on a blocking socket waits inside the Internet
++     * module, where nothing (a signal, another thread's close) can end it.
++     * So sockets are always non-blocking underneath, as for virtual
++     * threads, and a blocking operation waits in poll, which UnixLib does
++     * in user mode (other threads run; a close wakes it).
++     */
++    static final boolean ALWAYS_NONBLOCKING =
++        "RISC OS".equals(jdk.internal.util.StaticProperty.osName());
++
++    /**
++     * RISC OS: the longest a platform thread waits in one poll. UnixLib's
++     * poll doesn't see another thread close the socket (it holds the
++     * Internet module's handle from the start), so a wait ends at least
++     * this often and the caller checks again that the channel is open.
++     * Callers already treat an early return as spurious.
++     */
++    static int pollSlice(int millis) {
++        if (ALWAYS_NONBLOCKING && (millis < 0 || millis > 100))
++            return 100;
++        return millis;
++    }
++
+     /**
+      * Max number of iovec structures that readv/writev supports
+      */
+diff --git a/src/java.base/share/classes/sun/nio/ch/NioSocketImpl.java b/src/java.base/share/classes/sun/nio/ch/NioSocketImpl.java
+index dd81b3567..8a507eb27 100644
+--- a/src/java.base/share/classes/sun/nio/ch/NioSocketImpl.java
++++ b/src/java.base/share/classes/sun/nio/ch/NioSocketImpl.java
+@@ -187,7 +187,7 @@ private void park(FileDescriptor fd, int event, long nanos) throws IOException {
+                     millis++;
+                 }
+             }
+-            Net.poll(fd, event, millis);
++            Net.poll(fd, event, IOUtil.pollSlice((int) Math.min(millis, Integer.MAX_VALUE)));
+         }
+     }
+ 
+@@ -209,7 +209,7 @@ private void configureNonBlockingIfNeeded(FileDescriptor fd, boolean timed)
+         throws IOException
+     {
+         if (!nonBlocking
+-            && (timed || Thread.currentThread().isVirtual())) {
++            && (timed || Thread.currentThread().isVirtual() || IOUtil.ALWAYS_NONBLOCKING)) {
+             assert readLock.isHeldByCurrentThread() || writeLock.isHeldByCurrentThread();
+             IOUtil.configureBlocking(fd, false);
+             nonBlocking = true;
+diff --git a/src/java.base/share/classes/sun/nio/ch/SelChImpl.java b/src/java.base/share/classes/sun/nio/ch/SelChImpl.java
+index 5abe4d41a..191ec6a73 100644
+--- a/src/java.base/share/classes/sun/nio/ch/SelChImpl.java
++++ b/src/java.base/share/classes/sun/nio/ch/SelChImpl.java
+@@ -98,7 +98,7 @@ default void park(int event, long nanos) throws IOException {
+                     millis++;
+                 }
+             }
+-            Net.poll(getFD(), event, millis);
++            Net.poll(getFD(), event, IOUtil.pollSlice((int) Math.min(millis, Integer.MAX_VALUE)));
+         }
+     }
+ 
+diff --git a/src/java.base/share/classes/sun/nio/ch/ServerSocketChannelImpl.java b/src/java.base/share/classes/sun/nio/ch/ServerSocketChannelImpl.java
+index b8e25b23b..daaa5c5d4 100644
+--- a/src/java.base/share/classes/sun/nio/ch/ServerSocketChannelImpl.java
++++ b/src/java.base/share/classes/sun/nio/ch/ServerSocketChannelImpl.java
+@@ -538,7 +538,7 @@ private boolean tryLockedConfigureBlocking(boolean block) throws IOException {
+      */
+     private void configureSocketNonBlockingIfVirtualThread() throws IOException {
+         assert acceptLock.isHeldByCurrentThread();
+-        if (!forcedNonBlocking && Thread.currentThread().isVirtual()) {
++        if (!forcedNonBlocking && (Thread.currentThread().isVirtual() || IOUtil.ALWAYS_NONBLOCKING)) {
+             synchronized (stateLock) {
+                 ensureOpen();
+                 IOUtil.configureBlocking(fd, false);
+diff --git a/src/java.base/share/classes/sun/nio/ch/SocketChannelImpl.java b/src/java.base/share/classes/sun/nio/ch/SocketChannelImpl.java
+index 37e6a71d8..e438b3b89 100644
+--- a/src/java.base/share/classes/sun/nio/ch/SocketChannelImpl.java
++++ b/src/java.base/share/classes/sun/nio/ch/SocketChannelImpl.java
+@@ -752,7 +752,7 @@ private boolean tryLockedConfigureBlocking(boolean block) throws IOException {
+      */
+     private void configureSocketNonBlockingIfVirtualThread() throws IOException {
+         assert readLock.isHeldByCurrentThread() || writeLock.isHeldByCurrentThread();
+-        if (!forcedNonBlocking && Thread.currentThread().isVirtual()) {
++        if (!forcedNonBlocking && (Thread.currentThread().isVirtual() || IOUtil.ALWAYS_NONBLOCKING)) {
+             synchronized (stateLock) {
+                 ensureOpen();
+                 IOUtil.configureBlocking(fd, false);
+diff --git a/src/java.base/unix/classes/sun/nio/ch/SinkChannelImpl.java b/src/java.base/unix/classes/sun/nio/ch/SinkChannelImpl.java
+index b073c287b..947cf3b5d 100644
+--- a/src/java.base/unix/classes/sun/nio/ch/SinkChannelImpl.java
++++ b/src/java.base/unix/classes/sun/nio/ch/SinkChannelImpl.java
+@@ -105,7 +105,7 @@ private void ensureOpen() throws ClosedChannelException {
+      */
+     private void configureSocketNonBlockingIfVirtualThread() throws IOException {
+         assert writeLock.isHeldByCurrentThread();
+-        if (!forcedNonBlocking && Thread.currentThread().isVirtual()) {
++        if (!forcedNonBlocking && (Thread.currentThread().isVirtual() || IOUtil.ALWAYS_NONBLOCKING)) {
+             synchronized (stateLock) {
+                 ensureOpen();
+                 IOUtil.configureBlocking(fd, false);
+diff --git a/src/java.base/unix/classes/sun/nio/ch/SourceChannelImpl.java b/src/java.base/unix/classes/sun/nio/ch/SourceChannelImpl.java
+index 571d7f483..f828a79a1 100644
+--- a/src/java.base/unix/classes/sun/nio/ch/SourceChannelImpl.java
++++ b/src/java.base/unix/classes/sun/nio/ch/SourceChannelImpl.java
+@@ -105,7 +105,7 @@ private void ensureOpen() throws ClosedChannelException {
+      */
+     private void configureSocketNonBlockingIfVirtualThread() throws IOException {
+         assert readLock.isHeldByCurrentThread();
+-        if (!forcedNonBlocking && Thread.currentThread().isVirtual()) {
++        if (!forcedNonBlocking && (Thread.currentThread().isVirtual() || IOUtil.ALWAYS_NONBLOCKING)) {
+             synchronized (stateLock) {
+                 ensureOpen();
+                 IOUtil.configureBlocking(fd, false);
+diff --git a/src/java.base/unix/native/libnet/NetworkInterface.c b/src/java.base/unix/native/libnet/NetworkInterface.c
+index ea2d5c3f2..5c630b7e0 100644
+--- a/src/java.base/unix/native/libnet/NetworkInterface.c
++++ b/src/java.base/unix/native/libnet/NetworkInterface.c
+@@ -1392,9 +1392,14 @@ static int getFlags(int sock, const char *ifname, int *flags) {
+ #if defined(__riscos__)
+ 
+ /*
+- * RISC OS (OpenJDK port, M1): no interface enumeration yet. The machine
+- * reports no network interfaces; sockets themselves still work.
++ * RISC OS: the Internet module is a 4.4BSD stack. UnixLib's getifaddrs
++ * gives each interface's IPv4 addresses (with flags, netmask and
++ * broadcast address); SIOCGIFCONF also lists an AF_LINK address per
++ * interface, which holds the MAC address. No IPv6.
+  */
++#include <ifaddrs.h>
++#include <stddef.h>
++
+ static int openSocketWithFallback(JNIEnv *env, const char *ifname) {
+     int sock;
+     if ((sock = socket(AF_INET, SOCK_DGRAM, 0)) < 0) {
+@@ -1406,26 +1411,130 @@ static int openSocketWithFallback(JNIEnv *env, const char *ifname) {
+ }
+ 
+ static netif *enumIPv4Interfaces(JNIEnv *env, int sock, netif *ifs) {
++    struct ifaddrs *ifa, *origifa;
++
++    if (getifaddrs(&origifa) != 0) {
++        JNU_ThrowByNameWithMessageAndLastError
++            (env, JNU_JAVANETPKG "SocketException", "getifaddrs() failed");
++        return ifs;
++    }
++
++    for (ifa = origifa; ifa != NULL; ifa = ifa->ifa_next) {
++        struct sockaddr *broadaddrP = NULL;
++
++        if (ifa->ifa_addr == NULL || ifa->ifa_addr->sa_family != AF_INET)
++            continue;
++        if ((ifa->ifa_flags & IFF_POINTOPOINT) == 0 &&
++            (ifa->ifa_flags & IFF_BROADCAST) != 0) {
++            broadaddrP = ifa->ifa_broadaddr;
++        }
++        ifs = addif(env, sock, ifa->ifa_name, ifs, ifa->ifa_addr,
++                    broadaddrP, AF_INET,
++                    ifa->ifa_netmask != NULL
++                        ? translateIPv4AddressToPrefix((struct sockaddr_in *)
++                                                       ifa->ifa_netmask)
++                        : 0);
++        if ((*env)->ExceptionCheck(env)) {
++            freeifaddrs(origifa);
++            freeif(ifs);
++            return NULL;
++        }
++    }
++
++    freeifaddrs(origifa);
+     return ifs;
+ }
+ 
+ static netif *enumIPv6Interfaces(JNIEnv *env, int sock, netif *ifs) {
+-    return ifs;
++    return ifs;                     /* no IPv6 */
+ }
+ 
++static int getIndex(int sock, const char *name) {
++    unsigned int index = if_nametoindex(name);
++    return (index == 0) ? -1 : (int)index;
++}
++
++/* 4.4BSD's struct sockaddr_dl (net/if_dl.h, which UnixLib lacks). */
++struct riscos_sockaddr_dl {
++    unsigned char  sdl_len, sdl_family;
++    unsigned short sdl_index;
++    unsigned char  sdl_type, sdl_nlen, sdl_alen, sdl_slen;
++    char           sdl_data[12];   /* name, then the address */
++};
++
++/*
++ * The MAC address: the AF_LINK entry for IFNAME in SIOCGIFCONF's list.
++ * Returns its length, or -1 if there is none of 6 bytes.
++ */
+ static int getMacAddress
+   (JNIEnv *env, const char *ifname, const struct in_addr *addr,
+    unsigned char *buf)
+ {
+-    return -1;
++    struct ifconf ifc;
++    char *b = NULL;
++    int size = 1024, sock, result = -1;
++
++    if ((sock = socket(AF_INET, SOCK_DGRAM, 0)) < 0)
++        return -1;
++    for (;;) {
++        char *nb = realloc(b, size);
++        if (nb == NULL)
++            goto done;
++        b = nb;
++        ifc.ifc_len = size;
++        ifc.ifc_buf = b;
++        if (ioctl(sock, SIOCGIFCONF, (char *)&ifc) < 0)
++            goto done;
++        if (ifc.ifc_len + (int)sizeof(struct ifreq) * 2 < size || size >= 256 * 1024)
++            break;
++        size *= 2;
++    }
++    for (int off = 0; off + (int)offsetof(struct ifreq, ifr_ifru)
++                      + (int)sizeof(struct sockaddr) <= ifc.ifc_len; ) {
++        const struct ifreq *ifr = (const struct ifreq *)(b + off);
++        const struct sockaddr *sa = &ifr->ifr_addr;
++        int salen = sa->sa_len > sizeof(struct sockaddr)
++                    ? sa->sa_len : (int)sizeof(struct sockaddr);
++        off += offsetof(struct ifreq, ifr_ifru) + salen;
++        if (sa->sa_family != AF_LINK ||
++            strncmp(ifr->ifr_name, ifname, IFNAMSIZ) != 0)
++            continue;
++        const struct riscos_sockaddr_dl *dl = (const struct riscos_sockaddr_dl *)sa;
++        if (dl->sdl_alen == 6 && dl->sdl_nlen + 6 <= salen - 8) {
++            memcpy(buf, dl->sdl_data + dl->sdl_nlen, 6);
++            result = 6;
++        }
++        break;
++    }
++done:
++    free(b);
++    close(sock);
++    return result;
+ }
+ 
+ static int getMTU(JNIEnv *env, int sock, const char *ifname) {
+-    return -1;
++    struct ifreq if2;
++    memset((char *)&if2, 0, sizeof(if2));
++    strncpy(if2.ifr_name, ifname, sizeof(if2.ifr_name) - 1);
++
++    if (ioctl(sock, SIOCGIFMTU, (char *)&if2) < 0) {
++        JNU_ThrowByNameWithMessageAndLastError
++            (env, JNU_JAVANETPKG "SocketException", "ioctl(SIOCGIFMTU) failed");
++        return -1;
++    }
++    return if2.ifr_mtu;
+ }
+ 
+ static int getFlags(int sock, const char *ifname, int *flags) {
+-    return -1;
++    struct ifreq if2;
++    memset((char *)&if2, 0, sizeof(if2));
++    strncpy(if2.ifr_name, ifname, sizeof(if2.ifr_name) - 1);
++
++    if (ioctl(sock, SIOCGIFFLAGS, (char *)&if2) < 0) {
++        return -1;
++    }
++    *flags = (if2.ifr_flags & 0xffff);
++    return 0;
+ }
+ 
+ #endif /* __riscos__ */
+-- 
+2.43.0
+
