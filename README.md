@@ -70,7 +70,9 @@ in. Java's own software synthesizer (Gervill) also plays through it.
   (`dlopen`/`dlsym`/`dladdr` over a generated symbol table, since the
   program is static).
 - `port/gen-symtab.py`: makes that table from the static libraries.
-- `port/ro-*.sh`: configure, make, link and runtime-image scripts.
+- `port/ro-*.sh`: configure, make, link and runtime-image scripts;
+  `ro-configure-mixed.sh`, `ro-mixed-cc` and `ro-mixed-link.sh` for the
+  mixed-linked build (`src/riscos_mixed.c` goes into its program).
 - `tests/`: the programs run on the Pi (Npe, Sof, Proc with `kid.c`, Fs,
   Gc, Par, Bench, Hello, Bad, Hi, Exit, MntProbe, Pb, NetT (argument: a step 1-7 or all), Nat (prefs, mgmt, rmi; with RmiHello and RmiHelloImpl), Gfx (draw, image, fonts, fontfile <files>), Snd (list, tone, clip, midi), Mods (argument: a step:
 logging, xml, charsets, zipfs, server, http, https, dns, javac; then the test directory), ifconf.c, and `rv/`, which needs
@@ -100,6 +102,34 @@ build machine. The scripts use `$OPENJDK_WORK/jdk` (source in `src/`, this
 On RISC OS, `bin.java` (filetype ELF, `e1f`) sits beside `lib`, `conf`
 and `release`. Run it in a TaskWindow, not from a Wimp task's own context.
 `JAVA_HOME` is set from the program's path if it isn't already.
+
+### Mixed-linked build
+
+The same JDK can be built mixed-linked (riscos-crossdev `docs/MIXED.md`):
+`bin.java` holds UnixLib, libstdc++, libgcc, crossdev's libdl and fontconfig
+(1.5 MB stripped), and the JDK's libraries are shared libraries in `lib`
+(`libjava/so` and the rest) and `lib.server.libjvm/so`, about 10 MB,
+loaded by `ld-riscos/so/2`. The class image (`lib.modules`) is the same as
+the static build's. It needs the libdl from riscos-crossdev 1.15-mwc4 or
+later with the SONAME-by-leaf match (`RCD=` names the checkout).
+
+    ../port/ro-configure-mixed.sh  # conf riscos-mixed: CC/CXX are port/ro-mixed-cc
+    make CONF=riscos-mixed hotspot java.base-libs java.base-launchers \
+         java.prefs-libs java.management-libs jdk.management-libs java.desktop-libs
+    ../port/ro-mixed-link.sh       # -> romixed/bin/java, romixed/lib/...
+
+On RISC OS (needs SharedUnixLibrary 1.16+, ARMEABISupport, and a !SharedLibs
+with `ld-riscos/so/2`), tell the loader where the libraries are, by the
+program's leaf name:
+
+    Set JavaLib$Path <Java$Dir>.lib.
+    Set JavaSrv$Path <Java$Dir>.lib.server.
+    Set java$LD$Env "LD_LIBRARY_PATH=/JavaLib:;/JavaSrv:"
+
+ld-riscos can't give shared libraries thread-local storage, so the mixed
+build has none (`RISCOS_NO_TLS`: HotSpot's current thread comes from its
+pthread key). Tested on a Pi 4: `-version`, Hello, Bench (53 ms, as static),
+39 font families, and Java Sound's mixer.
 
 ## RISC OS notes
 

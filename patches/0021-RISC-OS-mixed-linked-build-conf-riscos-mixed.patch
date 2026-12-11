@@ -1,0 +1,298 @@
+From e65ad29bc2f88daa284519802d797d1449bfbec8 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 23:12:06 +0000
+Subject: [PATCH] RISC OS: mixed-linked build (conf riscos-mixed)
+
+The JDK's libraries as shared libraries loaded by ld-riscos/so/2, with
+UnixLib, libstdc++ and libgcc in the program (riscos-crossdev MIXED.md).
+
+- RISCOS_NO_TLS: ld-riscos has no TLS for shared libraries, so HotSpot's
+  THREAD_LOCALs go: Thread::current_or_null reads the pthread key,
+  WorkerThread's id is in a pthread key, upcallLinker's context is static.
+- Launcher: the RISC OS start-up (JAVA_HOME, MWC, the core-0 thread) in
+  riscos_launcher_setup, run by the static and the mixed launcher; no
+  LD_LIBRARY_PATH re-exec on RISC OS.
+- os::jvm_path: <home>/lib/server/libjvm.so when mixed.
+- Lib.gmk: RISC OS jsound when the conf name says riscos (CC is the
+  mixed-link wrapper).
+
+---
+ make/modules/java.desktop/Lib.gmk             |  5 +-
+ src/hotspot/os/linux/os_linux.cpp             |  8 +-
+ src/hotspot/share/gc/shared/workerThread.cpp  | 18 ++++
+ src/hotspot/share/gc/shared/workerThread.hpp  |  8 ++
+ src/hotspot/share/prims/upcallLinker.cpp      |  5 ++
+ src/hotspot/share/runtime/thread.hpp          |  6 ++
+ .../share/utilities/globalDefinitions_gcc.hpp |  8 ++
+ src/java.base/unix/native/libjli/java_md.c    | 83 ++++++++++++-------
+ 8 files changed, 106 insertions(+), 35 deletions(-)
+
+diff --git a/make/modules/java.desktop/Lib.gmk b/make/modules/java.desktop/Lib.gmk
+index 8d82da979..7c089fa0c 100644
+--- a/make/modules/java.desktop/Lib.gmk
++++ b/make/modules/java.desktop/Lib.gmk
+@@ -51,12 +51,13 @@ ifeq ($(call isTargetOs, aix), false)
+       -DUSE_PLATFORM_MIDI_IN=TRUE \
+       #
+ 
+-  # RISC OS (arm-riscos-gnueabihf): no ALSA. PLATFORM_API_RISCOS_OSS.c plays
++  # RISC OS (arm-riscos-gnueabihf; the conf name says so when CC is the
++  # mixed-link wrapper): no ALSA. PLATFORM_API_RISCOS_OSS.c plays
+   # through UnixLib's /dev/dsp (SharedSoundBuffer) and /dev/midi (MIDISynth);
+   # no capture, mixer ports or MIDI in.
+   LIBJSOUND_EXCLUDE_FILES :=
+   LIBJSOUND_LIBS_LINUX := $(ALSA_LIBS)
+-  ifneq ($(findstring riscos, $(CC)), )
++  ifneq ($(findstring riscos, $(CC) $(CONF_NAME)), )
+     LIBJSOUND_LIBS_LINUX :=
+     LIBJSOUND_CFLAGS := \
+         -DX_PLATFORM=X_LINUX \
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index c9a2b556f..f0cedfb9c 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -2942,11 +2942,17 @@ void os::jvm_path(char *buf, jint buflen) {
+   }
+ 
+ #ifdef __riscos__
+-  // A static program on RISC OS: the launcher sets JAVA_HOME (Unix form).
++  // RISC OS: the launcher sets JAVA_HOME (Unix form). The VM is in the
++  // static program (bin/java), or, mixed-linked, in lib/server/libjvm.so
++  // (dladdr can't give the path: ld-riscos loads it by its leaf name).
+   {
+     const char* home = ::getenv("JAVA_HOME");
+     if (home != nullptr && home[0] != '\0') {
++#ifdef RISCOS_NO_TLS
++      jio_snprintf(buf, buflen, "%s/lib/server/libjvm.so", home);
++#else
+       jio_snprintf(buf, buflen, "%s/bin/java", home);
++#endif
+       strncpy(saved_jvm_path, buf, MAXPATHLEN);
+       saved_jvm_path[MAXPATHLEN - 1] = '\0';
+       return;
+diff --git a/src/hotspot/share/gc/shared/workerThread.cpp b/src/hotspot/share/gc/shared/workerThread.cpp
+index ffeb3a419..b5c71b544 100644
+--- a/src/hotspot/share/gc/shared/workerThread.cpp
++++ b/src/hotspot/share/gc/shared/workerThread.cpp
+@@ -188,6 +188,24 @@ void WorkerThreads::run_task(WorkerTask* task, uint num_workers) {
+ 
+ THREAD_LOCAL uint WorkerThread::_worker_id = UINT_MAX;
+ 
++#if defined(__riscos__) && defined(RISCOS_NO_TLS)
++#include <pthread.h>
++static pthread_key_t riscos_worker_id_key;
++static pthread_once_t riscos_worker_id_once = PTHREAD_ONCE_INIT;
++static void riscos_worker_id_init() { pthread_key_create(&riscos_worker_id_key, nullptr); }
++
++void WorkerThread::set_worker_id(uint worker_id) {
++  pthread_once(&riscos_worker_id_once, riscos_worker_id_init);
++  // Stored as id + 1, so a thread that never set one reads UINT_MAX.
++  pthread_setspecific(riscos_worker_id_key, (void*)(uintptr_t)(worker_id + 1u));
++}
++
++uint WorkerThread::worker_id() {
++  pthread_once(&riscos_worker_id_once, riscos_worker_id_init);
++  return (uint)(uintptr_t)pthread_getspecific(riscos_worker_id_key) - 1u;
++}
++#endif
++
+ WorkerThread::WorkerThread(const char* name_prefix, uint name_suffix, WorkerTaskDispatcher* dispatcher) :
+     _dispatcher(dispatcher) {
+   set_name("%s#%u", name_prefix, name_suffix);
+diff --git a/src/hotspot/share/gc/shared/workerThread.hpp b/src/hotspot/share/gc/shared/workerThread.hpp
+index d4e927970..64ae4f96a 100644
+--- a/src/hotspot/share/gc/shared/workerThread.hpp
++++ b/src/hotspot/share/gc/shared/workerThread.hpp
+@@ -131,10 +131,18 @@ class WorkerThread : public NamedThread {
+ 
+   WorkerTaskDispatcher* const _dispatcher;
+ 
++#if defined(__riscos__) && defined(RISCOS_NO_TLS)
++  // No TLS in a RISC OS shared library: a pthread key (workerThread.cpp).
++  static void set_worker_id(uint worker_id);
++
++public:
++  static uint worker_id();
++#else
+   static void set_worker_id(uint worker_id) { _worker_id = worker_id; }
+ 
+ public:
+   static uint worker_id() { return _worker_id; }
++#endif
+ 
+   WorkerThread(const char* name_prefix, uint which, WorkerTaskDispatcher* dispatcher);
+ 
+diff --git a/src/hotspot/share/prims/upcallLinker.cpp b/src/hotspot/share/prims/upcallLinker.cpp
+index 4a7c61312..bbe323ec5 100644
+--- a/src/hotspot/share/prims/upcallLinker.cpp
++++ b/src/hotspot/share/prims/upcallLinker.cpp
+@@ -55,7 +55,12 @@ struct UpcallContext {
+   }
+ };
+ 
++#if defined(__riscos__) && defined(RISCOS_NO_TLS)
++// No TLS in a RISC OS shared library; ARM32 has no upcalls anyway.
++static UpcallContext threadContext;
++#else
+ APPROVED_CPP_THREAD_LOCAL UpcallContext threadContext;
++#endif
+ 
+ JavaThread* UpcallLinker::maybe_attach_and_get_thread() {
+   JavaThread* thread = JavaThread::current_or_null();
+diff --git a/src/hotspot/share/runtime/thread.hpp b/src/hotspot/share/runtime/thread.hpp
+index 772ef7bbe..608455997 100644
+--- a/src/hotspot/share/runtime/thread.hpp
++++ b/src/hotspot/share/runtime/thread.hpp
+@@ -662,7 +662,13 @@ inline Thread* Thread::current() {
+ }
+ 
+ inline Thread* Thread::current_or_null() {
++#if defined(__riscos__) && defined(RISCOS_NO_TLS)
++  // No TLS in a RISC OS shared library: the pthread key HotSpot keeps
++  // alongside _thr_current (for signal handlers) is the per-thread copy.
++  return ThreadLocalStorage::is_initialized() ? ThreadLocalStorage::thread() : nullptr;
++#else
+   return _thr_current;
++#endif
+ }
+ 
+ inline Thread* Thread::current_or_null_safe() {
+diff --git a/src/hotspot/share/utilities/globalDefinitions_gcc.hpp b/src/hotspot/share/utilities/globalDefinitions_gcc.hpp
+index 94f37e795..0565a780b 100644
+--- a/src/hotspot/share/utilities/globalDefinitions_gcc.hpp
++++ b/src/hotspot/share/utilities/globalDefinitions_gcc.hpp
+@@ -109,7 +109,15 @@ inline int g_isfinite(jdouble f)                 { return isfinite(f); }
+ #define JLONG_FORMAT_W(width) "%" #width "ld"
+ #endif // _LP64 && __APPLE__
+ 
++#if defined(__riscos__) && defined(RISCOS_NO_TLS)
++// RISC OS mixed build: libjvm is a shared library, and ld-riscos sets up no
++// TLS for libraries. The few THREAD_LOCALs become plain statics; the ones
++// that must be per thread read pthread keys instead (Thread::current_or_null,
++// WorkerThread::worker_id).
++#define THREAD_LOCAL
++#else
+ #define THREAD_LOCAL __thread
++#endif
+ 
+ // Inlining support
+ #define NOINLINE     __attribute__ ((noinline))
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index e343f4cba..b69ee4291 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -371,6 +371,46 @@ RequiresSetenv(const char *jvmpath) {
+ }
+ #endif /* SETENV_REQUIRED */
+ 
++#ifdef __riscos__
++/* RISC OS start-up, for the static launcher and the mixed-linked one alike. */
++static void
++riscos_launcher_setup(char ***pargv)
++{
++    // RISC OS: work out the program's path now; that sets JAVA_HOME,
++    // which is how the VM finds its home (os::jvm_path).
++    SetExecname(*pargv);
++    // MWC (worker cores on the Pi 4): with Java$MWC set to anything but
++    // 0, every thread made from here on, starting with the Java main
++    // thread, goes to a worker core. Weak, so an older UnixLib links.
++    {
++        extern int pthread_mwc_default_np(int) __attribute__((weak));
++        /* UnixLib's getenv returns a buffer the next getenv reuses (and
++           pthread_create below calls getenv), so decide at once. */
++        const char *m0 = getenv("Java$MWC");
++        const int want_mwc = (m0 != NULL && *m0 != '\0' && *m0 != '0');
++        const char *m = want_mwc ? "1" : "0";
++        /* The core-0 thread for fork/exec (ProcessBuilder) first, made
++           while this thread's children still go to core 0. */
++        riscos_start_core0_thread();
++        /* Java decides for itself: Java$MWC on sends its threads to the
++           workers (with UnixLib$MWCFaults for faults there); otherwise
++           they stay on core 0, even if UnixLib$MWC is set machine-wide
++           (Java needs resumable faults, which workers only give with
++           UnixLib$MWCFaults). */
++        if (pthread_mwc_default_np != NULL && !want_mwc)
++            pthread_mwc_default_np(0);
++        riscos_java_mwc = want_mwc;
++        if (want_mwc && pthread_mwc_default_np != NULL) {
++            int r;
++            r = pthread_mwc_default_np(1);
++            if (getenv("RISCOS_JAVA_DEBUG") != NULL)
++                fprintf(stderr, "riscos: Java$MWC=%s pthread_mwc_default_np -> %d, cores %ld\n",
++                        m, r, sysconf(_SC_NPROCESSORS_ONLN));
++        }
++    }
++}
++#endif
++
+ void
+ CreateExecutionEnvironment(int *pargc, char ***pargv,
+                            char jdkroot[], jint so_jdkroot,
+@@ -382,38 +422,7 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+         // by adding <jdk_path>/lib and etc. The 'jrepath', 'jvmpath' and
+         // 'jvmcfg' are not used by the caller for static builds. Simply return.
+ #ifdef __riscos__
+-        // RISC OS: work out the program's path now; that sets JAVA_HOME,
+-        // which is how the VM finds its home (os::jvm_path).
+-        SetExecname(*pargv);
+-        // MWC (worker cores on the Pi 4): with Java$MWC set to anything but
+-        // 0, every thread made from here on, starting with the Java main
+-        // thread, goes to a worker core. Weak, so an older UnixLib links.
+-        {
+-            extern int pthread_mwc_default_np(int) __attribute__((weak));
+-            /* UnixLib's getenv returns a buffer the next getenv reuses (and
+-               pthread_create below calls getenv), so decide at once. */
+-            const char *m0 = getenv("Java$MWC");
+-            const int want_mwc = (m0 != NULL && *m0 != '\0' && *m0 != '0');
+-            const char *m = want_mwc ? "1" : "0";
+-            /* The core-0 thread for fork/exec (ProcessBuilder) first, made
+-               while this thread's children still go to core 0. */
+-            riscos_start_core0_thread();
+-            /* Java decides for itself: Java$MWC on sends its threads to the
+-               workers (with UnixLib$MWCFaults for faults there); otherwise
+-               they stay on core 0, even if UnixLib$MWC is set machine-wide
+-               (Java needs resumable faults, which workers only give with
+-               UnixLib$MWCFaults). */
+-            if (pthread_mwc_default_np != NULL && !want_mwc)
+-                pthread_mwc_default_np(0);
+-            riscos_java_mwc = want_mwc;
+-            if (want_mwc && pthread_mwc_default_np != NULL) {
+-                int r;
+-                r = pthread_mwc_default_np(1);
+-                if (getenv("RISCOS_JAVA_DEBUG") != NULL)
+-                    fprintf(stderr, "riscos: Java$MWC=%s pthread_mwc_default_np -> %d, cores %ld\n",
+-                            m, r, sysconf(_SC_NPROCESSORS_ONLN));
+-            }
+-        }
++        riscos_launcher_setup(pargv);
+ #endif
+         return;
+     }
+@@ -432,7 +441,14 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+ #endif  /* SETENV_REQUIRED */
+ 
+     /* Compute/set the name of the executable */
++#ifdef __riscos__
++    /* Mixed-linked (riscos-mixed): the JDK's libraries are shared, but all
++       were loaded with the program by ld-riscos, so there is nothing to set
++       and nothing to re-exec; the rest is as on Linux. */
++    riscos_launcher_setup(pargv);
++#else
+     SetExecname(*pargv);
++#endif
+ 
+     /* Check to see if the jvmpath exists */
+     /* Find out where the JDK is that we will be using. */
+@@ -464,6 +480,9 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+      * we seem to have everything we need, so without further ado
+      * we return back, otherwise proceed to set the environment.
+      */
++#ifdef __riscos__
++    return;
++#endif
+ #ifdef SETENV_REQUIRED
+     mustsetenv = RequiresSetenv(jvmpath);
+     JLI_TraceLauncher("mustsetenv: %s\n", mustsetenv ? "TRUE" : "FALSE");
+-- 
+2.43.0
+

@@ -1,0 +1,93 @@
+#!/bin/bash
+#
+# Copyright (c) 2026, Andrew Youll. All rights reserved.
+# DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+#
+# This code is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License version 2 only, as
+# published by the Free Software Foundation.  Oracle designates this
+# particular file as subject to the "Classpath" exception as provided
+# by Oracle in the LICENSE file that accompanied this code.
+#
+# This code is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+# FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# version 2 for more details (a copy is included in the LICENSE file that
+# accompanied this code).
+#
+# You should have received a copy of the GNU General Public License version
+# 2 along with this work; if not, write to the Free Software Foundation,
+# Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+#
+# Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+# or visit www.oracle.com if you need additional information or have any
+# questions.
+
+# ro-mixed-cc / ro-mixed-c++: the compiler for the mixed RISC OS JDK
+# (riscos-crossdev docs/MIXED.md: UnixLib, libstdc++ and libgcc linked into
+# the program; every JDK library a shared library loaded by ld-riscos/so/2).
+# Invoked as ro-mixed-cc it runs gcc, as ro-mixed-c++ g++.
+#  - Compiling: as given (configure adds -fPIC).
+#  - Every link: the JDK's -z defs, -z now, -z relro, --exclude-libs,ALL
+#    (it would hide the UnixLib the program must export), -rpath ($ORIGIN:
+#    the libraries are found through <prog>$LD$Env) and --hash-style=gnu
+#    are dropped, and --hash-style=sysv used: ld-riscos (and crossdev's
+#    libdl) find names through the classic ELF hash table only, and a
+#    library's UnixLib and C++ names are left for the program to supply.
+#  - A shared library (-shared): -nodefaultlibs, so no UnixLib, libstdc++
+#    or libgcc of its own, plus -lgcc for its private helpers. -ldl, -lc,
+#    -lm, -lpthread and the port's own objects are dropped: the program has
+#    them and exports them (one UnixLib, one heap).
+#  - A program that uses a JDK library (-ljli, -ljvm): -rdynamic
+#    (crossdev's switch to a mixed link). ro-mixed-link.sh relinks bin/java
+#    naming every JDK library. Other programs (configure's tests) stay
+#    static: an -rdynamic link with no shared library crashes ld 2.30.
+T=/opt/rtc/tc/bin/arm-riscos-gnueabihf
+case "$(basename "$0")" in
+  *c++) CC=$T-g++ ;;
+  *) CC=$T-gcc ;;
+esac
+
+link=1 shared=0
+for a in "$@"; do
+  case "$a" in
+    -c|-E|-S|-M|-MM) link=0 ;;
+    -shared) shared=1 ;;
+  esac
+done
+[ $link = 1 ] || exec $CC "$@"
+
+args=()
+common() {
+  case "$1" in
+    -Wl,-z,defs|-Wl,-z,now|-Wl,-z,relro|-Wl,--hash-style=gnu|-Wl,--hash-style=both|-Wl,--exclude-libs,ALL) return 1 ;;
+    -Wl,-rpath,*|-Wl,-rpath-link,*) return 1 ;;
+  esac
+  return 0
+}
+if [ $shared = 1 ]; then
+  for a in "$@"; do
+    case "$a" in
+      -ldl|-lc|-lm|-lpthread|-static|-static-libgcc|-static-libstdc++) ;;
+      */port/lib/riscos_compat.o) ;;
+      *) common "$a" && args+=("$a") ;;
+    esac
+  done
+  exec $CC "${args[@]}" -Wl,--hash-style=sysv -Wl,-Bsymbolic-functions -nodefaultlibs -lgcc
+else
+  mixed=0
+  for a in "$@"; do
+    case "$a" in -ljli|-ljvm) mixed=1 ;; esac
+  done
+  [ $mixed = 1 ] || exec $CC "$@"
+  for a in "$@"; do
+    case "$a" in
+      -static|-static-libgcc|-static-libstdc++|-ldl) ;;
+      *) common "$a" && args+=("$a") ;;
+    esac
+  done
+  # crossdev's mixed libdl (dlopen of a loaded library, dlsym through
+  # ld-riscos's list), whole and exported: the JDK's libraries call it.
+  P=$(cd "$(dirname "$0")" && pwd)
+  exec $CC -rdynamic "${args[@]}" -Wl,--whole-archive "$P/lib/mixed/libdl.a" -Wl,--no-whole-archive -Wl,--hash-style=sysv
+fi
