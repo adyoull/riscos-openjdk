@@ -1,0 +1,118 @@
+From 4a840921c20488bc4582314d23e40bdbfe213829 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 18:24:33 +0000
+Subject: [PATCH] RISC OS: ProcessBuilder with a bare command name
+
+UnixLib's execve hands a name without a path to the OS as a * command,
+which doesn't fail back when there is nothing to run. Look where the OS
+will (Alias$name, module commands, Run$Path) and fail with ENOENT, so
+Java throws "Cannot run program" as on Linux. PATH isn't searched: the
+OS doesn't use it.
+
+---
+ src/java.base/unix/native/libjava/childproc.c | 75 ++++++++++++++++++-
+ 1 file changed, 74 insertions(+), 1 deletion(-)
+
+diff --git a/src/java.base/unix/native/libjava/childproc.c b/src/java.base/unix/native/libjava/childproc.c
+index 4770a732b..0bffe86be 100644
+--- a/src/java.base/unix/native/libjava/childproc.c
++++ b/src/java.base/unix/native/libjava/childproc.c
+@@ -206,6 +206,69 @@ initVectorFromBlock(const char**vector, const char* block, int count)
+     vector[count] = NULL;
+ }
+ 
++#ifdef __riscos__
++#include <kernel.h>
++#include <swis.h>
++#include <strings.h>
++#include <unixlib/local.h>
++
++/* Is there a module * command called NAME (case ignored)? Walks each
++   module's command table: name, aligned to a word, then code offset, info,
++   syntax and help words; a 0 byte ends the table. Entries with no code are
++   help topics, not commands. */
++static int
++riscos_module_command(const char *name)
++{
++    int mod = 0, inst = 0;
++    for (;;) {
++        const char *base;
++        if (_swix(OS_Module, _INR(0, 2) | _OUT(1) | _OUT(2) | _OUT(3),
++                  12, mod, inst, &mod, &inst, &base) != NULL)
++            return 0;               /* past the last module */
++        unsigned int off = *(const unsigned int *)(base + 0x18);
++        if (off == 0 || (off & 3) != 0)
++            continue;
++        const char *e = base + off;
++        while (*e != '\0') {
++            size_t len = strlen(e);
++            const unsigned int *w =
++                (const unsigned int *)(((unsigned long)e + len + 4) & ~3UL);
++            if (w[0] != 0 && strcasecmp(e, name) == 0)
++                return 1;
++            e = (const char *)(w + 4);
++        }
++    }
++}
++
++/* Would *NAME run something? UnixLib's execve hands a name without a
++   path to the OS as a * command, which doesn't fail back to us when
++   there's nothing to run (the OS reports it and the child ends). So look
++   where the OS will: an alias, a module command, then a file or
++   application through Run$Path. Names the OS treats specially (*x, %x
++   to skip aliases) are left to it. */
++static int
++riscos_command_exists(const char *file)
++{
++    char ro[PATH_MAX], var[PATH_MAX + 8];
++    int len = 0, type = 0;
++    if (file[0] == '*' || file[0] == '%')
++        return 1;
++    if (__riscosify_std(file, 0, ro, sizeof(ro), NULL) == NULL)
++        return 1;                   /* let execve report it */
++    snprintf(var, sizeof(var), "Alias$%s", ro);
++    _swix(OS_ReadVarVal, _INR(0, 4) | _OUT(2), var, NULL, -1, 0, 0, &len);
++    if (len != 0)
++        return 1;
++    if (riscos_module_command(ro))
++        return 1;
++    /* OS_File 15: catalogue info through a path variable. */
++    if (_swix(OS_File, _INR(0, 1) | _IN(4) | _OUT(0),
++              15, ro, "Run$Path", &type) == NULL && type != 0)
++        return 1;
++    return 0;
++}
++#endif
++
+ /**
+  * Exec FILE as a traditional Bourne shell script (i.e. one without #!).
+  * If we could do it over again, we would probably not support such an ancient
+@@ -245,7 +308,7 @@ execve_with_shell_fallback(int mode, const char *file,
+        OS reports "File not found" and the child ends. So check first, and
+        fail the usual way (errno to the parent through the fail pipe), which
+        also lets JDK_execvpe go on along the PATH. */
+-    {
++    if (strchr(file, '/') != NULL) {
+         struct stat st;
+         if (stat(file, &st) != 0)
+             return;                 /* errno from stat: ENOENT etc. */
+@@ -292,6 +355,16 @@ JDK_execvpe(int mode, const char *file,
+             errno = EACCES;
+             return;
+         }
++    } else if (*file != '\0') {
++        /* A bare name: the OS looks it up (Run$Path, aliases, module
++           commands), not PATH, so don't search parentPathv either. */
++        if (!riscos_command_exists(file)) {
++            errno = ENOENT;
++            return;
++        }
++        execve_with_shell_fallback(mode, file, argv,
++                                   envp != NULL ? envp : (const char *const *) environ);
++        return;
+     }
+ #endif
+     if (envp == NULL || (char **) envp == environ) {
+-- 
+2.43.0
+

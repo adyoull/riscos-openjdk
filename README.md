@@ -16,6 +16,7 @@ Status (11 Dec 2026, UnixLib rc69, MWC 0.46, Pi 4):
 | GC | ok | ok |
 | Threads (Par: 2.6x with 4 threads) | - | ok |
 | ProcessBuilder (vfork, pipes, exit codes) | ok | ok (vfork runs on a core-0 helper thread) |
+| ProcessBuilder with a bare name (alias, module command, Run$Path; missing gives IOException) | ok | ok |
 | Files, DirectoryStream, FileStore | ok | ok |
 | Method handles, AbstractMethodError via itable | ok | ok |
 
@@ -32,7 +33,7 @@ Status (11 Dec 2026, UnixLib rc69, MWC 0.46, Pi 4):
 - `port/gen-symtab.py`: makes that table from the static libraries.
 - `port/ro-*.sh`: configure, make, link and runtime-image scripts.
 - `tests/`: the programs run on the Pi (Npe, Sof, Proc with `kid.c`, Fs,
-  Gc, Par, Bench, Hello, Bad, Hi, Exit, MntProbe, and `rv/`, which needs
+  Gc, Par, Bench, Hello, Bad, Hi, Exit, MntProbe, Pb, and `rv/`, which needs
   `RvC` compiled against `v1/RvI.java` and `Rv` against `v2/RvI.java`).
 
 ## Building
@@ -64,14 +65,14 @@ and `release`. Run it in a TaskWindow, not from a Wimp task's own context.
 - vfork, fork and exec only work on core 0; ProcessBuilder's vfork runs on a
   core-0 helper thread. A vfork child runs to completion before the parent
   goes on.
+- A command name without a path is looked up as the OS would for `*name`:
+  `Alias$name`, module commands, then Run$Path. PATH isn't used.
 - The path separator is `;` (RISC OS paths contain `:`).
 - Class names containing `$` can't be file names on RISC OS: no nested
   classes in your own code for now.
 
 ## Known gaps
 
-- `new ProcessBuilder("name")` with a bare name doesn't search Run$Path, so a
-  missing command gives an odd exit code instead of an IOException.
 - NetworkInterface returns no interfaces; sockets and the NIO selector are
   untested. Only `java.base` is built. No AWT yet (a Wimp toolkit is planned).
 
