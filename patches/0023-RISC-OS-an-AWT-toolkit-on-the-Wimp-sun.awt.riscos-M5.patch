@@ -1,0 +1,2309 @@
+From c943e871e1e5ae46bbc5c990fa3f36027d1fe178 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 10:03:50 +0000
+Subject: [PATCH] RISC OS: an AWT toolkit on the Wimp (sun.awt.riscos), M5
+ stage 2
+
+RToolkit (SunToolkit), RGraphicsEnvironment/Device/Config, RWindowPeer
+(top-level windows as Wimp windows drawn from a TYPE_INT_RGB backing image
+through a 32 bpp sprite), RFramePeer, RDialogPeer, focus through the Wimp
+caret; Swing draws everything inside. libriscoswimp (riscos_wimp.c): the
+Wimp layer, the core-0 Wimp thread attached to the JVM, one lock for the
+window table. PlatformGraphicsInfo chooses it on RISC OS (headless unless
+Wimp$State is desktop and libriscoswimp is there); libawt loads
+libawt_headless on RISC OS.
+
+---
+ .../classes/sun/awt/PlatformGraphicsInfo.java |  16 +
+ .../classes/sun/awt/riscos/RDialogPeer.java   |  46 ++
+ .../classes/sun/awt/riscos/RFramePeer.java    |  61 ++
+ .../sun/awt/riscos/RGraphicsConfig.java       |  83 +++
+ .../sun/awt/riscos/RGraphicsDevice.java       |  61 ++
+ .../sun/awt/riscos/RGraphicsEnvironment.java  |  59 ++
+ .../awt/riscos/RKeyboardFocusManagerPeer.java |  58 ++
+ .../unix/classes/sun/awt/riscos/RToolkit.java | 553 ++++++++++++++
+ .../unix/classes/sun/awt/riscos/RWimp.java    |  86 +++
+ .../classes/sun/awt/riscos/RWindowPeer.java   | 461 ++++++++++++
+ .../unix/native/libawt/awt/awt_LoadLibrary.c  |   4 +
+ .../unix/native/libriscoswimp/riscos_wimp.c   | 677 ++++++++++++++++++
+ 12 files changed, 2165 insertions(+)
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsConfig.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsDevice.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsEnvironment.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RKeyboardFocusManagerPeer.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+ create mode 100644 src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/PlatformGraphicsInfo.java b/src/java.desktop/unix/classes/sun/awt/PlatformGraphicsInfo.java
+index 9c2f51cc9..3dba8c0cd 100644
+--- a/src/java.desktop/unix/classes/sun/awt/PlatformGraphicsInfo.java
++++ b/src/java.desktop/unix/classes/sun/awt/PlatformGraphicsInfo.java
+@@ -31,11 +31,21 @@
+ 
+ public final class PlatformGraphicsInfo {
+ 
++    /* RISC OS (OpenJDK's RISC OS port): no X11; the desktop is the Wimp,
++       through sun.awt.riscos (libriscoswimp). */
++    private static final boolean RISCOS = "RISC OS".equals(System.getProperty("os.name"));
++
+     public static GraphicsEnvironment createGE() {
++        if (RISCOS) {
++            return new sun.awt.riscos.RGraphicsEnvironment();
++        }
+         return new X11GraphicsEnvironment();
+     }
+ 
+     public static Toolkit createToolkit() {
++        if (RISCOS) {
++            return new sun.awt.riscos.RToolkit();
++        }
+         return new sun.awt.X11.XToolkit();
+     }
+ 
+@@ -46,6 +56,9 @@ public static Toolkit createToolkit() {
+       * a value for the java.awt.headless system property.
+       */
+     public static boolean getDefaultHeadlessProperty() {
++        if (RISCOS) {
++            return !sun.awt.riscos.RToolkit.desktopAvailable();
++        }
+         final String display = System.getenv("DISPLAY");
+         boolean noDisplay = (display == null || display.trim().isEmpty());
+ 
+@@ -80,6 +93,9 @@ public static boolean getDefaultHeadlessProperty() {
+       * the application has called an API that requires headful.
+       */
+     public static String getDefaultHeadlessMessage() {
++        if (RISCOS) {
++            return "\nThis program needs the RISC OS desktop (and the mixed-linked OpenJDK).";
++        }
+         return
+             """
+ 
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
+new file mode 100644
+index 000000000..f18c09911
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
+@@ -0,0 +1,46 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.Dialog;
++import java.awt.Window;
++import java.awt.peer.DialogPeer;
++import java.util.List;
++
++/** A Dialog: a Wimp window with title bar, close and back icons. */
++final class RDialogPeer extends RWindowPeer implements DialogPeer {
++    RDialogPeer(Dialog target) {
++        super(target, furniture(!target.isUndecorated(), target.isResizable()), target.getTitle());
++    }
++
++    @Override
++    public void setTitle(String title) {
++        RWimp.setTitle(handle, title);
++    }
++
++    @Override public void setResizable(boolean resizeable) {}
++    @Override public void blockWindows(List<Window> windows) {}
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java
+new file mode 100644
+index 000000000..502b00381
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java
+@@ -0,0 +1,61 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.Frame;
++import java.awt.MenuBar;
++import java.awt.Rectangle;
++import java.awt.peer.FramePeer;
++
++/** A Frame: a Wimp window with title bar, close, back and (resizable) size icons. */
++final class RFramePeer extends RWindowPeer implements FramePeer {
++    RFramePeer(Frame target) {
++        super(target, furniture(!target.isUndecorated(), target.isResizable()), target.getTitle());
++    }
++
++    @Override
++    public void setTitle(String title) {
++        RWimp.setTitle(handle, title);
++    }
++
++    @Override public void setMenuBar(MenuBar mb) {}
++    @Override public void setResizable(boolean resizeable) {}
++    @Override public void setState(int state) {}
++    @Override public int getState() { return Frame.NORMAL; }
++    @Override public void setMaximizedBounds(Rectangle bounds) {}
++
++    @Override
++    public void setBoundsPrivate(int x, int y, int width, int height) {
++        setBounds(x, y, width, height, SET_BOUNDS);
++    }
++
++    @Override
++    public Rectangle getBoundsPrivate() {
++        return new Rectangle(x, y, w, h);
++    }
++
++    @Override public void emulateActivation(boolean b) {}
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsConfig.java b/src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsConfig.java
+new file mode 100644
+index 000000000..4245754f3
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsConfig.java
+@@ -0,0 +1,83 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.GraphicsConfiguration;
++import java.awt.GraphicsDevice;
++import java.awt.Rectangle;
++import java.awt.Transparency;
++import java.awt.geom.AffineTransform;
++import java.awt.image.ColorModel;
++import java.awt.image.DirectColorModel;
++
++/**
++ * The screen's one configuration: 24-bit RGB (windows are drawn into
++ * TYPE_INT_RGB images and shown through 32 bpp sprites).
++ */
++final class RGraphicsConfig extends GraphicsConfiguration {
++    private static final ColorModel RGB = new DirectColorModel(24, 0xFF0000, 0xFF00, 0xFF);
++    private final GraphicsDevice device;
++
++    RGraphicsConfig(GraphicsDevice device) {
++        this.device = device;
++    }
++
++    static RGraphicsConfig getDefault() {
++        return (RGraphicsConfig) java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
++            .getDefaultScreenDevice().getDefaultConfiguration();
++    }
++
++    @Override
++    public GraphicsDevice getDevice() {
++        return device;
++    }
++
++    @Override
++    public ColorModel getColorModel() {
++        return RGB;
++    }
++
++    @Override
++    public ColorModel getColorModel(int transparency) {
++        return transparency == Transparency.OPAQUE ? RGB : ColorModel.getRGBdefault();
++    }
++
++    @Override
++    public AffineTransform getDefaultTransform() {
++        return new AffineTransform();
++    }
++
++    @Override
++    public AffineTransform getNormalizingTransform() {
++        return new AffineTransform();
++    }
++
++    @Override
++    public Rectangle getBounds() {
++        int[] s = RWimp.screen();
++        return new Rectangle(0, 0, s[0], s[1]);
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsDevice.java b/src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsDevice.java
+new file mode 100644
+index 000000000..58373be09
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsDevice.java
+@@ -0,0 +1,61 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.DisplayMode;
++import java.awt.GraphicsConfiguration;
++import java.awt.GraphicsDevice;
++
++/** The RISC OS screen. */
++final class RGraphicsDevice extends GraphicsDevice {
++    private final RGraphicsConfig config = new RGraphicsConfig(this);
++
++    @Override
++    public int getType() {
++        return TYPE_RASTER_SCREEN;
++    }
++
++    @Override
++    public String getIDstring() {
++        return "RISC OS screen";
++    }
++
++    @Override
++    public GraphicsConfiguration[] getConfigurations() {
++        return new GraphicsConfiguration[] { config };
++    }
++
++    @Override
++    public GraphicsConfiguration getDefaultConfiguration() {
++        return config;
++    }
++
++    @Override
++    public DisplayMode getDisplayMode() {
++        int[] s = RWimp.screen();
++        return new DisplayMode(s[0], s[1], 32, DisplayMode.REFRESH_RATE_UNKNOWN);
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsEnvironment.java b/src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsEnvironment.java
+new file mode 100644
+index 000000000..2d52225e2
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RGraphicsEnvironment.java
+@@ -0,0 +1,59 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.GraphicsDevice;
++import sun.java2d.SunGraphicsEnvironment;
++
++/** The RISC OS desktop's graphics environment: one screen. */
++public final class RGraphicsEnvironment extends SunGraphicsEnvironment {
++    static {
++        initStatic();
++    }
++
++    @SuppressWarnings("restricted")
++    private static void initStatic() {
++        System.loadLibrary("awt");
++    }
++
++    public RGraphicsEnvironment() {
++    }
++
++    @Override
++    protected int getNumScreens() {
++        return 1;
++    }
++
++    @Override
++    protected GraphicsDevice makeScreenDevice(int screennum) {
++        return new RGraphicsDevice();
++    }
++
++    @Override
++    public boolean isDisplayLocal() {
++        return true;
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RKeyboardFocusManagerPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RKeyboardFocusManagerPeer.java
+new file mode 100644
+index 000000000..a072fb3ce
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RKeyboardFocusManagerPeer.java
+@@ -0,0 +1,58 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.Component;
++import java.awt.Window;
++import sun.awt.KeyboardFocusManagerPeerImpl;
++
++/** Focus: the window with the Wimp's caret, and the component in it. */
++final class RKeyboardFocusManagerPeer extends KeyboardFocusManagerPeerImpl {
++    static final RKeyboardFocusManagerPeer INSTANCE = new RKeyboardFocusManagerPeer();
++
++    private Component focusOwner;
++    private Window focusedWindow;
++
++    @Override
++    public synchronized void setCurrentFocusOwner(Component comp) {
++        focusOwner = comp;
++    }
++
++    @Override
++    public synchronized Component getCurrentFocusOwner() {
++        return focusOwner;
++    }
++
++    @Override
++    public synchronized void setCurrentFocusedWindow(Window win) {
++        focusedWindow = win;
++    }
++
++    @Override
++    public synchronized Window getCurrentFocusedWindow() {
++        return focusedWindow;
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+new file mode 100644
+index 000000000..469a46841
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -0,0 +1,553 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.AWTError;
++import java.awt.AWTException;
++import java.awt.Dialog;
++import java.awt.Dimension;
++import java.awt.EventQueue;
++import java.awt.Frame;
++import java.awt.HeadlessException;
++import java.awt.PrintJob;
++import java.awt.SystemTray;
++import java.awt.TrayIcon;
++import java.awt.Window;
++import java.awt.datatransfer.Clipboard;
++import java.awt.event.InputEvent;
++import java.awt.event.KeyEvent;
++import java.awt.event.MouseEvent;
++import java.awt.event.MouseWheelEvent;
++import java.awt.im.InputMethodHighlight;
++import java.awt.im.spi.InputMethodDescriptor;
++import java.awt.font.TextAttribute;
++import java.awt.peer.DialogPeer;
++import java.awt.peer.FramePeer;
++import java.awt.peer.KeyboardFocusManagerPeer;
++import java.awt.peer.SystemTrayPeer;
++import java.awt.peer.TrayIconPeer;
++import java.awt.peer.WindowPeer;
++import java.util.Map;
++import java.util.Properties;
++import java.util.concurrent.ConcurrentHashMap;
++
++import sun.awt.LightweightFrame;
++import sun.awt.SunToolkit;
++
++/**
++ * OpenJDK's AWT toolkit for the RISC OS desktop. Top-level windows are
++ * Wimp windows (RWindowPeer); Swing draws everything inside them. A Wimp
++ * thread on core 0 (made natively, see riscos_wimp.c) polls the Wimp and
++ * turns its events into AWT events. The Wimp has no button-release or
++ * pointer-motion events: releases, moves and drags come from reading the
++ * pointer on null events, as in riscos-gtk.
++ */
++public final class RToolkit extends SunToolkit {
++    private static final Map<Integer, RWindowPeer> windows = new ConcurrentHashMap<>();
++    private static final Object startLock = new Object();
++    private static boolean started;
++    private static int task;
++    private static int[] screen = { 1920, 1080, 1, 1 };
++    private final Clipboard clipboard = new Clipboard("System");
++
++    public RToolkit() {
++        super();
++        synchronized (startLock) {
++            if (!RWimp.startThread(RToolkit.class)) {
++                throw new AWTError("RISC OS: the Wimp thread couldn't be started");
++            }
++            while (!started) {
++                try {
++                    startLock.wait();
++                } catch (InterruptedException e) {
++                    Thread.currentThread().interrupt();
++                    break;
++                }
++            }
++        }
++        if (task == 0) {
++            throw new AWTError("RISC OS: Wimp_Initialise failed");
++        }
++    }
++
++    /** In the RISC OS desktop, with the Wimp layer present (else headless). */
++    public static boolean desktopAvailable() {
++        return RWimp.desktopAvailable();
++    }
++
++    static void register(RWindowPeer p) {
++        windows.put(p.handle, p);
++    }
++
++    static void unregister(RWindowPeer p) {
++        windows.remove(p.handle);
++    }
++
++    private static String taskName() {
++        String n = System.getProperty("riscos.taskname");
++        if (n == null || n.isEmpty()) {
++            n = System.getProperty("sun.java.command", "Java");
++            int sp = n.indexOf(' ');
++            if (sp > 0) {
++                n = n.substring(0, sp);
++            }
++            int dot = n.lastIndexOf('.');
++            if (dot >= 0 && dot < n.length() - 1 && !n.endsWith(".jar")) {
++                n = n.substring(dot + 1);
++            }
++        }
++        return n;
++    }
++
++    // ---- the Wimp thread ----
++
++    private static int pressedButtons;         // Java BUTTONn_DOWN_MASK bits held
++    private static RWindowPeer pressPeer;      // the window a press went to
++    private static int pressX, pressY;
++    private static boolean dragged;
++    private static int clickCount;
++    private static long lastPressTime;
++    private static int lastX = -1, lastY = -1;
++    private static RWindowPeer pointerPeer;
++
++    /** Called on the Wimp thread (riscos_wimp.c), for the life of the program. */
++    static void wimpThreadRun() {
++        task = RWimp.init(taskName());
++        if (task != 0) {
++            screen = RWimp.screen();
++        }
++        synchronized (startLock) {
++            started = true;
++            startLock.notifyAll();
++        }
++        if (task == 0) {
++            return;
++        }
++        int[] b = new int[64];
++        for (;;) {
++            int reason = RWimp.poll(b, 2);
++            try {
++                dispatch(reason, b);
++            } catch (Throwable t) {
++                t.printStackTrace();
++            }
++        }
++    }
++
++    private static int px(int osx) {
++        return osx >> screen[2];
++    }
++
++    private static int py(int osy) {
++        return screen[1] - (osy >> screen[3]);
++    }
++
++    private static void dispatch(int reason, int[] b) {
++        RWindowPeer p;
++        switch (reason) {
++            case RWimp.NULL_REASON -> {
++                pointerTick();
++                long now = System.currentTimeMillis();
++                for (RWindowPeer w : windows.values()) {
++                    w.flushIfDirty(now);
++                }
++            }
++            case RWimp.OPEN -> {
++                p = windows.get(b[0]);
++                if (p != null) {
++                    p.wimpMoved(px(b[1]), py(b[4]), (b[3] - b[1]) >> screen[2], (b[4] - b[2]) >> screen[3]);
++                }
++            }
++            case RWimp.CLOSE -> {
++                p = windows.get(b[0]);
++                if (p != null && !p.isModalBlocked()) {
++                    p.wimpClose();
++                }
++            }
++            case RWimp.POINTER_LEAVING -> {
++                p = windows.get(b[0]);
++                if (p != null && pressedButtons == 0) {
++                    postMouse(p, MouseEvent.MOUSE_EXITED, lastX, lastY, 0, MouseEvent.NOBUTTON, false);
++                    pointerPeer = null;
++                }
++            }
++            case RWimp.POINTER_ENTERING -> {
++                p = windows.get(b[0]);
++                if (p != null) {
++                    int[] ptr = RWimp.pointer();
++                    pointerPeer = p;
++                    lastX = ptr[0] - p.x;
++                    lastY = ptr[1] - p.y;
++                    postMouse(p, MouseEvent.MOUSE_ENTERED, lastX, lastY, 0, MouseEvent.NOBUTTON, false);
++                }
++            }
++            case RWimp.MOUSE_CLICK -> mouseClick(b);
++            case RWimp.KEY -> {
++                p = windows.get(b[0]);
++                if (p != null && !p.isModalBlocked()) {
++                    key(p, b[6]);
++                }
++            }
++            case RWimp.SCROLL -> {
++                p = windows.get(b[0]);
++                if (p != null && !p.isModalBlocked()) {
++                    // extended scroll request: +12 x change, +16 y change (+-1 line, +-2 page...)
++                    int dy = b[9];
++                    if (dy != 0) {
++                        int[] ptr = RWimp.pointer();
++                        int rot = dy > 0 ? -1 : 1;
++                        int amount = Math.abs(dy) >= 2 ? 3 : 1;
++                        MouseWheelEvent e = new MouseWheelEvent(p.target, MouseEvent.MOUSE_WHEEL,
++                            System.currentTimeMillis(), modifiers(), ptr[0] - p.x, ptr[1] - p.y,
++                            ptr[0], ptr[1], 0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL,
++                            amount, rot);
++                        p.post(e);
++                    }
++                }
++            }
++            case RWimp.LOSE_CARET -> {
++                p = windows.get(b[0]);
++                if (p != null) {
++                    p.wimpLostCaret();
++                }
++            }
++            case RWimp.GAIN_CARET -> {
++                p = windows.get(b[0]);
++                if (p != null) {
++                    p.wimpGainedCaret();
++                }
++            }
++            case RWimp.MESSAGE, RWimp.MESSAGE_RECORDED -> {
++                if (b[4] == 0) {        // Message_Quit
++                    Runtime.getRuntime().exit(0);
++                }
++            }
++            default -> {}
++        }
++    }
++
++    /** Keyboard modifiers now, as InputEvent extended modifiers. */
++    private static int modifiers() {
++        int k = RWimp.keyModifiers(), m = 0;
++        if ((k & 1) != 0) m |= InputEvent.SHIFT_DOWN_MASK;
++        if ((k & 2) != 0) m |= InputEvent.CTRL_DOWN_MASK;
++        if ((k & 4) != 0) m |= InputEvent.ALT_DOWN_MASK;
++        return m;
++    }
++
++    /** Wimp buttons (4 Select, 2 Menu, 1 Adjust) as Java's button numbers. */
++    private static int javaButton(int wimp) {
++        if ((wimp & 4) != 0) return MouseEvent.BUTTON1;
++        if ((wimp & 2) != 0) return MouseEvent.BUTTON3;     // Menu: the popup trigger
++        if ((wimp & 1) != 0) return MouseEvent.BUTTON2;
++        return MouseEvent.NOBUTTON;
++    }
++
++    private static int buttonMask(int button) {
++        return switch (button) {
++            case MouseEvent.BUTTON1 -> InputEvent.BUTTON1_DOWN_MASK;
++            case MouseEvent.BUTTON2 -> InputEvent.BUTTON2_DOWN_MASK;
++            case MouseEvent.BUTTON3 -> InputEvent.BUTTON3_DOWN_MASK;
++            default -> 0;
++        };
++    }
++
++    private static void postMouse(RWindowPeer p, int id, int x, int y, int count, int button, boolean popup) {
++        int mods = modifiers() | pressedButtons;
++        MouseEvent e = new MouseEvent(p.target, id, System.currentTimeMillis(), mods,
++                                      x, y, x + p.x, y + p.y, count, popup, button);
++        p.post(e);
++    }
++
++    /** Mouse_Click (button type 10: click = button << 8, drag << 4, double << 0; Menu is always 2) */
++    private static void mouseClick(int[] b) {
++        RWindowPeer p = windows.get(b[3]);
++        if (p == null || p.isModalBlocked()) {
++            return;
++        }
++        int wb = b[2];
++        int wimp;
++        boolean dbl = false;
++        if (wb == 2) {
++            wimp = 2;
++        } else if (wb >= 256) {
++            wimp = wb >> 8;
++        } else if (wb >= 16) {
++            return;                 // a drag: the press was reported already
++        } else {
++            wimp = wb;
++            dbl = true;
++        }
++        int button = javaButton(wimp);
++        if (button == MouseEvent.NOBUTTON) {
++            return;
++        }
++        if (p.isFocusableWindow() && !p.target.isFocused()) {
++            RWimp.setCaret(p.handle);
++        }
++        int x = px(b[0]) - p.x, y = py(b[1]) - p.y;
++        long now = System.currentTimeMillis();
++        clickCount = (dbl || (now - lastPressTime < 400 && Math.abs(x - pressX) < 4 && Math.abs(y - pressY) < 4))
++                     ? clickCount + 1 : 1;
++        lastPressTime = now;
++        pressPeer = p;
++        pressX = x;
++        pressY = y;
++        dragged = false;
++        pressedButtons |= buttonMask(button);
++        lastX = x;
++        lastY = y;
++        postMouse(p, MouseEvent.MOUSE_PRESSED, x, y, clickCount, button, button == MouseEvent.BUTTON3);
++    }
++
++    /** Null event: the pointer's movement and released buttons. */
++    private static void pointerTick() {
++        if (windows.isEmpty()) {
++            return;
++        }
++        int[] ptr = RWimp.pointer();
++        int held = 0;
++        if ((ptr[2] & 4) != 0) held |= InputEvent.BUTTON1_DOWN_MASK;
++        if ((ptr[2] & 2) != 0) held |= InputEvent.BUTTON3_DOWN_MASK;
++        if ((ptr[2] & 1) != 0) held |= InputEvent.BUTTON2_DOWN_MASK;
++
++        // movement: to the pressed window while buttons are held, else the one under the pointer
++        RWindowPeer p = pressedButtons != 0 ? pressPeer : windows.get(ptr[3]);
++        if (p != null && !p.isModalBlocked()) {
++            int x = ptr[0] - p.x, y = ptr[1] - p.y;
++            if (x != lastX || y != lastY || p != pointerPeer) {
++                if (pressedButtons != 0) {
++                    if (Math.abs(x - pressX) > 2 || Math.abs(y - pressY) > 2) {
++                        dragged = true;
++                    }
++                    if (dragged) {
++                        postMouse(p, MouseEvent.MOUSE_DRAGGED, x, y, 0, MouseEvent.NOBUTTON, false);
++                    }
++                } else {
++                    postMouse(p, MouseEvent.MOUSE_MOVED, x, y, 0, MouseEvent.NOBUTTON, false);
++                }
++                lastX = x;
++                lastY = y;
++                pointerPeer = p;
++            }
++        }
++
++        // releases
++        int released = pressedButtons & ~held;
++        if (released != 0 && pressPeer != null) {
++            int[] order = { InputEvent.BUTTON1_DOWN_MASK, InputEvent.BUTTON2_DOWN_MASK, InputEvent.BUTTON3_DOWN_MASK };
++            int[] buttons = { MouseEvent.BUTTON1, MouseEvent.BUTTON2, MouseEvent.BUTTON3 };
++            for (int i = 0; i < 3; i++) {
++                if ((released & order[i]) != 0) {
++                    pressedButtons &= ~order[i];
++                    int x = ptr[0] - pressPeer.x, y = ptr[1] - pressPeer.y;
++                    postMouse(pressPeer, MouseEvent.MOUSE_RELEASED, x, y, clickCount, buttons[i], false);
++                    if (!dragged) {
++                        postMouse(pressPeer, MouseEvent.MOUSE_CLICKED, x, y, clickCount, buttons[i], false);
++                    }
++                }
++            }
++        }
++    }
++
++    /**
++     * Key_Pressed: a Wimp key code as KEY_PRESSED, KEY_TYPED (for a
++     * character) and KEY_RELEASED (the Wimp has no key-up events). Wimp
++     * codes: characters as themselves; &180 Print, &181-&189 F1-F9, &18A
++     * Tab, &18B Copy (End), &18C-&18F Left, Right, Down, Up, &1CA-&1CC
++     * F10-F12, &1CD Insert; +&10 Shift, +&20 Ctrl; &19E/&19F Page Down/Up,
++     * &1E Home, &7F Delete, 8 Backspace, 13 Return, 27 Escape.
++     */
++    private static void key(RWindowPeer p, int code) {
++        int mods = modifiers();
++        int vk;
++        char ch = KeyEvent.CHAR_UNDEFINED;
++        if (code >= 0x180 && code <= 0x1FF) {
++            int base = code & ~0x30;
++            if ((code & 0x10) != 0) mods |= InputEvent.SHIFT_DOWN_MASK;
++            if ((code & 0x20) != 0) mods |= InputEvent.CTRL_DOWN_MASK;
++            if (code == 0x19E || code == 0x1BE) { vk = KeyEvent.VK_PAGE_DOWN; mods &= ~InputEvent.SHIFT_DOWN_MASK; }
++            else if (code == 0x19F || code == 0x1BF) { vk = KeyEvent.VK_PAGE_UP; mods &= ~InputEvent.SHIFT_DOWN_MASK; }
++            else switch (base) {
++                case 0x180 -> vk = KeyEvent.VK_PRINTSCREEN;
++                case 0x18A -> { vk = KeyEvent.VK_TAB; ch = '\t'; }
++                case 0x18B -> vk = KeyEvent.VK_END;
++                case 0x18C -> vk = KeyEvent.VK_LEFT;
++                case 0x18D -> vk = KeyEvent.VK_RIGHT;
++                case 0x18E -> vk = KeyEvent.VK_DOWN;
++                case 0x18F -> vk = KeyEvent.VK_UP;
++                case 0x1CA -> vk = KeyEvent.VK_F10;
++                case 0x1CB -> vk = KeyEvent.VK_F11;
++                case 0x1CC -> vk = KeyEvent.VK_F12;
++                case 0x1CD -> vk = KeyEvent.VK_INSERT;
++                default -> {
++                    if (base >= 0x181 && base <= 0x189) {
++                        vk = KeyEvent.VK_F1 + (base - 0x181);
++                    } else {
++                        return;
++                    }
++                }
++            }
++        } else if (code == 8) { vk = KeyEvent.VK_BACK_SPACE; ch = '\b'; }
++        else if (code == 13) { vk = KeyEvent.VK_ENTER; ch = '\n'; }
++        else if (code == 27) { vk = KeyEvent.VK_ESCAPE; ch = 27; }
++        else if (code == 0x1E) { vk = KeyEvent.VK_HOME; }
++        else if (code == 0x7F) { vk = KeyEvent.VK_DELETE; ch = 0x7F; }
++        else if (code >= 1 && code <= 26) {
++            // Ctrl+letter
++            vk = KeyEvent.VK_A + code - 1;
++            ch = (char) code;
++            mods |= InputEvent.CTRL_DOWN_MASK;
++        } else if (code >= 32 && code <= 0xFF) {
++            ch = (char) code;
++            vk = KeyEvent.getExtendedKeyCodeForChar(Character.toUpperCase(ch));
++            if (vk == KeyEvent.VK_UNDEFINED) {
++                vk = KeyEvent.VK_UNDEFINED;
++            }
++        } else {
++            return;
++        }
++        long when = System.currentTimeMillis();
++        p.post(new KeyEvent(p.target, KeyEvent.KEY_PRESSED, when, mods, vk, ch, KeyEvent.KEY_LOCATION_STANDARD));
++        if (ch != KeyEvent.CHAR_UNDEFINED) {
++            p.post(new KeyEvent(p.target, KeyEvent.KEY_TYPED, when, mods, KeyEvent.VK_UNDEFINED, ch,
++                                KeyEvent.KEY_LOCATION_UNKNOWN));
++        }
++        p.post(new KeyEvent(p.target, KeyEvent.KEY_RELEASED, when, mods, vk, ch, KeyEvent.KEY_LOCATION_STANDARD));
++    }
++
++    // ---- ComponentFactory ----
++
++    @Override
++    public FramePeer createFrame(Frame target) {
++        RFramePeer p = new RFramePeer(target);
++        targetCreatedPeer(target, p);
++        return p;
++    }
++
++    @Override
++    public WindowPeer createWindow(Window target) {
++        RWindowPeer p = new RWindowPeer(target, 0, null);
++        targetCreatedPeer(target, p);
++        return p;
++    }
++
++    @Override
++    public DialogPeer createDialog(Dialog target) {
++        RDialogPeer p = new RDialogPeer(target);
++        targetCreatedPeer(target, p);
++        return p;
++    }
++
++    // ---- SunToolkit ----
++
++    @Override
++    public FramePeer createLightweightFrame(LightweightFrame target) {
++        throw new HeadlessException("RISC OS: lightweight frames aren't supported");
++    }
++
++    @Override
++    public TrayIconPeer createTrayIcon(TrayIcon target) throws AWTException {
++        throw new AWTException("RISC OS: no system tray (yet)");
++    }
++
++    @Override
++    public SystemTrayPeer createSystemTray(SystemTray target) {
++        return null;
++    }
++
++    @Override
++    public boolean isTraySupported() {
++        return false;
++    }
++
++    @Override
++    public KeyboardFocusManagerPeer getKeyboardFocusManagerPeer() {
++        return RKeyboardFocusManagerPeer.INSTANCE;
++    }
++
++    @Override
++    protected boolean syncNativeQueue(long timeout) {
++        return false;
++    }
++
++    @Override public void grab(Window w) {}
++    @Override public void ungrab(Window w) {}
++    @Override public boolean isDesktopSupported() { return false; }
++    @Override public boolean isTaskbarSupported() { return false; }
++
++    // ---- Toolkit ----
++
++    @Override
++    public int getScreenResolution() {
++        return 90;
++    }
++
++    @Override
++    public void sync() {}
++
++    @Override
++    public PrintJob getPrintJob(Frame frame, String jobtitle, Properties props) {
++        return null;
++    }
++
++    @Override
++    public void beep() {
++        RWimp.beep();
++    }
++
++    @Override
++    public Clipboard getSystemClipboard() {
++        return clipboard;
++    }
++
++    @Override
++    public boolean isModalityTypeSupported(Dialog.ModalityType modalityType) {
++        return modalityType == Dialog.ModalityType.MODELESS
++            || modalityType == Dialog.ModalityType.APPLICATION_MODAL
++            || modalityType == Dialog.ModalityType.DOCUMENT_MODAL;
++    }
++
++    @Override
++    public boolean isModalExclusionTypeSupported(Dialog.ModalExclusionType modalExclusionType) {
++        return modalExclusionType == Dialog.ModalExclusionType.NO_EXCLUDE;
++    }
++
++    @Override
++    public Map<TextAttribute, ?> mapInputMethodHighlight(InputMethodHighlight highlight) {
++        return null;
++    }
++
++    @Override
++    public InputMethodDescriptor getInputMethodAdapterDescriptor() {
++        return null;
++    }
++
++    @Override
++    public boolean isWindowOpacitySupported() {
++        return false;
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+new file mode 100644
+index 000000000..1cc580940
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+@@ -0,0 +1,86 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++/**
++ * The RISC OS Wimp, for OpenJDK's RISC OS AWT toolkit. Natives in
++ * libriscoswimp (riscos_wimp.c). Coordinates are pixels from the top left
++ * of the screen or of a window's work area.
++ */
++final class RWimp {
++    static final int NULL_REASON = 0, REDRAW = 1, OPEN = 2, CLOSE = 3,
++        POINTER_LEAVING = 4, POINTER_ENTERING = 5, MOUSE_CLICK = 6, KEY = 8,
++        SCROLL = 10, LOSE_CARET = 11, GAIN_CARET = 12,
++        MESSAGE = 17, MESSAGE_RECORDED = 18;
++    static final int F_TITLE = 1, F_CLOSE = 2, F_BACK = 4, F_RESIZE = 8;
++
++    private static final boolean loaded;
++
++    static {
++        boolean ok;
++        try {
++            loadLibrary();
++            ok = true;
++        } catch (Throwable t) {
++            ok = false;     // the static build has no libriscoswimp: headless
++        }
++        loaded = ok;
++    }
++
++    @SuppressWarnings("restricted")
++    private static void loadLibrary() {
++        System.loadLibrary("riscoswimp");
++    }
++
++    private RWimp() {}
++
++    /** In the RISC OS desktop, with the Wimp layer present. */
++    static boolean desktopAvailable() {
++        try {
++            return loaded && desktop();
++        } catch (Throwable t) {
++            return false;
++        }
++    }
++
++    private static native boolean desktop();
++    static native int init(String taskName);
++    static native int[] screen();
++    static native int createWindow(String title, int furniture, int w, int h);
++    static native void open(int handle, int x, int y, int w, int h, int behind);
++    static native void close(int handle);
++    static native void resize(int handle, int w, int h);
++    static native void setTitle(int handle, String title);
++    static native void setCaret(int handle);
++    static native void update(int handle, int[] pixels, int stride, int x, int y, int w, int h);
++    static native int poll(int[] block, int cs);
++    static native int[] pointer();
++    static native int[] windowState(int handle);
++    static native void deleteWindow(int handle);
++    static native int keyModifiers();
++    static native void beep();
++    static native boolean startThread(Class<?> toolkit);
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+new file mode 100644
+index 000000000..9d7e618ac
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -0,0 +1,461 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.AWTEvent;
++import java.awt.AWTException;
++import java.awt.BufferCapabilities;
++import java.awt.Color;
++import java.awt.Component;
++import java.awt.Dialog;
++import java.awt.Dimension;
++import java.awt.Font;
++import java.awt.FontMetrics;
++import java.awt.Graphics;
++import java.awt.Graphics2D;
++import java.awt.GraphicsConfiguration;
++import java.awt.Image;
++import java.awt.Insets;
++import java.awt.Point;
++import java.awt.Rectangle;
++import java.awt.Window;
++import java.awt.event.ComponentEvent;
++import java.awt.event.FocusEvent;
++import java.awt.event.PaintEvent;
++import java.awt.event.WindowEvent;
++import java.awt.image.BufferedImage;
++import java.awt.image.ColorModel;
++import java.awt.image.DataBufferInt;
++import java.awt.image.VolatileImage;
++import java.awt.peer.ComponentPeer;
++import java.awt.peer.ContainerPeer;
++import java.awt.peer.WindowPeer;
++
++import sun.awt.AWTAccessor;
++import sun.awt.KeyboardFocusManagerPeerImpl;
++import sun.awt.PaintEventDispatcher;
++import sun.awt.SunToolkit;
++import sun.awt.image.SunVolatileImage;
++import sun.font.FontDesignMetrics;
++import sun.java2d.pipe.Region;
++
++/**
++ * A top-level window as a Wimp window. Java draws into the window's
++ * backing image (TYPE_INT_RGB, the size of the work area); the Wimp thread
++ * copies it to the window's sprite when it has been drawn on, and the
++ * native layer redraws from the sprite. The window's Java bounds are its
++ * work area (insets 0): the Wimp's furniture is outside it.
++ */
++class RWindowPeer implements WindowPeer {
++    final Window target;
++    final int handle;
++    private final Object lock = new Object();
++    private BufferedImage backing;
++    private int[] pixels;
++    int x, y, w, h;
++    private volatile boolean visible;
++    private volatile boolean dirty;
++    private volatile long lastDrawn, lastFlush;
++    private boolean modalBlocked;
++    private Color background = Color.WHITE;
++    private Font font;
++
++    RWindowPeer(Window target, int furniture, String title) {
++        this.target = target;
++        Rectangle r = target.getBounds();
++        x = r.x;
++        y = r.y;
++        w = Math.max(1, r.width);
++        h = Math.max(1, r.height);
++        Color bg = target.getBackground();
++        if (bg != null) {
++            background = bg;
++        }
++        newBacking(w, h);
++        handle = RWimp.createWindow(title, furniture, w, h);
++        if (handle == 0) {
++            throw new java.awt.AWTError("RISC OS: Wimp_CreateWindow failed");
++        }
++        RToolkit.register(this);
++    }
++
++    static int furniture(boolean decorated, boolean resizable) {
++        if (!decorated) {
++            return 0;
++        }
++        return RWimp.F_TITLE | RWimp.F_CLOSE | RWimp.F_BACK | (resizable ? RWimp.F_RESIZE : 0);
++    }
++
++    private void newBacking(int nw, int nh) {
++        synchronized (lock) {
++            BufferedImage old = backing;
++            BufferedImage img = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_RGB);
++            Graphics2D g = img.createGraphics();
++            g.setColor(background);
++            g.fillRect(0, 0, nw, nh);
++            if (old != null) {
++                g.drawImage(old, 0, 0, null);
++            }
++            g.dispose();
++            backing = img;
++            pixels = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
++        }
++    }
++
++    /** Copy what Java has drawn to the Wimp (the Wimp thread, on null events). */
++    void flushIfDirty(long now) {
++        if (!dirty || !visible) {
++            return;
++        }
++        if (now - lastDrawn < 15 && now - lastFlush < 80) {
++            return;     // still being painted: wait a little
++        }
++        dirty = false;
++        lastFlush = now;
++        int[] p;
++        int pw, ph;
++        synchronized (lock) {
++            p = pixels;
++            pw = backing.getWidth();
++            ph = backing.getHeight();
++        }
++        RWimp.update(handle, p, pw, 0, 0, pw, ph);
++    }
++
++    void postPaint(int px, int py, int pw, int ph) {
++        PaintEvent pe = PaintEventDispatcher.getPaintEventDispatcher()
++            .createPaintEvent(target, px, py, pw, ph);
++        if (pe != null) {
++            SunToolkit.postEvent(SunToolkit.targetToAppContext(target), pe);
++        }
++    }
++
++    /** Where the Wimp really put the window (after an open). */
++    void readBack() {
++        int[] s = RWimp.windowState(handle);
++        wimpMoved(s[0], s[1], s[2], s[3]);
++    }
++
++    /** The window moved or changed size on the desktop (an open request, or our own open). */
++    void wimpMoved(int nx, int ny, int nw, int nh) {
++        boolean moved = nx != x || ny != y;
++        boolean resized = nw != w || nh != h;
++        if (resized && nw > 0 && nh > 0) {
++            w = nw;
++            h = nh;
++            newBacking(nw, nh);
++            RWimp.resize(handle, nw, nh);
++            AWTAccessor.getComponentAccessor().setSize(target, nw, nh);
++            post(new ComponentEvent(target, ComponentEvent.COMPONENT_RESIZED));
++            postPaint(0, 0, nw, nh);
++        }
++        if (moved) {
++            x = nx;
++            y = ny;
++            AWTAccessor.getComponentAccessor().setLocation(target, nx, ny);
++            post(new ComponentEvent(target, ComponentEvent.COMPONENT_MOVED));
++        }
++    }
++
++    void post(AWTEvent e) {
++        SunToolkit.postEvent(SunToolkit.targetToAppContext(target), e);
++    }
++
++    void postSequenced(AWTEvent e) {
++        post(AWTAccessor.getSequencedEventAccessor().create(e));
++    }
++
++    boolean isModalBlocked() {
++        return modalBlocked;
++    }
++
++    boolean isFocusableWindow() {
++        return target.isFocusableWindow();
++    }
++
++    void wimpGainedCaret() {
++        RKeyboardFocusManagerPeer.INSTANCE.setCurrentFocusedWindow(target);
++        postSequenced(new WindowEvent(target, WindowEvent.WINDOW_GAINED_FOCUS));
++    }
++
++    void wimpLostCaret() {
++        if (RKeyboardFocusManagerPeer.INSTANCE.getCurrentFocusedWindow() == target) {
++            RKeyboardFocusManagerPeer.INSTANCE.setCurrentFocusedWindow(null);
++        }
++        postSequenced(new WindowEvent(target, WindowEvent.WINDOW_LOST_FOCUS));
++    }
++
++    void wimpClose() {
++        post(new WindowEvent(target, WindowEvent.WINDOW_CLOSING));
++    }
++
++    boolean requestWindowFocus() {
++        if (!isFocusableWindow()) {
++            return false;
++        }
++        RWimp.setCaret(handle);
++        return true;
++    }
++
++    // ComponentPeer
++
++    @Override public boolean isObscured() { return false; }
++    @Override public boolean canDetermineObscurity() { return false; }
++
++    @Override
++    public void setVisible(boolean v) {
++        visible = v;
++        if (v) {
++            RWimp.open(handle, x, y, w, h, -1);
++            readBack();
++            dirty = true;
++            postPaint(0, 0, w, h);
++            if (isFocusableWindow() && target.isAutoRequestFocus()) {
++                RWimp.setCaret(handle);
++            }
++        } else {
++            RWimp.close(handle);
++        }
++    }
++
++    @Override public void setEnabled(boolean e) {}
++    @Override public void paint(Graphics g) {}
++    @Override public void print(Graphics g) {}
++
++    @Override
++    public void setBounds(int nx, int ny, int nw, int nh, int op) {
++        nw = Math.max(1, nw);
++        nh = Math.max(1, nh);
++        if (nw != w || nh != h) {
++            w = nw;
++            h = nh;
++            newBacking(nw, nh);
++            RWimp.resize(handle, nw, nh);
++        }
++        x = nx;
++        y = ny;
++        if (visible) {
++            RWimp.open(handle, x, y, w, h, -3);
++            readBack();
++            dirty = true;
++        }
++    }
++
++    @Override public void handleEvent(AWTEvent e) {}
++    @Override public void coalescePaintEvent(PaintEvent e) {}
++
++    @Override
++    public Point getLocationOnScreen() {
++        return new Point(x, y);
++    }
++
++    @Override
++    public Dimension getPreferredSize() {
++        return new Dimension(w, h);
++    }
++
++    @Override
++    public Dimension getMinimumSize() {
++        return new Dimension(1, 1);
++    }
++
++    @Override
++    public ColorModel getColorModel() {
++        return getGraphicsConfiguration().getColorModel();
++    }
++
++    @Override
++    public Graphics getGraphics() {
++        Graphics2D g;
++        synchronized (lock) {
++            g = backing.createGraphics();
++        }
++        g.setColor(target.getForeground() != null ? target.getForeground() : Color.BLACK);
++        g.setBackground(background);
++        if (font != null) {
++            g.setFont(font);
++        }
++        lastDrawn = System.currentTimeMillis();
++        dirty = true;
++        return g;
++    }
++
++    @Override
++    @SuppressWarnings("deprecation")
++    public FontMetrics getFontMetrics(Font f) {
++        return FontDesignMetrics.getMetrics(f);
++    }
++
++    @Override
++    public void dispose() {
++        visible = false;
++        RToolkit.unregister(this);
++        RWimp.deleteWindow(handle);
++    }
++
++    @Override public void setForeground(Color c) {}
++
++    @Override
++    public void setBackground(Color c) {
++        if (c != null) {
++            background = c;
++        }
++    }
++
++    @Override
++    public void setFont(Font f) {
++        font = f;
++    }
++
++    @Override public void updateCursorImmediately() {}
++
++    @Override
++    public boolean requestFocus(Component lightweightChild, boolean temporary,
++                                boolean focusedWindowChangeAllowed, long time,
++                                FocusEvent.Cause cause) {
++        if (KeyboardFocusManagerPeerImpl.processSynchronousLightweightTransfer(
++                target, lightweightChild, temporary, focusedWindowChangeAllowed, time)) {
++            return true;
++        }
++        int result = KeyboardFocusManagerPeerImpl.shouldNativelyFocusHeavyweight(
++            target, lightweightChild, temporary, focusedWindowChangeAllowed, time, cause);
++        switch (result) {
++            case KeyboardFocusManagerPeerImpl.SNFH_FAILURE:
++                return false;
++            case KeyboardFocusManagerPeerImpl.SNFH_SUCCESS_PROCEED:
++                if (!target.isFocused()) {
++                    // The Wimp gives the caret asynchronously: Gain_Caret
++                    // makes the window focused, and AWT then focuses its
++                    // most recent focus owner.
++                    requestWindowFocus();
++                    KeyboardFocusManagerPeerImpl.removeLastFocusRequest(target);
++                    return false;
++                }
++                return KeyboardFocusManagerPeerImpl.deliverFocus(lightweightChild, target,
++                    temporary, focusedWindowChangeAllowed, time, cause,
++                    RKeyboardFocusManagerPeer.INSTANCE.getCurrentFocusOwner());
++            case KeyboardFocusManagerPeerImpl.SNFH_SUCCESS_HANDLED:
++                return true;
++            default:
++                return false;
++        }
++    }
++
++    @Override public boolean isFocusable() { return true; }
++
++    @Override
++    public Image createImage(int width, int height) {
++        BufferedImage img = new BufferedImage(Math.max(1, width), Math.max(1, height),
++                                              BufferedImage.TYPE_INT_RGB);
++        Graphics2D g = img.createGraphics();
++        g.setColor(background);
++        g.fillRect(0, 0, width, height);
++        g.dispose();
++        return img;
++    }
++
++    @Override
++    public VolatileImage createVolatileImage(int width, int height) {
++        return new SunVolatileImage(target, width, height);
++    }
++
++    @Override
++    public GraphicsConfiguration getGraphicsConfiguration() {
++        return RGraphicsConfig.getDefault();
++    }
++
++    @Override public boolean handlesWheelScrolling() { return false; }
++
++    @Override
++    public void createBuffers(int numBuffers, BufferCapabilities caps) throws AWTException {
++        throw new AWTException("RISC OS: page flipping isn't supported");
++    }
++
++    @Override
++    public Image getBackBuffer() {
++        throw new IllegalStateException("RISC OS: no back buffers");
++    }
++
++    @Override
++    public void flip(int x1, int y1, int x2, int y2, BufferCapabilities.FlipContents f) {
++        throw new IllegalStateException("RISC OS: no back buffers");
++    }
++
++    @Override public void destroyBuffers() {}
++    @Override public void reparent(ContainerPeer newContainer) {}
++    @Override public boolean isReparentSupported() { return false; }
++    @Override public void layout() {}
++    @Override public void applyShape(Region shape) {}
++    @Override public void setZOrder(ComponentPeer above) {}
++    @Override public boolean updateGraphicsData(GraphicsConfiguration gc) { return false; }
++
++    // ContainerPeer
++
++    @Override
++    public Insets getInsets() {
++        return new Insets(0, 0, 0, 0);
++    }
++
++    @Override public void beginValidate() {}
++    @Override public void endValidate() {}
++    @Override public void beginLayout() {}
++    @Override public void endLayout() {}
++
++    // WindowPeer
++
++    @Override
++    public void toFront() {
++        if (visible) {
++            RWimp.open(handle, x, y, w, h, -1);
++        }
++    }
++
++    @Override
++    public void toBack() {
++        if (visible) {
++            RWimp.open(handle, x, y, w, h, -2);
++        }
++    }
++
++    @Override public void updateAlwaysOnTopState() {}
++    @Override public void updateFocusableWindowState() {}
++
++    @Override
++    public void setModalBlocked(Dialog blocker, boolean blocked) {
++        modalBlocked = blocked;
++    }
++
++    @Override public void updateMinimumSize() {}
++    @Override public void updateIconImages() {}
++    @Override public void setOpacity(float opacity) {}
++    @Override public void setOpaque(boolean isOpaque) {}
++    @Override public void updateWindow() {}
++
++    @Override
++    public GraphicsConfiguration getAppropriateGraphicsConfiguration(GraphicsConfiguration gc) {
++        return gc;
++    }
++}
+diff --git a/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c b/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c
+index 356b52dfb..f39b6c3a1 100644
+--- a/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c
++++ b/src/java.desktop/unix/native/libawt/awt/awt_LoadLibrary.c
+@@ -121,6 +121,10 @@ AWT_OnLoad(JavaVM *vm, void *reserved)
+ 
+ #ifdef MACOSX
+     tk = LWAWT_PATH;
++#elif defined(__riscos__)
++    /* RISC OS: a headless-only build (no X11); the RISC OS toolkit
++       (sun.awt.riscos, libriscoswimp) uses libawt_headless's Java2D */
++    tk = HEADLESS_PATH;
+ #else
+     tk = XAWT_PATH;
+ 
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+new file mode 100644
+index 000000000..c7fd6964e
+--- /dev/null
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -0,0 +1,677 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++/*
++ * riscos_wimp.c: the RISC OS Wimp layer of OpenJDK's AWT toolkit
++ * (sun.awt.riscos.RWimp; M5). The design follows riscos-gtk's Wimp server
++ * (gdk/riscos/gdkriscos-server.c):
++ *   - each window's pixels are a 32 bpp sprite in the screen's colour
++ *     order (TBGR on the usual desktop: OS_SpriteOp doesn't convert TRGB
++ *     to TBGR); Java's TYPE_INT_RGB pixels (&00RRGGBB) are copied in with
++ *     red and blue swapped;
++ *   - redraw and open-window requests are handled here, in poll, from the
++ *     sprite, without Java (Java still sees the open request, for bounds);
++ *   - the task's VFP context is made active again straight after
++ *     Wimp_PollIdle (riscos-gtk's gdkvfp-riscos.h);
++ *   - before each poll the other runnable threads get the processor
++ *     (sched_yield): while the task is paged out none of its core-0
++ *     threads run;
++ *   - one mutex guards the window table and sprites (all these threads
++ *     are core-0 threads, switched between at any point);
++ *   - the Wimp thread is made here, on core 0 (an MWC worker can't call
++ *     Wimp_Poll), and attached to the JVM.
++ * Coordinates given to and from Java are pixels from the screen's (or the
++ * window's) top left; the Wimp's are OS units from the bottom left. A
++ * window's work area is (0, -screen height, screen width, 0) in OS units
++ * with no scrolling, so it can grow to any size. SWIs as in the PRMs.
++ */
++#include <jni.h>
++#include <kernel.h>
++#include <pthread.h>
++#include <sched.h>
++#include <stdlib.h>
++#include <string.h>
++#include <stdio.h>
++
++#define Wimp_Initialise     0x400C0
++#define Wimp_CreateWindow   0x400C1
++#define Wimp_DeleteWindow   0x400C3
++#define Wimp_OpenWindow     0x400C5
++#define Wimp_CloseWindow    0x400C6
++#define Wimp_RedrawWindow   0x400C8
++#define Wimp_UpdateWindow   0x400C9
++#define Wimp_GetRectangle   0x400CA
++#define Wimp_GetWindowState 0x400CB
++#define Wimp_SetCaretPosition 0x400D2
++#define Wimp_GetPointerInfo 0x400CF
++#define Wimp_ForceRedraw    0x400D1
++#define Wimp_CloseDown      0x400DD
++#define Wimp_PollIdle       0x400E1
++#define OS_SpriteOp         0x2E
++#define OS_ReadModeVariable 0x35
++#define OS_ReadMonotonicTime 0x42
++#define VFPSupport_ChangeContext 0x58EC3
++#define VFPSupport_ActiveContext 0x58EC6
++
++#define WF_MOVEABLE   (1u << 1)
++#define WF_NO_BOUNDS  (1u << 6)
++#define WF_BACK       (1u << 24)
++#define WF_CLOSE      (1u << 25)
++#define WF_TITLE      (1u << 26)
++#define WF_TOGGLE     (1u << 27)
++#define WF_ADJUST     (1u << 29)
++#define WF_NEW_FORMAT (1u << 31)
++
++/* furniture flags from Java (RWimp.F_*) */
++#define F_TITLE  1
++#define F_CLOSE  2
++#define F_BACK   4
++#define F_RESIZE 8
++
++#define MAX_WINDOWS 64
++#define TITLE_MAX 256
++
++typedef struct {
++  int handle;                 /* Wimp window handle, 0 = free slot */
++  int w, h;                   /* sprite size, pixels */
++  int *area;                  /* sprite area with one 32 bpp sprite */
++  unsigned *pixels;           /* its pixels, w a row, TBGR */
++  char title[TITLE_MAX];
++} Win;
++
++static Win wins[MAX_WINDOWS];
++/* The window table and its sprites: the Wimp thread (redraw, open) and
++   Java's threads (create, resize, update...) are all core-0 threads that
++   UnixLib switches between at any point. */
++static pthread_mutex_t wlock = PTHREAD_MUTEX_INITIALIZER;
++#define LOCK() pthread_mutex_lock(&wlock)
++#define UNLOCK() pthread_mutex_unlock(&wlock)
++static int task;              /* our task handle, 0 before init */
++static JavaVM *jvm;
++
++static _kernel_oserror *swi(int n, _kernel_swi_regs *r)
++{
++  return _kernel_swi(n, r, r);
++}
++
++static int mode_var(int v)
++{
++  _kernel_swi_regs r;
++  r.r[0] = -1;
++  r.r[1] = v;
++  swi(OS_ReadModeVariable, &r);
++  return r.r[2];
++}
++
++#define XEIG mode_var(4)
++#define YEIG mode_var(5)
++#define SCR_W (mode_var(11) + 1)
++#define SCR_H (mode_var(12) + 1)
++
++static Win *find(int handle)
++{
++  for (int i = 0; i < MAX_WINDOWS; i++)
++    if (wins[i].handle == handle && handle != 0)
++      return &wins[i];
++  return NULL;
++}
++
++/* VFP after Wimp_PollIdle (riscos-gtk gdkvfp-riscos.h) */
++static int vfp_mine(void)
++{
++  _kernel_swi_regs r;
++  if (_kernel_swi(VFPSupport_ActiveContext, &r, &r) != NULL)
++    return 0;
++  return r.r[0];
++}
++
++static __attribute__((target("arm"), noinline)) void vfp_touch(void)
++{
++  unsigned fpscr;
++  __asm__ volatile ("vmrs %0, fpscr" : "=r"(fpscr));
++  (void)fpscr;
++}
++
++static void vfp_reclaim(int context)
++{
++  _kernel_swi_regs r;
++  if (context == 0)
++    return;
++  if (_kernel_swi(VFPSupport_ActiveContext, &r, &r) == NULL && r.r[0] != context)
++    {
++      r.r[0] = context;
++      r.r[1] = 0;
++      _kernel_swi(VFPSupport_ChangeContext, &r, &r);
++    }
++  vfp_touch();
++}
++
++static void closedown(void)
++{
++  _kernel_swi_regs r;
++  if (task == 0)
++    return;
++  r.r[0] = task;
++  r.r[1] = 0x4B534154;        /* "TASK" */
++  swi(Wimp_CloseDown, &r);
++  task = 0;
++}
++
++/* A sprite area of w x h pixels for win (the old one freed) */
++static int new_sprite(Win *win, int w, int h)
++{
++  int bytes = 16 + 44 + w * h * 4, *spr, *area;
++  int xeig = XEIG, yeig = YEIG;
++  area = calloc(1, bytes);
++  if (area == NULL)
++    return 0;
++  area[0] = bytes;
++  area[1] = 1;
++  area[2] = 16;
++  area[3] = bytes;
++  spr = area + 4;
++  spr[0] = 44 + w * h * 4;
++  memcpy(&spr[1], "java\0\0\0\0\0\0\0\0", 12);
++  spr[4] = w - 1;
++  spr[5] = h - 1;
++  spr[6] = 0;
++  spr[7] = 31;
++  spr[8] = 44;
++  spr[9] = 44;
++  spr[10] = (6 << 27) | ((180 >> yeig) << 14) | ((180 >> xeig) << 1) | 1;  /* 32 bpp TBGR */
++  for (int i = 0; i < w * h; i++)
++    ((unsigned *)(spr + 11))[i] = 0x00DDDDDD;
++  free(win->area);
++  win->area = area;
++  win->pixels = (unsigned *)(spr + 11);
++  win->w = w;
++  win->h = h;
++  return 1;
++}
++
++/* Plot win's sprite for one Wimp rectangle loop (redraw or update) */
++static void plot_loop(Win *win, int *block, int more)
++{
++  _kernel_swi_regs r;
++  int yeig = YEIG;
++  while (more)
++    {
++      if (win != NULL && win->area != NULL)
++        {
++          int ox = block[1] - block[5];
++          int oy = block[4] - block[6];
++          r.r[0] = 512 + 34;                  /* PutSpriteUserCoords */
++          r.r[1] = (int)win->area;
++          r.r[2] = (int)((char *)win->area + win->area[2]);
++          r.r[3] = ox;
++          r.r[4] = oy - (win->h << yeig);
++          r.r[5] = 0;
++          swi(OS_SpriteOp, &r);
++        }
++      r.r[1] = (int)block;
++      if (swi(Wimp_GetRectangle, &r) != NULL)
++        break;
++      more = r.r[0];
++    }
++}
++
++JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
++{
++  jvm = vm;
++  return JNI_VERSION_1_8;
++}
++
++/* boolean desktop(): in the desktop (Wimp$State is "desktop") */
++JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_desktop(JNIEnv *env, jclass cls)
++{
++  const char *s = getenv("Wimp$State");
++  return s != NULL && strcmp(s, "desktop") == 0;
++}
++
++/* int init(String taskName): Wimp_Initialise; the task handle, or 0 */
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_init(JNIEnv *env, jclass cls, jstring name)
++{
++  static char tname[64];
++  static int messages[] = { 0 };      /* only Message_Quit */
++  _kernel_swi_regs r;
++  const char *s;
++  if (task != 0)
++    return task;
++  s = (*env)->GetStringUTFChars(env, name, NULL);
++  snprintf(tname, sizeof tname, "%s", s ? s : "Java");
++  if (s)
++    (*env)->ReleaseStringUTFChars(env, name, s);
++  r.r[0] = 380;
++  r.r[1] = 0x4B534154;
++  r.r[2] = (int)tname;
++  r.r[3] = (int)messages;
++  if (swi(Wimp_Initialise, &r) != NULL)
++    return 0;
++  task = r.r[1];
++  atexit(closedown);
++  return task;
++}
++
++/* int[] screen(): width, height (pixels), xeig, yeig */
++JNIEXPORT jintArray JNICALL Java_sun_awt_riscos_RWimp_screen(JNIEnv *env, jclass cls)
++{
++  jint v[4] = { SCR_W, SCR_H, XEIG, YEIG };
++  jintArray a = (*env)->NewIntArray(env, 4);
++  if (a)
++    (*env)->SetIntArrayRegion(env, a, 0, 4, v);
++  return a;
++}
++
++/* int createWindow(String title, int furniture, int w, int h): a window,
++   not yet open, with the furniture F_* asks for; its handle, or 0 */
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_createWindow(JNIEnv *env, jclass cls, jstring title,
++                                                              jint furniture, jint w, jint h)
++{
++  int block[22];
++  unsigned char *colours = (unsigned char *)&block[8];
++  _kernel_swi_regs r;
++  Win *win = NULL;
++  const char *t;
++  int xeig = XEIG, yeig = YEIG, sw = SCR_W << xeig, sh = SCR_H << yeig;
++
++  if (task == 0)
++    return 0;
++  if (w < 1) w = 1;
++  if (h < 1) h = 1;
++  LOCK();
++  for (int i = 0; i < MAX_WINDOWS && win == NULL; i++)
++    if (wins[i].handle == 0)
++      win = &wins[i];
++  if (win == NULL || !new_sprite(win, w, h))
++    {
++      UNLOCK();
++      return 0;
++    }
++  t = title ? (*env)->GetStringUTFChars(env, title, NULL) : NULL;
++  snprintf(win->title, sizeof win->title, "%s", t ? t : "");
++  if (t)
++    (*env)->ReleaseStringUTFChars(env, title, t);
++
++  memset(block, 0, sizeof block);
++  block[0] = 0;
++  block[1] = sh - (h << yeig);
++  block[2] = w << xeig;
++  block[3] = sh;
++  block[6] = -1;
++  block[7] = WF_NEW_FORMAT;
++  if (furniture & F_TITLE) block[7] |= WF_TITLE | WF_MOVEABLE;
++  if (furniture & F_CLOSE) block[7] |= WF_CLOSE;
++  if (furniture & F_BACK) block[7] |= WF_BACK;
++  if (furniture & F_RESIZE) block[7] |= WF_TOGGLE | WF_ADJUST;
++  if (furniture == 0) block[7] |= WF_NO_BOUNDS;
++  colours[0] = 7; colours[1] = 2; colours[2] = 7;
++  colours[3] = 255;                     /* work area: we plot all of it */
++  colours[4] = 3; colours[5] = 1; colours[6] = 12;
++  colours[7] = 2;                       /* extended scroll requests (the wheel) */
++  block[10] = 0;
++  block[11] = -sh;
++  block[12] = sw;
++  block[13] = 0;
++  block[14] = 0x119;                    /* title: text, centred, indirected */
++  block[15] = 10 << 12;                 /* buttons: double/click/drag */
++  block[16] = 1;
++  block[17] = (32 << 16) | 32;
++  block[18] = (int)win->title;
++  block[19] = -1;
++  block[20] = TITLE_MAX;
++  block[21] = 0;
++  r.r[1] = (int)block;
++  if (swi(Wimp_CreateWindow, &r) != NULL)
++    {
++      free(win->area);
++      memset(win, 0, sizeof *win);
++      UNLOCK();
++      return 0;
++    }
++  win->handle = r.r[0];
++  UNLOCK();
++  return win->handle;
++}
++
++/* void open(int handle, int x, int y, int w, int h, int behind): open (or
++   move) the window, its work area's top left at (x, y) screen pixels;
++   behind -1 the top, -2 the bottom, -3 where it is */
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_open(JNIEnv *env, jclass cls, jint handle,
++                                                      jint x, jint y, jint w, jint h, jint behind)
++{
++  int b[9];
++  _kernel_swi_regs r;
++  int xeig = XEIG, yeig = YEIG, sh = SCR_H;
++  if (behind == -3)
++    {
++      b[0] = handle;
++      r.r[1] = (int)b;
++      if (swi(Wimp_GetWindowState, &r) == NULL && (b[8] & (1 << 16)))
++        behind = b[7];
++      else
++        behind = -1;
++    }
++  b[0] = handle;
++  b[1] = x << xeig;
++  b[4] = (sh - y) << yeig;
++  b[3] = b[1] + (w << xeig);
++  b[2] = b[4] - (h << yeig);
++  b[5] = 0;
++  b[6] = 0;
++  b[7] = behind;
++  r.r[1] = (int)b;
++  swi(Wimp_OpenWindow, &r);
++}
++
++/* void close(int handle): Wimp_CloseWindow (it stays, to open again) */
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_close(JNIEnv *env, jclass cls, jint handle)
++{
++  int b[1] = { handle };
++  _kernel_swi_regs r;
++  r.r[1] = (int)b;
++  swi(Wimp_CloseWindow, &r);
++}
++
++/* void resize(int handle, int w, int h): the window's pixels, w x h */
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_resize(JNIEnv *env, jclass cls, jint handle, jint w, jint h)
++{
++  Win *win;
++  LOCK();
++  win = find(handle);
++  if (win != NULL && w >= 1 && h >= 1 && (w != win->w || h != win->h))
++    new_sprite(win, w, h);
++  UNLOCK();
++}
++
++/* void setTitle(int handle, String title) */
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_setTitle(JNIEnv *env, jclass cls, jint handle, jstring title)
++{
++  Win *win;
++  _kernel_swi_regs r;
++  const char *t = title ? (*env)->GetStringUTFChars(env, title, NULL) : NULL;
++  LOCK();
++  win = find(handle);
++  if (win != NULL)
++    snprintf(win->title, sizeof win->title, "%s", t ? t : "");
++  UNLOCK();
++  if (t)
++    (*env)->ReleaseStringUTFChars(env, title, t);
++  if (win == NULL)
++    return;
++  r.r[0] = handle;
++  r.r[1] = 0x4B534154;        /* "TASK": R2 = 3, the title bar */
++  r.r[2] = 3;
++  swi(Wimp_ForceRedraw, &r);
++}
++
++/* void setCaret(int handle): the input focus (an invisible caret) */
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_setCaret(JNIEnv *env, jclass cls, jint handle)
++{
++  _kernel_swi_regs r;
++  r.r[0] = handle;
++  r.r[1] = -1;
++  r.r[2] = 0;
++  r.r[3] = 0;
++  r.r[4] = 1 << 25;           /* invisible */
++  r.r[5] = -1;
++  swi(Wimp_SetCaretPosition, &r);
++}
++
++/* void update(int handle, int[] pixels, int stride, int x, int y, int w,
++   int h): pixels (Java's &00RRGGBB, stride ints a row, the rectangle at
++   (x, y) of the window) into the window's sprite, and shown */
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_update(JNIEnv *env, jclass cls, jint handle,
++                                                        jintArray pixels, jint stride,
++                                                        jint x, jint y, jint w, jint h)
++{
++  Win *win;
++  int block[11];
++  _kernel_swi_regs r;
++  jint *src;
++  int xeig = XEIG, yeig = YEIG;
++
++  LOCK();
++  win = find(handle);
++  if (win == NULL)
++    {
++      UNLOCK();
++      return;
++    }
++  if (x < 0) { w += x; x = 0; }
++  if (y < 0) { h += y; y = 0; }
++  if (x + w > win->w) w = win->w - x;
++  if (y + h > win->h) h = win->h - y;
++  if (w <= 0 || h <= 0)
++    {
++      UNLOCK();
++      return;
++    }
++  src = (*env)->GetPrimitiveArrayCritical(env, pixels, NULL);
++  if (src == NULL)
++    {
++      UNLOCK();
++      return;
++    }
++  for (int j = 0; j < h; j++)
++    {
++      const unsigned *s = (const unsigned *)src + (size_t)(y + j) * stride + x;
++      unsigned *d = win->pixels + (size_t)(y + j) * win->w + x;
++      for (int i = 0; i < w; i++)
++        {
++          unsigned p = s[i];
++          d[i] = (p & 0xFF00) | ((p >> 16) & 0xFF) | ((p & 0xFF) << 16);
++        }
++    }
++  (*env)->ReleasePrimitiveArrayCritical(env, pixels, src, JNI_ABORT);
++  block[0] = handle;
++  block[1] = x << xeig;
++  block[2] = -((y + h) << yeig);
++  block[3] = (x + w) << xeig;
++  block[4] = -(y << yeig);
++  r.r[1] = (int)block;
++  if (swi(Wimp_UpdateWindow, &r) == NULL)
++    plot_loop(win, block, r.r[0]);
++  UNLOCK();
++}
++
++/* int poll(int[] block, int cs): the other threads run first; then one
++   Wimp_PollIdle, returning by monotonic time + cs at the latest; the
++   reason code, and the Wimp's block (64 words) in block. Redraw and
++   open-window requests are dealt with here. */
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_poll(JNIEnv *env, jclass cls, jintArray jblock, jint cs)
++{
++  int block[64];
++  _kernel_swi_regs r, t;
++  int vfp, reason;
++
++  if (task == 0)
++    return -1;
++  sched_yield();
++  r.r[0] = 0x0000;                       /* all events, with null events */
++  r.r[1] = (int)block;
++  _kernel_swi(OS_ReadMonotonicTime, &t, &t);
++  r.r[2] = t.r[0] + cs;
++  r.r[3] = 0;
++  vfp = vfp_mine();
++  if (swi(Wimp_PollIdle, &r) != NULL)
++    {
++      vfp_reclaim(vfp);
++      return -1;
++    }
++  vfp_reclaim(vfp);
++  reason = r.r[0];
++  if (reason == 1)                       /* Redraw_Window_Request */
++    {
++      Win *win;
++      LOCK();
++      win = find(block[0]);
++      r.r[1] = (int)block;
++      if (swi(Wimp_RedrawWindow, &r) == NULL)
++        plot_loop(win, block, r.r[0]);
++      UNLOCK();
++    }
++  else if (reason == 2)                  /* Open_Window_Request */
++    {
++      r.r[1] = (int)block;
++      swi(Wimp_OpenWindow, &r);
++      /* where it really went (the Wimp may have moved it on screen) */
++      r.r[1] = (int)block;
++      swi(Wimp_GetWindowState, &r);
++    }
++  if (jblock != NULL)
++    (*env)->SetIntArrayRegion(env, jblock, 0, 64, (jint *)block);
++  return reason;
++}
++
++/* int[] pointer(): x, y (screen pixels from the top left), buttons, window
++   handle (-1 the background), icon */
++JNIEXPORT jintArray JNICALL Java_sun_awt_riscos_RWimp_pointer(JNIEnv *env, jclass cls)
++{
++  int b[5];
++  _kernel_swi_regs r;
++  jint v[5] = { 0, 0, 0, -1, -1 };
++  jintArray a;
++  r.r[1] = (int)b;
++  if (swi(Wimp_GetPointerInfo, &r) == NULL)
++    {
++      v[0] = b[0] >> XEIG;
++      v[1] = SCR_H - 1 - (b[1] >> YEIG);
++      v[2] = b[2];
++      v[3] = b[3];
++      v[4] = b[4];
++    }
++  a = (*env)->NewIntArray(env, 5);
++  if (a)
++    (*env)->SetIntArrayRegion(env, a, 0, 5, v);
++  return a;
++}
++
++/* int[] windowState(int handle): work area x, y (screen pixels from the
++   top left), visible w, h, and the window flags */
++JNIEXPORT jintArray JNICALL Java_sun_awt_riscos_RWimp_windowState(JNIEnv *env, jclass cls, jint handle)
++{
++  int b[9];
++  _kernel_swi_regs r;
++  jint v[5] = { 0, 0, 0, 0, 0 };
++  jintArray a;
++  b[0] = handle;
++  r.r[1] = (int)b;
++  if (swi(Wimp_GetWindowState, &r) == NULL)
++    {
++      v[0] = b[1] >> XEIG;
++      v[1] = SCR_H - (b[4] >> YEIG);
++      v[2] = (b[3] - b[1]) >> XEIG;
++      v[3] = (b[4] - b[2]) >> YEIG;
++      v[4] = b[8];
++    }
++  a = (*env)->NewIntArray(env, 5);
++  if (a)
++    (*env)->SetIntArrayRegion(env, a, 0, 5, v);
++  return a;
++}
++
++/* void deleteWindow(int handle) */
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_deleteWindow(JNIEnv *env, jclass cls, jint handle)
++{
++  Win *win;
++  _kernel_swi_regs r;
++  int b[1] = { handle };
++  LOCK();
++  win = find(handle);
++  if (win != NULL)
++    {
++      r.r[1] = (int)b;
++      swi(Wimp_DeleteWindow, &r);
++      free(win->area);
++      memset(win, 0, sizeof *win);
++    }
++  UNLOCK();
++}
++
++/* int keyModifiers(): 1 Shift, 2 Ctrl, 4 Alt held now (OS_Byte 129,
++   negative INKEY -1, -2, -3) */
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_keyModifiers(JNIEnv *env, jclass cls)
++{
++  static const int keys[3] = { 0xFF, 0xFE, 0xFD };
++  _kernel_swi_regs r;
++  int m = 0;
++  for (int i = 0; i < 3; i++)
++    {
++      r.r[0] = 129;
++      r.r[1] = keys[i];
++      r.r[2] = 0xFF;
++      if (swi(6, &r) == NULL && r.r[1] == 0xFF)    /* OS_Byte */
++        m |= 1 << i;
++    }
++  return m;
++}
++
++/* void beep() */
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_beep(JNIEnv *env, jclass cls)
++{
++  _kernel_swi_regs r;
++  r.r[0] = 7;
++  swi(0, &r);                 /* OS_WriteC: VDU 7 */
++}
++
++/* The Wimp thread: on core 0, attached to the JVM as a daemon thread,
++   running RToolkit.wimpThreadRun() */
++static jclass tk_class;
++static jmethodID tk_run;
++
++static void *wimp_thread(void *arg)
++{
++  JNIEnv *env;
++  JavaVMAttachArgs a = { JNI_VERSION_1_8, "AWT-RISCOS", NULL };
++  if ((*jvm)->AttachCurrentThreadAsDaemon(jvm, (void **)&env, &a) != JNI_OK)
++    return NULL;
++  (*env)->CallStaticVoidMethod(env, tk_class, tk_run);
++  if ((*env)->ExceptionCheck(env))
++    (*env)->ExceptionDescribe(env);
++  (*jvm)->DetachCurrentThread(jvm);
++  return NULL;
++}
++
++/* boolean startThread(Class toolkit): start the Wimp thread, which calls
++   the class's static wimpThreadRun() */
++JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_startThread(JNIEnv *env, jclass cls, jclass tk)
++{
++  extern int pthread_attr_setmwc_np(pthread_attr_t *, int) __attribute__((weak));
++  pthread_attr_t attr;
++  pthread_t th;
++  tk_class = (*env)->NewGlobalRef(env, tk);
++  tk_run = (*env)->GetStaticMethodID(env, tk, "wimpThreadRun", "()V");
++  if (tk_run == NULL)
++    return JNI_FALSE;
++  pthread_attr_init(&attr);
++  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++  pthread_attr_setstacksize(&attr, 512 * 1024);
++  if (pthread_attr_setmwc_np != NULL)
++    pthread_attr_setmwc_np(&attr, 0);     /* core 0: Wimp_Poll */
++  if (pthread_create(&th, &attr, wimp_thread, NULL) != 0)
++    return JNI_FALSE;
++  pthread_attr_destroy(&attr);
++  return JNI_TRUE;
++}
+-- 
+2.43.0
+
