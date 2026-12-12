@@ -1,0 +1,62 @@
+From a756a91dccfd4652c3e1a35ea79d87055abf25cf Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 18:00:03 +0000
+Subject: [PATCH] RISC OS AWT: keep copying after drawing (slow first paints on
+ MWC workers were copied half done)
+
+---
+ .../classes/sun/awt/riscos/RWindowPeer.java   | 20 +++++++++++++++++--
+ 1 file changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+index 14dfcc0e7..8c6a55755 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -78,6 +78,7 @@ class RWindowPeer implements WindowPeer {
+     int x, y, w, h;
+     private volatile boolean visible;
+     private volatile boolean dirty;
++    private volatile int settleGap = 80;   // the next settling copy's gap (ms)
+     private volatile long lastDrawn, lastFlush;
+     private boolean modalBlocked;
+     private Color background = Color.WHITE;
+@@ -127,12 +128,26 @@ private void newBacking(int nw, int nh) {
+ 
+     /** Copy what Java has drawn to the Wimp (the Wimp thread, on null events). */
+     void flushIfDirty(long now) {
+-        if (!dirty || !visible) {
++        if (!visible) {
+             return;
+         }
+-        if (now - lastDrawn < 15 && now - lastFlush < 80) {
++        // getGraphics() marks the window dirty when Java *starts* to draw,
++        // and nothing says when it has finished. A paint that takes longer
++        // than the 80 ms limit (the first one on an MWC worker, while fonts
++        // load, takes seconds) would be copied half done, and the rest never.
++        // So after any drawing, copy again at growing gaps (80 ms doubling
++        // to 2 s) for 10 s after the last getGraphics().
++        boolean settle = !dirty && lastDrawn != 0 && now - lastDrawn < 10000
++                         && now - lastFlush >= settleGap;
++        if (!dirty && !settle) {
++            return;
++        }
++        if (dirty && now - lastDrawn < 15 && now - lastFlush < 80) {
+             return;     // still being painted: wait a little
+         }
++        if (settle) {
++            settleGap = Math.min(settleGap * 2, 2000);
++        }
+         dirty = false;
+         lastFlush = now;
+         RToolkit.trace("flush " + Integer.toHexString(handle));
+@@ -301,6 +316,7 @@ public Graphics getGraphics() {
+             g.setFont(font);
+         }
+         lastDrawn = System.currentTimeMillis();
++        settleGap = 80;
+         dirty = true;
+         return g;
+     }
+-- 
+2.43.0
+
