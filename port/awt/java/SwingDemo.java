@@ -36,6 +36,27 @@ import javax.swing.*;
 public class SwingDemo {
     public static void main(String[] args) throws Exception {
         int secs = args.length > 0 ? Integer.parseInt(args[0]) : 60;
+        String dump = System.getProperty("swingdemo.dump");
+        if (dump != null) {
+            // every 10 s: all threads' stacks to the file (opened and closed
+            // each time, so it can be read while the program runs)
+            Thread wd = new Thread(() -> {
+                for (int n = 1; ; n++) {
+                    try { Thread.sleep(10000); } catch (InterruptedException e) { return; }
+                    StringBuilder sb = new StringBuilder("dump " + n + " at " + (n * 10) + " s\n");
+                    for (var e : Thread.getAllStackTraces().entrySet()) {
+                        Thread t = e.getKey();
+                        sb.append("\"").append(t.getName()).append("\" ").append(t.getState()).append('\n');
+                        for (StackTraceElement el : e.getValue()) sb.append("    at ").append(el).append('\n');
+                    }
+                    try (java.io.FileWriter w = new java.io.FileWriter(dump, false)) {
+                        w.write(sb.toString());
+                    } catch (java.io.IOException ex) { }
+                }
+            }, "watchdog");
+            wd.setDaemon(true);
+            wd.start();
+        }
         System.out.println("toolkit " + Toolkit.getDefaultToolkit().getClass().getName()
                            + ", headless " + GraphicsEnvironment.isHeadless()
                            + ", screen " + Toolkit.getDefaultToolkit().getScreenSize());

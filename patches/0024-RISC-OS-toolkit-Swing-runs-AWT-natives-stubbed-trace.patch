@@ -1,0 +1,139 @@
+From e77c66833c69dc1c2f865abf7442400871fdccae Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 11:11:14 +0000
+Subject: [PATCH] RISC OS toolkit: Swing runs (AWT natives stubbed, trace)
+
+libriscoswimp stubs the AWT natives X11 builds have in libawt_xawt and
+libsplashscreen (initIDs of AWTEvent, Component, Window..., AWTEvent
+nativeSetSource, Cursor finalizeImpl, SunToolkit closeSplashScreen).
+RToolkit: -Driscos.awt.trace=FILE. Tested on a Pi 4: a JFrame with a
+button, label, text field, check box, slider and custom painting shows;
+clicks, typing, Return, the slider and Message_Quit work.
+
+---
+ .../unix/classes/sun/awt/riscos/RToolkit.java | 22 +++++++++++++++
+ .../classes/sun/awt/riscos/RWindowPeer.java   |  2 ++
+ .../unix/native/libriscoswimp/riscos_wimp.c   | 27 +++++++++++++++++++
+ 3 files changed, 51 insertions(+)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 469a46841..1fee72224 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -75,6 +75,7 @@ public final class RToolkit extends SunToolkit {
+ 
+     public RToolkit() {
+         super();
++        trace("RToolkit: starting the Wimp thread");
+         synchronized (startLock) {
+             if (!RWimp.startThread(RToolkit.class)) {
+                 throw new AWTError("RISC OS: the Wimp thread couldn't be started");
+@@ -91,6 +92,7 @@ public RToolkit() {
+         if (task == 0) {
+             throw new AWTError("RISC OS: Wimp_Initialise failed");
+         }
++        trace("RToolkit: task " + Integer.toHexString(task));
+     }
+ 
+     /** In the RISC OS desktop, with the Wimp layer present (else headless). */
+@@ -98,6 +100,21 @@ public static boolean desktopAvailable() {
+         return RWimp.desktopAvailable();
+     }
+ 
++    /** -Driscos.awt.trace=FILE: each step appended to FILE (opened and
++        closed each time, so it can be read while the program runs). */
++    private static final String TRACE = System.getProperty("riscos.awt.trace");
++
++    static void trace(String what) {
++        if (TRACE == null) {
++            return;
++        }
++        try (java.io.FileWriter w = new java.io.FileWriter(TRACE, true)) {
++            w.write(System.currentTimeMillis() % 100000 + " [" + Thread.currentThread().getName() + "] " + what + "\n");
++        } catch (java.io.IOException e) {
++            // tracing only
++        }
++    }
++
+     static void register(RWindowPeer p) {
+         windows.put(p.handle, p);
+     }
+@@ -147,8 +164,12 @@ static void wimpThreadRun() {
+             return;
+         }
+         int[] b = new int[64];
++        long polls = 0;
+         for (;;) {
+             int reason = RWimp.poll(b, 2);
++            if (TRACE != null && (++polls % 500 == 0 || reason != RWimp.NULL_REASON)) {
++                trace("poll " + polls + " reason " + reason);
++            }
+             try {
+                 dispatch(reason, b);
+             } catch (Throwable t) {
+@@ -443,6 +464,7 @@ else if (code >= 1 && code <= 26) {
+ 
+     @Override
+     public FramePeer createFrame(Frame target) {
++        trace("createFrame " + target.getBounds());
+         RFramePeer p = new RFramePeer(target);
+         targetCreatedPeer(target, p);
+         return p;
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+index 9d7e618ac..14dfcc0e7 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -135,6 +135,7 @@ void flushIfDirty(long now) {
+         }
+         dirty = false;
+         lastFlush = now;
++        RToolkit.trace("flush " + Integer.toHexString(handle));
+         int[] p;
+         int pw, ph;
+         synchronized (lock) {
+@@ -227,6 +228,7 @@ boolean requestWindowFocus() {
+ 
+     @Override
+     public void setVisible(boolean v) {
++        RToolkit.trace("setVisible " + v + " handle " + Integer.toHexString(handle) + " " + x + "," + y + " " + w + "x" + h);
+         visible = v;
+         if (v) {
+             RWimp.open(handle, x, y, w, h, -1);
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index c7fd6964e..bb2e91a9c 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -675,3 +675,30 @@ JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_startThread(JNIEnv *env, jc
+   pthread_attr_destroy(&attr);
+   return JNI_TRUE;
+ }
++
++/* AWT natives that X11 builds have in libawt_xawt (they cache field IDs
++   for X11's own native code; the classes call them only when not
++   headless). The RISC OS toolkit is Java, so they do nothing. */
++JNIEXPORT void JNICALL Java_java_awt_AWTEvent_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_Checkbox_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_Component_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_Container_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_Cursor_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_Dialog_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_Event_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_Frame_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_Insets_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_Menu_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_MenuItem_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_ScrollPane_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_Scrollbar_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_TextArea_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_TrayIcon_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_Window_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_event_InputEvent_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_event_KeyEvent_initIDs(JNIEnv *env, jclass cls) {}
++JNIEXPORT void JNICALL Java_java_awt_AWTEvent_nativeSetSource(JNIEnv *env, jobject ev, jobject peer) {}
++JNIEXPORT void JNICALL Java_java_awt_Cursor_finalizeImpl(JNIEnv *env, jclass cls, jlong pData) {}
++/* X11 builds close the splash screen (libsplashscreen) as the first window
++   opens; RISC OS has no splash screen yet. */
++JNIEXPORT void JNICALL Java_sun_awt_SunToolkit_closeSplashScreen(JNIEnv *env, jclass cls) {}
+-- 
+2.43.0
+
