@@ -1,0 +1,91 @@
+# Changelog
+
+OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
+patches in `patches/` (applied with `git am` on the tag). Newest first.
+
+## 12 Dec 2026 — M5: windows, Swing and JAR applications
+
+### Running Java applications
+- **RiscJAR 0.01** (`port/riscos/!RiscJAR`, BBC BASIC). Drop a `.jar` file
+  onto its icon bar icon and drag the application out of the Save box. It
+  builds a `!App` with `!Boot`, `!Run`, `!Sprites` and the JAR inside. Its
+  `!Run` runs `<OpenJDK$Dir>.bin.java -jar`, with the memory you set and the
+  task name, and sends output to `<Wimp$ScrapDir>`. The Save box sets the name
+  and the memory (MB). The menu has Info and Quit.
+- **0035** launcher: RISC OS paths after `-jar` and `-cp` (`;`-separated) are
+  turned into Unix paths, so `java -jar SDFS::Disc.$.Apps.!Foo.Foo/jar`
+  works from Obey files.
+- `!OpenJDK`'s `!Sprites` gains `ic_openjdk` (the sprite for iconised windows).
+
+### The AWT/Swing toolkit (`sun.awt.riscos`, `libriscoswimp`)
+- **0034**:
+  - The clipboard works in both directions with other tasks (Wimp
+    ClaimEntity, DataRequest, DataSave/DataLoad through `<Wimp$Scrap>`).
+  - Files can be dropped from the Filer (DataLoad) and from other
+    applications (DataSave) into Swing `TransferHandler`s, as
+    `javaFileListFlavor`.
+  - The pointer follows the Swing cursor (text, hand, the resize
+    shapes, crosshair and move, using the Wimp's `ptr_` sprites).
+  - Iconised windows reply to Message_WindowInfo with the window title and
+    an `ic_` sprite (`-Driscos.sprite=`).
+- **0033**:
+  - Slab buttons, and opaque scroll bar strips composed from the Wimp tool
+    sprites.
+  - Message_Quit is handled off the Wimp thread, which fixes a desktop
+    freeze when quitting a busy Java task.
+  - Tracing of presses and releases.
+- **0032**: a RISC OS look and feel, the default on the desktop: the Wimp
+  palette, scroll bars drawn with the Wimp's own tool sprites, toggles and
+  radio icons. Windows have no Wimp scroll bars; Swing draws its own.
+- **0029–0031**: Wimp scroll bars that drove Swing scroll panes. These were
+  replaced by 0032.
+- **0028**: settling copies after drawing. This fixes the blank Swing window
+  when running on the MWC worker cores.
+- **0027**: MWC's forward word is used as the Wimp thread's poll word.
+- **0026**: the Wimp thread is created on the launcher's core-0 thread. This
+  fixes a hang on the MWC big lock, so windowed programs now work with
+  `OpenJDK$MWC`.
+- **0025**: menus, dialogs, popups, double clicks, several windows and close
+  icons.
+- **0024**: Swing runs on the RISC OS toolkit.
+- **0023**: the AWT toolkit on the Wimp. Each Java GUI program is a Wimp
+  task. `port/awt` builds `libriscoswimp` from the JDK tree.
+- **M5 stage 1**: Java2D drawing into a RISC OS Wimp window.
+- Test programs SwingDemo to SwingDemo4, plus clipboard testers ClipFetch
+  and ClipServe in BASIC.
+
+### Packaging and names
+- `!OpenJDK` application: `!Boot`, `!Run`, `!Help` and `!Sprites` (an
+  original design). `ro-package.sh` builds the zip, which now includes
+  `!RiscJAR`.
+- **0022**: the names are `OpenJDK$MWC` and `OpenJDK$Path`, not `Java$…`.
+- Fonts:
+  - fontconfig's set-up runs on the core-0 thread;
+  - its cache is kept in `Choices:OpenJDK.FontCache`, which takes about 9 s
+    on the first run and about 20 ms after that.
+
+## 11 Dec 2026 — modules, desktop features, mixed linking
+
+- **0021**: a mixed-linked build (conf `riscos-mixed`; `ro-configure-mixed.sh`,
+  `ro-mixed-cc`, `ro-mixed-link.sh`). `bin/java` plus `lib/*.so` shared
+  libraries.
+- **0019–0020**: java.desktop, headless:
+  - Java2D, ImageIO, the desktop's fonts through fontconfig;
+  - Java Sound through UnixLib's `/dev/dsp` (SharedSoundBuffer).
+  - OpenJDK licence files, and the RISC OS port copyright in the headers.
+- **0018**: java.prefs, java.management, jdk.management and java.rmi, for 23
+  modules.
+- 18 modules: HTTPS and HTTP/2 (java.net.http), XML, logging, zipfs,
+  httpserver, javac on the Pi. `ro-image.sh` takes a module list.
+- **0017**: networking (NetworkInterface, a poll-based NIO Selector, no
+  blocking socket calls).
+- **0016**: ProcessBuilder with a bare command name (alias, module command,
+  `Run$Path`).
+- First published version, with patches 0001–0015:
+  - configure for `arm-riscos-gnueabihf`;
+  - HotSpot ARM32 with the C1 JIT and Serial GC;
+  - the launcher;
+  - explicit null checks, because page 0 is readable;
+  - UnixLib signal handlers and stack guard pages;
+  - MWC support: Java threads on the Pi's worker cores, opt-in;
+  - exec checks and fixes from code review.
