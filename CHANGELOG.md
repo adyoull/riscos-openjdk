@@ -6,6 +6,9 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
 ## 12 Dec 2026 — M5: windows, Swing and JAR applications
 
 ### Running Java applications
+- **0036** launcher: `<Var>` system variables in `-jar` and `-cp` paths are
+  expanded, because Obey passes them through unexpanded. RiscJAR's
+  launchers now run from a double-click (tested on the Pi).
 - **RiscJAR 0.01** (`port/riscos/!RiscJAR`, BBC BASIC). Drop a `.jar` file
   onto its icon bar icon and drag the application out of the Save box. It
   builds a `!App` with `!Boot`, `!Run`, `!Sprites` and the JAR inside. Its
