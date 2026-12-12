@@ -33,12 +33,37 @@ import javax.swing.*;
  * and which threads run where. Exits on close or after the given seconds.
  */
 public class SwingDemo3 {
+    static volatile int edtTicks, paints;
+    static volatile long lastTick = System.currentTimeMillis();
+
     static void log(String s) { System.out.println(s); System.out.flush(); }
 
     public static void main(String[] args) throws Exception {
         int secs = args.length > 0 ? Integer.parseInt(args[0]) : 90;
         log("OpenJDK$MWC workers: " + System.getenv("OpenJDK$MWC"));
+        String dump = System.getProperty("swingdemo.dump");
+        if (dump != null) {
+            // every 5 s: when the EDT last ran a timer tick, then all stacks
+            Thread wd = new Thread(() -> {
+                for (int n = 1; ; n++) {
+                    try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+                    StringBuilder sb = new StringBuilder("dump " + n + ": EDT ticks " + edtTicks
+                        + ", last tick " + (System.currentTimeMillis() - lastTick) + " ms ago, paints " + paints + "\n");
+                    for (var e : Thread.getAllStackTraces().entrySet()) {
+                        Thread t = e.getKey();
+                        sb.append("\"").append(t.getName()).append("\" ").append(t.getState()).append('\n');
+                        for (StackTraceElement el : e.getValue()) sb.append("    at ").append(el).append('\n');
+                    }
+                    try (java.io.FileWriter w = new java.io.FileWriter(dump, true)) {
+                        w.write(sb.toString());
+                    } catch (java.io.IOException ex) { }
+                }
+            }, "watchdog");
+            wd.setDaemon(true);
+            wd.start();
+        }
         SwingUtilities.invokeAndWait(SwingDemo3::build);
+        new javax.swing.Timer(500, e -> { edtTicks++; lastTick = System.currentTimeMillis(); }).start();
         // some work on another thread meanwhile (on a worker with OpenJDK$MWC)
         Thread worker = new Thread(() -> {
             long t0 = System.nanoTime(); long s = 0;
@@ -62,7 +87,9 @@ public class SwingDemo3 {
         });
         StringBuilder sb = new StringBuilder();
         for (int i = 1; i <= 200; i++) sb.append("Line ").append(i).append(": the quick brown fox jumps over the lazy dog\n");
-        JTextArea text = new JTextArea(sb.toString());
+        JTextArea text = new JTextArea(sb.toString()) {
+            @Override protected void paintComponent(java.awt.Graphics g) { paints++; super.paintComponent(g); }
+        };
         JScrollPane sp = new JScrollPane(text);
         sp.addMouseWheelListener(e -> log("wheel rotation " + e.getWheelRotation() + " -> top line at y " + sp.getViewport().getViewPosition().y));
         JLabel size = new JLabel(" ");

@@ -1,0 +1,115 @@
+From b6b8e8dbfdd0e220e528cd4722b693140ad98426 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 13:20:06 +0000
+Subject: [PATCH] RISC OS AWT: MWC forward word as the Wimp thread's poll word
+ (workers' SWIs served at once)
+
+---
+ .../unix/native/libriscoswimp/riscos_wimp.c   | 64 ++++++++++++++++++-
+ 1 file changed, 62 insertions(+), 2 deletions(-)
+
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index d5771de78..a96a280cf 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -72,6 +72,8 @@
+ #define OS_SpriteOp         0x2E
+ #define OS_ReadModeVariable 0x35
+ #define OS_ReadMonotonicTime 0x42
++#define OS_Module           0x1E
++#define OS_SWINumberFromString 0x39
+ #define VFPSupport_ChangeContext 0x58EC3
+ #define VFPSupport_ActiveContext 0x58EC6
+ 
+@@ -168,9 +170,61 @@ static void vfp_reclaim(int context)
+   vfp_touch();
+ }
+ 
++/* MWC's forward word (MWC_SetForwardWord, interface level 7): MWC sets
++   it whenever one of this task's worker threads forwards a SWI to core 0.
++   Those SWIs are served only in this task's turn, so a worker (Swing's
++   event thread, with OpenJDK$MWC) would otherwise wait for Wimp_PollIdle's
++   timeout each time. Given to Wimp_PollIdle as the poll word, it gets the
++   task its turn at once. A word in the RMA; set from the Wimp thread
++   (core 0), as MWC requires. Lumen does the same. */
++static int *fwd, fwd_swi;
++
++static void forward_word_off(void)
++{
++  _kernel_swi_regs r;
++  if (fwd == NULL)
++    return;
++  r.r[0] = 0;
++  _kernel_swi(fwd_swi, &r, &r);
++  r.r[0] = 7;
++  r.r[2] = (int)fwd;
++  _kernel_swi(OS_Module, &r, &r);
++  fwd = NULL;
++}
++
++static void forward_word_on(void)
++{
++  _kernel_swi_regs r;
++  static int tried;
++  if (tried)
++    return;
++  tried = 1;
++  r.r[1] = (int)"MWC_SetForwardWord";
++  if (_kernel_swi(OS_SWINumberFromString, &r, &r) != NULL)
++    return;                             /* no MWC, or one before 0.09 */
++  fwd_swi = r.r[0];
++  r.r[0] = 6;
++  r.r[3] = 4;
++  if (_kernel_swi(OS_Module, &r, &r) != NULL)
++    return;
++  fwd = (int *)r.r[2];
++  *fwd = 0;
++  r.r[0] = (int)fwd;
++  if (_kernel_swi(fwd_swi, &r, &r) != NULL)
++    {
++      r.r[0] = 7;
++      r.r[2] = (int)fwd;
++      _kernel_swi(OS_Module, &r, &r);
++      fwd = NULL;
++      return;
++    }
++  atexit(forward_word_off);
++}
++
+ static void closedown(void)
+ {
+   _kernel_swi_regs r;
++  forward_word_off();
+   if (task == 0)
+     return;
+   r.r[0] = task;
+@@ -509,11 +563,13 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_poll(JNIEnv *env, jclass cls, j
+   if (task == 0)
+     return -1;
+   sched_yield();
+-  r.r[0] = 0x0000;                       /* all events, with null events */
++  forward_word_on();
++  /* all events, with null events; the forward word, fast (bits 22, 23) */
++  r.r[0] = fwd != NULL ? (1 << 22) | (1 << 23) : 0;
+   r.r[1] = (int)block;
+   _kernel_swi(OS_ReadMonotonicTime, &t, &t);
+   r.r[2] = t.r[0] + cs;
+-  r.r[3] = 0;
++  r.r[3] = (int)fwd;
+   vfp = vfp_mine();
+   if (swi(Wimp_PollIdle, &r) != NULL)
+     {
+@@ -522,6 +578,10 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_poll(JNIEnv *env, jclass cls, j
+     }
+   vfp_reclaim(vfp);
+   reason = r.r[0];
++  if (fwd != NULL)
++    *fwd = 0;                            /* the queued SWIs are served now */
++  if (reason == 13)                      /* Poll_Word_NonZero: as a null event */
++    reason = 0;
+   if (reason == 1)                       /* Redraw_Window_Request */
+     {
+       Win *win;
+-- 
+2.43.0
+
