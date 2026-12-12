@@ -1,0 +1,305 @@
+From 28be7bedff6944adb8d4b8c0f15bf61176aea279 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 18:45:35 +0000
+Subject: [PATCH] RISC OS AWT: horizontal Wimp scroll bar too; both Wimp bars
+ drive the main JScrollPane (tested)
+
+---
+ .../unix/classes/sun/awt/riscos/RToolkit.java |  2 +-
+ .../unix/classes/sun/awt/riscos/RWimp.java    |  4 +-
+ .../classes/sun/awt/riscos/RWindowPeer.java   | 58 ++++++++-------
+ .../unix/native/libriscoswimp/riscos_wimp.c   | 70 ++++++++++++-------
+ 4 files changed, 82 insertions(+), 52 deletions(-)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 04180c0d6..3260092b7 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -207,7 +207,7 @@ private static void dispatch(int reason, int[] b) {
+                 p = windows.get(b[0]);
+                 if (p != null) {
+                     p.wimpMoved(px(b[1]), py(b[4]), (b[3] - b[1]) >> screen[2], (b[4] - b[2]) >> screen[3]);
+-                    p.wimpScrolled(-b[6] >> screen[3]);
++                    p.wimpScrolled(b[5] >> screen[2], -b[6] >> screen[3]);
+                 }
+             }
+             case RWimp.CLOSE -> {
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+index 2662e0c56..d585bc630 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+@@ -80,8 +80,8 @@ static boolean desktopAvailable() {
+     static native int[] pointer();
+     static native int[] windowState(int handle);
+     static native void deleteWindow(int handle);
+-    /** The window's vertical bar drives a scroll pane: work area height and scroll (pixels); extent 0 stops. */
+-    static native void setScroll(int handle, int extent, int scroll);
++    /** The window's bars drive a scroll pane: work area size and scroll offsets (pixels); extentH 0 stops. */
++    static native void setScroll(int handle, int extentW, int extentH, int scrollX, int scrollY);
+     static native int keyModifiers();
+     static native void beep();
+     static native boolean startThread(Class<?> toolkit);
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+index 23adaf0ec..667c951dd 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -199,16 +199,16 @@ void wimpMoved(int nx, int ny, int nw, int nh) {
+         }
+     }
+ 
+-    // ---- The Wimp's vertical scroll bar drives the window's main scroll pane ----
+-    // The largest JScrollPane covering at least half the window. Its own
+-    // vertical bar is squeezed to no width (not hidden: Swing ignores the wheel
+-    // when it's hidden), and the Wimp work area stands for the view: its height
+-    // is the window's plus what the pane can scroll, its scroll offset the
+-    // view's position. Each follows the other.
++    // ---- The Wimp's scroll bars drive the window's main scroll pane ----
++    // The largest JScrollPane covering at least half the window. Its own bars
++    // are squeezed to no size (not hidden: Swing ignores the wheel when the
++    // vertical one is hidden), and the Wimp work area stands for the view:
++    // its size is the window's plus what the pane can scroll each way, its
++    // scroll offsets the view's position. Each follows the other.
+ 
+     private javax.swing.JScrollPane mainPane;
+     private javax.swing.event.ChangeListener paneListener;
+-    private int sentExtent = -1, sentScroll = -1;
++    private int sentW = -1, sentH = -1, sentX = -1, sentY = -1;
+ 
+     /** Find the main scroll pane again (on the EDT): after showing and resizing. */
+     void rescanScrollPane() {
+@@ -226,15 +226,16 @@ void rescanScrollPane() {
+                 }
+                 mainPane = best;
+                 if (best != null) {
+-                    javax.swing.JScrollBar vsb = best.getVerticalScrollBar();
+-                    vsb.setPreferredSize(new Dimension(0, 0));
++                    best.getVerticalScrollBar().setPreferredSize(new Dimension(0, 0));
++                    best.getHorizontalScrollBar().setPreferredSize(new Dimension(0, 0));
+                     best.setVerticalScrollBarPolicy(javax.swing.ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS);
++                    best.setHorizontalScrollBarPolicy(javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS);
+                     paneListener = e -> syncToWimp();
+                     best.getViewport().addChangeListener(paneListener);
+                     best.revalidate();
+                 } else {
+-                    sentExtent = sentScroll = -1;
+-                    RWimp.setScroll(handle, 0, 0);
++                    sentW = sentH = sentX = sentY = -1;
++                    RWimp.setScroll(handle, 0, 0, 0, 0);
+                 }
+             }
+             syncToWimp();
+@@ -264,32 +265,39 @@ private void syncToWimp() {
+         }
+         javax.swing.JViewport vp = sp.getViewport();
+         Component view = vp.getView();
+-        int over = view == null ? 0 : Math.max(0, view.getHeight() - vp.getExtentSize().height);
+-        int extent = h + over;
+-        int scroll = Math.max(0, Math.min(over, vp.getViewPosition().y));
+-        if (extent != sentExtent || scroll != sentScroll) {
+-            sentExtent = extent;
+-            sentScroll = scroll;
+-            RWimp.setScroll(handle, extent, scroll);
++        Dimension ext = vp.getExtentSize();
++        int overW = view == null ? 0 : Math.max(0, view.getWidth() - ext.width);
++        int overH = view == null ? 0 : Math.max(0, view.getHeight() - ext.height);
++        Point p = vp.getViewPosition();
++        int ew = w + overW, eh = h + overH;
++        int sx = Math.max(0, Math.min(overW, p.x)), sy = Math.max(0, Math.min(overH, p.y));
++        if (ew != sentW || eh != sentH || sx != sentX || sy != sentY) {
++            sentW = ew;
++            sentH = eh;
++            sentX = sx;
++            sentY = sy;
++            RWimp.setScroll(handle, ew, eh, sx, sy);
+         }
+     }
+ 
+-    /** The Wimp scrolled the window (its bar was dragged or clicked): scroll the pane. */
+-    void wimpScrolled(int scroll) {
++    /** The Wimp scrolled the window (a bar dragged or clicked): scroll the pane. */
++    void wimpScrolled(int sx, int sy) {
+         javax.swing.JScrollPane sp = mainPane;
+-        if (sp == null || scroll == sentScroll) {
++        if (sp == null || (sx == sentX && sy == sentY)) {
+             return;
+         }
+-        sentScroll = scroll;
++        sentX = sx;
++        sentY = sy;
+         java.awt.EventQueue.invokeLater(() -> {
+             javax.swing.JViewport vp = sp.getViewport();
+             Component view = vp.getView();
+             if (view == null) {
+                 return;
+             }
+-            int over = Math.max(0, view.getHeight() - vp.getExtentSize().height);
+-            Point p = vp.getViewPosition();
+-            vp.setViewPosition(new Point(p.x, Math.max(0, Math.min(over, scroll))));
++            Dimension ext = vp.getExtentSize();
++            int overW = Math.max(0, view.getWidth() - ext.width);
++            int overH = Math.max(0, view.getHeight() - ext.height);
++            vp.setViewPosition(new Point(Math.max(0, Math.min(overW, sx)), Math.max(0, Math.min(overH, sy))));
+         });
+     }
+ 
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index fd0e9ab1f..367072f23 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -86,6 +86,7 @@
+ #define WF_TOGGLE     (1u << 27)
+ #define WF_VSCROLL    (1u << 28)
+ #define WF_ADJUST     (1u << 29)
++#define WF_HSCROLL    (1u << 30)
+ #define WF_NEW_FORMAT (1u << 31)
+ 
+ /* furniture flags from Java (RWimp.F_*) */
+@@ -103,8 +104,8 @@ typedef struct {
+   int *area;                  /* sprite area with one 32 bpp sprite */
+   unsigned *pixels;           /* its pixels, w a row, TBGR */
+   char title[TITLE_MAX];
+-  int scrolls;                /* the Wimp's vertical bar drives a Java scroll pane */
+-  int scy;                    /* the Wimp's scroll offset, OS units (0 or less) */
++  int scrolls;                /* the Wimp's bars drive a Java scroll pane */
++  int scx, scy;               /* the Wimp's scroll offsets, OS units (x 0 or more, y 0 or less) */
+ } Win;
+ 
+ static Win wins[MAX_WINDOWS];
+@@ -391,7 +392,7 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_createWindow(JNIEnv *env, jclas
+      offsets are put back to 0), and the bar's arrows send Scroll_Request,
+      which becomes wheel steps. */
+   if (furniture & F_RESIZE)            /* may be sized past the extent: bits 14, 15 */
+-    block[7] |= WF_TOGGLE | WF_ADJUST | WF_VSCROLL | (1u << 14) | (1u << 15);
++    block[7] |= WF_TOGGLE | WF_ADJUST | WF_VSCROLL | WF_HSCROLL | (1u << 14) | (1u << 15);
+   if (furniture == 0) block[7] |= WF_NO_BOUNDS;
+   colours[0] = 7; colours[1] = 2; colours[2] = 7;
+   colours[3] = 255;                     /* work area: we plot all of it */
+@@ -557,7 +558,9 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_update(JNIEnv *env, jclass cls,
+   block[2] = -((y + h) << yeig);
+   block[3] = (x + w) << xeig;
+   block[4] = -(y << yeig);
+-  block[2] += win->scy;                 /* visible area -> work area */
++  block[1] += win->scx;                 /* visible area -> work area */
++  block[3] += win->scx;
++  block[2] += win->scy;
+   block[4] += win->scy;
+   r.r[1] = (int)block;
+   if (swi(Wimp_UpdateWindow, &r) == NULL)
+@@ -565,16 +568,17 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_update(JNIEnv *env, jclass cls,
+   UNLOCK();
+ }
+ 
+-/* void setScroll(int handle, int extent, int scroll): the window's
+-   vertical bar drives a Java scroll pane. extent is the work area's height
+-   (the visible height plus what the pane can scroll), scroll how far the
+-   pane is scrolled, both in pixels. The Wimp opens it there; the sprite is
+-   still plotted at the visible area's top left. extent 0: stop. */
++/* void setScroll(int handle, int extentW, int extentH, int scrollX, int scrollY):
++   the window's bars drive a Java scroll pane. The work area is the visible
++   size plus what the pane can scroll each way; the scroll offsets are how
++   far it is scrolled; all in pixels. The Wimp opens it there; the sprite is
++   still plotted at the visible area's top left. extentH 0: stop. */
+ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_setScroll(JNIEnv *env, jclass cls, jint handle,
+-                                                           jint extent, jint scroll)
++                                                           jint extentW, jint extentH,
++                                                           jint scrollX, jint scrollY)
+ {
+   Win *win;
+-  int box[4], b[9], xeig = XEIG, yeig = YEIG, scy;
++  int box[4], b[9], xeig = XEIG, yeig = YEIG, scx, scy, on = extentH > 0;
+   _kernel_swi_regs r;
+   LOCK();
+   win = find(handle);
+@@ -583,11 +587,12 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_setScroll(JNIEnv *env, jclass c
+       UNLOCK();
+       return;
+     }
+-  win->scrolls = extent > 0;
+-  scy = extent > 0 ? -(scroll << yeig) : 0;
++  win->scrolls = on;
++  scx = on ? scrollX << xeig : 0;
++  scy = on ? -(scrollY << yeig) : 0;
+   box[0] = 0;
+-  box[1] = extent > 0 ? -(extent << yeig) : -(SCR_H << yeig);
+-  box[2] = SCR_W << xeig;
++  box[1] = on ? -(extentH << yeig) : -(SCR_H << yeig);
++  box[2] = on ? extentW << xeig : SCR_W << xeig;
+   box[3] = 0;
+   r.r[0] = handle;
+   r.r[1] = (int)box;
+@@ -596,16 +601,25 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_setScroll(JNIEnv *env, jclass c
+   r.r[1] = (int)b;
+   if (swi(Wimp_GetWindowState, &r) == NULL)
+     {
+-      if ((b[8] & (1 << 16)) && b[6] != scy)
++      if ((b[8] & (1 << 16)) && (b[5] != scx || b[6] != scy))
+         {
+-          b[5] = 0;
++          b[5] = scx;
+           b[6] = scy;
+           r.r[1] = (int)b;
+           swi(Wimp_OpenWindow, &r);
+           r.r[1] = (int)b;
+           swi(Wimp_GetWindowState, &r);
+         }
+-      win->scy = (b[8] & (1 << 16)) ? b[6] : scy;
++      if (b[8] & (1 << 16))
++        {
++          win->scx = b[5];
++          win->scy = b[6];
++        }
++      else
++        {
++          win->scx = scx;
++          win->scy = scy;
++        }
+     }
+   UNLOCK();
+ }
+@@ -655,16 +669,21 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_poll(JNIEnv *env, jclass cls, j
+   else if (reason == 2)                  /* Open_Window_Request */
+     {
+       Win *win;
+-      int scrolls, old = 0;
++      int scrolls, oldx = 0, oldy = 0;
+       LOCK();
+       win = find(block[0]);
+       scrolls = win != NULL && win->scrolls;
+       if (win != NULL)
+-        old = win->scy;
++        {
++          oldx = win->scx;
++          oldy = win->scy;
++        }
+       UNLOCK();
+-      block[5] = 0;                      /* never scrolled sideways */
+       if (!scrolls)
+-        block[6] = 0;                    /* nor at all, unless setScroll said so */
++        {
++          block[5] = 0;                  /* never scrolled, unless setScroll said so */
++          block[6] = 0;
++        }
+       r.r[1] = (int)block;
+       swi(Wimp_OpenWindow, &r);
+       if (scrolls)
+@@ -674,12 +693,15 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_poll(JNIEnv *env, jclass cls, j
+           int b2[9];
+           b2[0] = block[0];
+           r.r[1] = (int)b2;
+-          if (swi(Wimp_GetWindowState, &r) == NULL && b2[6] != old)
++          if (swi(Wimp_GetWindowState, &r) == NULL && (b2[5] != oldx || b2[6] != oldy))
+             {
+               LOCK();
+               win = find(block[0]);
+               if (win != NULL)
+-                win->scy = b2[6];
++                {
++                  win->scx = b2[5];
++                  win->scy = b2[6];
++                }
+               UNLOCK();
+               r.r[0] = block[0];
+               r.r[1] = 0;
+-- 
+2.43.0
+
