@@ -50,8 +50,12 @@ PackMan's FontConfig set-up when installed (`UnixFC$Dir`), and adds the
 desktop's fonts as the riscos-gtk converter writes them
 (`<Choices$Write>.GTK.FontCache`, OpenType). Dialog/SansSerif are Homerton,
 Serif Trinity, Monospaced Corpus. `RISCOS_JAVA_FONTS=0` leaves the desktop
-fonts out. Without a cache, the first font use reads every font file
-(about 10 s for 114 files on a Pi 4).
+fonts out. The fonts are read through fontconfig's cache in
+`<Choices$Write>.OpenJDK.FontCache`, made on the first run (about 9 s for 114
+files on a Pi 4) and read in about 20 ms after that. A stamp beside it (the
+number of fonts, the newest date and the total size) makes it again when the
+fonts change, since RISC OS filing systems don't reliably update a
+directory's date.
 
 **Sound.** `PLATFORM_API_RISCOS_OSS.c` (patch) plays through UnixLib's
 `/dev/dsp`: SharedSoundBuffer when SharedSound, StreamManager and
