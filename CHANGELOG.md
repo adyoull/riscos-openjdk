@@ -6,6 +6,14 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
 ## 12 Dec 2026 — M5: windows, Swing and JAR applications
 
 ### Running Java applications
+- **RiscJAR 0.02**: a "Command line program" option in the Save box, for
+  JARs without windows. The application's `!Run` runs the program in a
+  TaskWindow of its own, named after the application
+  (`TaskWindow "…java -jar …" -name App -display -quit`). The program
+  then has its own entry in the Task Manager, and its window shows its
+  output and takes typed input. The task ends when the program does, and
+  the output stays in the window. Quitting the task by name stops only
+  that program (tested on the Pi with ConsoleDemo).
 - **0037** icon bar icons:
   - Each Java program with windows has its own icon bar icon and Wimp
     task, named after the JAR (or `-Driscos.taskname`). One program can be
