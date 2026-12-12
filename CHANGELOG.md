@@ -5,6 +5,26 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
 
 ## 12 Dec 2026 — M5: windows, Swing and JAR applications
 
+### AWT's own components and menus (0038)
+- Programs that use AWT's own components now run. These are `Canvas`,
+  `Panel`, `Label`, `Button`, `Checkbox` (with `CheckboxGroup`), `TextField`,
+  `TextArea`, `List`, `Choice` and `Scrollbar`.
+  - They draw into their window, clipped as native child windows would be,
+    and the mouse goes to the component under it.
+  - The widgets are drawn and worked by hidden Swing components in the
+    RISC OS look, as Caciocavallo does.
+  - A `Choice` opens a Wimp menu, with the current item ticked.
+  - Plain AWT windows paint, and their default background is the Wimp's
+    grey.
+- Menus are Wimp menus, with submenus:
+  - `PopupMenu.show`;
+  - a Frame's `MenuBar`, opened with Menu over the window;
+  - TrayIcon popup menus.
+- Tested on the Pi with AwtDemo. Every component worked, including typing
+  and Return in a TextField. So did the MenuBar's submenus, its
+  CheckboxMenuItem and Quit, and the PopupMenu.
+- Not done yet: `ScrollPane` and `FileDialog`.
+
 ### Running Java applications
 - **RiscJAR 0.02**: a "Command line program" option in the Save box, for
   JARs without windows. The application's `!Run` runs the program in a
