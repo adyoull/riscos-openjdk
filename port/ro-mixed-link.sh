@@ -51,6 +51,8 @@ RCD=${RCD:-${OPENJDK_WORK:-$HOME/openjdk-work}/xdev}
 mkdir -p $P/lib/mixed
 $T-gcc -O2 -mfpu=vfpv3 -mfloat-abi=hard -fstack-clash-protection -Wall -Werror -c $RCD/toolchain/libdl/dlstub.c -o $P/lib/mixed/dlstub.o
 rm -f $P/lib/mixed/libdl.a; $T-ar rcs $P/lib/mixed/libdl.a $P/lib/mixed/dlstub.o
+# The RISC OS Wimp layer (M5), when built (port/awt/libriscoswimp.so)
+if [ -f $P/awt/libriscoswimp.so ]; then LIBS="$LIBS $P/awt/libriscoswimp.so"; fi
 EXTRA="$P/lib/riscos_mixed.o"
 $T-gcc -O2 -fno-stack-protector -c $P/src/riscos_mixed.c -o $P/lib/riscos_mixed.o
 $T-gcc -O2 -fno-stack-protector -I$P/include -c $P/src/riscos_compat.c -o $P/lib/riscos_compat.o
