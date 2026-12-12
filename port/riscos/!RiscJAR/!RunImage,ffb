@@ -85,8 +85,8 @@ $mb% = "Memory (MB)"
 ic% += 32
 PROCicon(ic%, 276, -224, 384, -176, &0700F135) : ic%!20 = memb% : ic%!24 = mval% : ic%!28 = 8
 ic% += 32
-REM an option icon: text and sprite (optoff/opton), click toggles it (bit 21)
-PROCicon(ic%, 16, -284, 384, -236, &07003313) : ic%!20 = cl% : ic%!24 = clv% : ic%!28 = 32
+REM an option icon: the box (optoff/opton) at the left, its label after it; a click toggles it (bit 21)
+PROCicon(ic%, 16, -284, 384, -236, &07003113) : ic%!20 = cl% : ic%!24 = clv% : ic%!28 = 32
 $cl% = "Command line program" : $clv% = "Soptoff,opton"
 SYS "Wimp_CreateWindow", , w% TO savew%
 ENDPROC
