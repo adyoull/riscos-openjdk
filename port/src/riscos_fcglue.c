@@ -49,6 +49,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <sys/time.h>
 #include <fontconfig/fontconfig.h>
 #include <unixlib/local.h>
 #include <dirent.h>
@@ -102,9 +103,35 @@ static int add_desktop_fonts(FcConfig *config, const char *dir)
   return n;
 }
 
+static int fontconfig_setup(void *unused);
+
+/* MWC: the set-up reads every font file, and on a worker core each file
+   call waits for core 0 (38 s instead of 11 s for 114 fonts on a Pi 4).
+   So it runs on the launcher's core-0 thread when there is one (libjli's
+   riscos_run_on_core0, which calls it directly without MWC). */
 void riscos_fontconfig_setup(void)
 {
+  extern int riscos_run_on_core0(int (*)(void *), void *) __attribute__((weak));
   static int done;
+  struct timeval t0, t1;
+
+  if (done)
+    return;
+  done = 1;
+  gettimeofday(&t0, NULL);
+  if (riscos_run_on_core0 != NULL)
+    riscos_run_on_core0(fontconfig_setup, NULL);
+  else
+    fontconfig_setup(NULL);
+  gettimeofday(&t1, NULL);
+  if (getenv("RISCOS_JAVA_DEBUG") != NULL)
+    fprintf(stderr, "java: fonts: set-up took %ld ms%s\n",
+            (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_usec - t0.tv_usec) / 1000),
+            riscos_run_on_core0 != NULL ? " (through the core-0 thread)" : "");
+}
+
+static int fontconfig_setup(void *unused)
+{
   char fcdir[1024], conf[1100], path[1100], cache[1024];
   const char *off = getenv("RISCOS_JAVA_FONTS");
   int desktop = !(off != NULL && strcmp(off, "0") == 0);
@@ -114,11 +141,8 @@ void riscos_fontconfig_setup(void)
   FcFontSet *sys, *app;
   int n = 0;
 
+  (void)unused;
   cache[0] = '\0';
-
-  if (done)
-    return;
-  done = 1;
   /* another program's settings mustn't redirect ours */
   unsetenv("FONTCONFIG_SYSROOT");
   if (unix_path_of("UnixFC$Dir", "", fcdir, sizeof fcdir))
@@ -138,7 +162,7 @@ void riscos_fontconfig_setup(void)
   if (config == NULL)
     {
       fprintf(stderr, "java: fonts: fontconfig couldn't make a set-up\n");
-      return;
+      return -1;
     }
   if (desktop)
     {
@@ -156,4 +180,5 @@ void riscos_fontconfig_setup(void)
               setup, sys ? sys->nfont : 0, app ? app->nfont : 0, n, desktop ? cache : "-");
     }
   FcConfigDestroy(config);           /* FcConfigSetCurrent holds it */
+  return 0;
 }
