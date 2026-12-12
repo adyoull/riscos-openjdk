@@ -1,0 +1,192 @@
+From 07f8107b9dd56f04ec9bb499b1a32668ee7a5c89 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 18:53:02 +0000
+Subject: [PATCH] RISC OS AWT: the Wimp bars follow the scroll pane under the
+ pointer, else the focused one, else the largest; all panes' Swing bars
+ squeezed
+
+---
+ .../unix/classes/sun/awt/riscos/RToolkit.java |   3 +
+ .../classes/sun/awt/riscos/RWindowPeer.java   | 134 +++++++++++++-----
+ 2 files changed, 99 insertions(+), 38 deletions(-)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 3260092b7..4ce1e9842 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -309,6 +309,9 @@ private static void postMouse(RWindowPeer p, int id, int x, int y, int count, in
+         MouseEvent e = new MouseEvent(p.target, id, System.currentTimeMillis(), mods,
+                                       x, y, x + p.x, y + p.y, count, popup, button);
+         p.post(e);
++        if (id == MouseEvent.MOUSE_MOVED || id == MouseEvent.MOUSE_ENTERED) {
++            p.pointerAt(x, y);      // the Wimp bars follow the pane under the pointer
++        }
+     }
+ 
+     /** Mouse_Click (button type 10: click = button << 8, drag << 4, double << 0; Menu is always 2) */
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+index 667c951dd..db4ed599b 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -199,62 +199,120 @@ void wimpMoved(int nx, int ny, int nw, int nh) {
+         }
+     }
+ 
+-    // ---- The Wimp's scroll bars drive the window's main scroll pane ----
+-    // The largest JScrollPane covering at least half the window. Its own bars
+-    // are squeezed to no size (not hidden: Swing ignores the wheel when the
+-    // vertical one is hidden), and the Wimp work area stands for the view:
+-    // its size is the window's plus what the pane can scroll each way, its
+-    // scroll offsets the view's position. Each follows the other.
+-
+-    private javax.swing.JScrollPane mainPane;
+-    private javax.swing.event.ChangeListener paneListener;
++    // ---- The Wimp's scroll bars drive one of the window's scroll panes ----
++    // Every JScrollPane in the window has its own bars squeezed to no size
++    // (not hidden: Swing ignores the wheel when the vertical one is hidden).
++    // The Wimp bars drive the "active" pane: the innermost one under the
++    // pointer; else the one holding the keyboard focus; else the largest.
++    // When the pointer leaves the window (onto the Wimp bars, say) the active
++    // pane stays. The Wimp work area stands for the active pane's view: its
++    // size is the window's plus what the pane can scroll each way, its scroll
++    // offsets the view's position. Each follows the other.
++
++    private javax.swing.JScrollPane mainPane;            // the active pane
++    private javax.swing.JScrollPane pointerPane;         // under the pointer (or null)
++    private final java.util.Set<javax.swing.JScrollPane> panes =
++        java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
++    private java.beans.PropertyChangeListener focusListener;
+     private int sentW = -1, sentH = -1, sentX = -1, sentY = -1;
+ 
+-    /** Find the main scroll pane again (on the EDT): after showing and resizing. */
++    /** Find the window's scroll panes again (on the EDT): after showing and resizing. */
+     void rescanScrollPane() {
+         if (!(target instanceof javax.swing.RootPaneContainer) || (furniture & RWimp.F_RESIZE) == 0) {
+             return;
+         }
+         java.awt.EventQueue.invokeLater(() -> {
+-            javax.swing.JScrollPane best = largestPane(target, null);
+-            if (best != null && (long) best.getWidth() * best.getHeight() * 2 < (long) w * h) {
+-                best = null;
+-            }
+-            if (best != mainPane) {
+-                if (mainPane != null) {
+-                    mainPane.getViewport().removeChangeListener(paneListener);
+-                }
+-                mainPane = best;
+-                if (best != null) {
+-                    best.getVerticalScrollBar().setPreferredSize(new Dimension(0, 0));
+-                    best.getHorizontalScrollBar().setPreferredSize(new Dimension(0, 0));
+-                    best.setVerticalScrollBarPolicy(javax.swing.ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS);
+-                    best.setHorizontalScrollBarPolicy(javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS);
+-                    paneListener = e -> syncToWimp();
+-                    best.getViewport().addChangeListener(paneListener);
+-                    best.revalidate();
+-                } else {
+-                    sentW = sentH = sentX = sentY = -1;
+-                    RWimp.setScroll(handle, 0, 0, 0, 0);
++            java.util.List<javax.swing.JScrollPane> found = new java.util.ArrayList<>();
++            allPanes(target, found);
++            for (javax.swing.JScrollPane sp : found) {
++                if (panes.add(sp)) {
++                    sp.getVerticalScrollBar().setPreferredSize(new Dimension(0, 0));
++                    sp.getHorizontalScrollBar().setPreferredSize(new Dimension(0, 0));
++                    sp.setVerticalScrollBarPolicy(javax.swing.ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS);
++                    sp.setHorizontalScrollBarPolicy(javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS);
++                    sp.getViewport().addChangeListener(e -> {
++                        if (sp == mainPane) {
++                            syncToWimp();
++                        }
++                    });
++                    sp.revalidate();
+                 }
+             }
+-            syncToWimp();
++            if (focusListener == null) {
++                focusListener = e -> {
++                    if (pointerPane == null) {
++                        choosePane();
++                    }
++                };
++                java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
++                    .addPropertyChangeListener("focusOwner", focusListener);
++            }
++            choosePane();
+         });
+     }
+ 
+-    private static javax.swing.JScrollPane largestPane(Component c, javax.swing.JScrollPane best) {
++    private static void allPanes(Component c, java.util.List<javax.swing.JScrollPane> out) {
+         if (c instanceof javax.swing.JScrollPane sp && c.isShowing()) {
+-            if (best == null || (long) sp.getWidth() * sp.getHeight() > (long) best.getWidth() * best.getHeight()) {
+-                best = sp;
+-            }
+-            return best;   // not inside it: a pane in a pane isn't the main one
++            out.add(sp);
+         }
+         if (c instanceof java.awt.Container k) {
+             for (Component ch : k.getComponents()) {
+-                best = largestPane(ch, best);
++                allPanes(ch, out);
++            }
++        }
++    }
++
++    /** The pointer is at x, y in the window (Wimp thread): follow the pane under it. */
++    void pointerAt(int px, int py) {
++        if (panes.isEmpty()) {
++            return;
++        }
++        java.awt.EventQueue.invokeLater(() -> {
++            Component c = javax.swing.SwingUtilities.getDeepestComponentAt(target, px, py);
++            javax.swing.JScrollPane sp = c instanceof javax.swing.JScrollPane s ? s
++                : (javax.swing.JScrollPane) javax.swing.SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, c);
++            if (sp != null && !panes.contains(sp)) {
++                sp = null;
++            }
++            if (sp != pointerPane) {
++                pointerPane = sp;
++                choosePane();
++            }
++        });
++    }
++
++    /** The pane the Wimp bars drive (EDT): under the pointer, else focused, else the largest. */
++    private void choosePane() {
++        javax.swing.JScrollPane best = pointerPane != null && pointerPane.isShowing() ? pointerPane : null;
++        if (best == null) {
++            Component f = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
++            if (f != null && javax.swing.SwingUtilities.getWindowAncestor(f) == target) {
++                javax.swing.JScrollPane fp = (javax.swing.JScrollPane)
++                    javax.swing.SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, f);
++                if (fp != null && panes.contains(fp) && fp.isShowing()) {
++                    best = fp;
++                }
++            }
++        }
++        if (best == null && mainPane != null && mainPane.isShowing() && pointerPane == null) {
++            best = mainPane;    // the pointer left the panes (perhaps for the Wimp bars): keep it
++        }
++        if (best == null) {
++            for (javax.swing.JScrollPane sp : panes) {
++                if (sp.isShowing() && (best == null
++                        || (long) sp.getWidth() * sp.getHeight() > (long) best.getWidth() * best.getHeight())) {
++                    best = sp;
++                }
++            }
++        }
++        if (best != mainPane) {
++            mainPane = best;
++            sentW = sentH = sentX = sentY = -1;
++            if (best == null) {
++                RWimp.setScroll(handle, 0, 0, 0, 0);
+             }
+         }
+-        return best;
++        syncToWimp();
+     }
+ 
+     /** The pane moved or changed (EDT): tell the Wimp. */
+-- 
+2.43.0
+
