@@ -1,0 +1,50 @@
+From a20c056d2897573feba486287a4048a0a5e95dbb Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 11:39:04 +0000
+Subject: [PATCH] RISC OS toolkit: a click's y as a point, like the pointer's
+ (popups stayed open only 1 px)
+
+A press (from Mouse_Click) and its release (from Wimp_GetPointerInfo) were
+a pixel apart, so a popup shown on the press saw its release outside and
+closed. Tested on a Pi 4 with SwingDemo2: menu bar, modal JOptionPane,
+popup menu and its choice, double click, a second window and both close
+icons, File > Quit, run from the installed !OpenJDK.
+
+---
+ .../unix/classes/sun/awt/riscos/RToolkit.java            | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 1fee72224..65785c01f 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -182,10 +182,17 @@ private static int px(int osx) {
+         return osx >> screen[2];
+     }
+ 
++    /** A window edge's y (OS units, exclusive top) as pixels from the top. */
+     private static int py(int osy) {
+         return screen[1] - (osy >> screen[3]);
+     }
+ 
++    /** A point's y (OS units) as the pixel row from the top: the same as
++        RWimp.pointer() gives, so a press and its release agree. */
++    private static int pyPoint(int osy) {
++        return screen[1] - 1 - (osy >> screen[3]);
++    }
++
+     private static void dispatch(int reason, int[] b) {
+         RWindowPeer p;
+         switch (reason) {
+@@ -329,7 +336,7 @@ private static void mouseClick(int[] b) {
+         if (p.isFocusableWindow() && !p.target.isFocused()) {
+             RWimp.setCaret(p.handle);
+         }
+-        int x = px(b[0]) - p.x, y = py(b[1]) - p.y;
++        int x = px(b[0]) - p.x, y = pyPoint(b[1]) - p.y;
+         long now = System.currentTimeMillis();
+         clickCount = (dbl || (now - lastPressTime < 400 && Math.abs(x - pressX) < 4 && Math.abs(y - pressY) < 4))
+                      ? clickCount + 1 : 1;
+-- 
+2.43.0
+
