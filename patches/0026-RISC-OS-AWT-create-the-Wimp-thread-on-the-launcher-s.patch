@@ -1,0 +1,71 @@
+From f117dce2b3e8a6bab83f9d0e2a0bf7a0b4ffb5e0 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 12:57:25 +0000
+Subject: [PATCH] RISC OS AWT: create the Wimp thread on the launcher's core-0
+ thread (a worker's child is a worker)
+
+---
+ .../unix/native/libriscoswimp/riscos_wimp.c   | 37 ++++++++++++++-----
+ 1 file changed, 27 insertions(+), 10 deletions(-)
+
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index bb2e91a9c..d5771de78 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -654,26 +654,43 @@ static void *wimp_thread(void *arg)
+   return NULL;
+ }
+ 
+-/* boolean startThread(Class toolkit): start the Wimp thread, which calls
+-   the class's static wimpThreadRun() */
+-JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_startThread(JNIEnv *env, jclass cls, jclass tk)
++/* Make the Wimp thread. It must be a core-0 thread: Wimp_Poll can't be made
++   from an MWC worker. UnixLib makes any thread created by a worker a worker
++   too, whatever its attribute asks, and startThread is called from a Java
++   thread (a worker when OpenJDK$MWC is set). So the thread is created by
++   the launcher's core-0 thread, through riscos_run_on_core0. */
++static int create_wimp_thread(void *unused)
+ {
+   extern int pthread_attr_setmwc_np(pthread_attr_t *, int) __attribute__((weak));
+   pthread_attr_t attr;
+   pthread_t th;
+-  tk_class = (*env)->NewGlobalRef(env, tk);
+-  tk_run = (*env)->GetStaticMethodID(env, tk, "wimpThreadRun", "()V");
+-  if (tk_run == NULL)
+-    return JNI_FALSE;
++  int r;
++  (void)unused;
+   pthread_attr_init(&attr);
+   pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+   pthread_attr_setstacksize(&attr, 512 * 1024);
+   if (pthread_attr_setmwc_np != NULL)
+     pthread_attr_setmwc_np(&attr, 0);     /* core 0: Wimp_Poll */
+-  if (pthread_create(&th, &attr, wimp_thread, NULL) != 0)
+-    return JNI_FALSE;
++  r = pthread_create(&th, &attr, wimp_thread, NULL);
+   pthread_attr_destroy(&attr);
+-  return JNI_TRUE;
++  return r;
++}
++
++/* boolean startThread(Class toolkit): start the Wimp thread, which calls
++   the class's static wimpThreadRun() */
++JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_startThread(JNIEnv *env, jclass cls, jclass tk)
++{
++  extern int riscos_run_on_core0(int (*)(void *), void *) __attribute__((weak));
++  int r;
++  tk_class = (*env)->NewGlobalRef(env, tk);
++  tk_run = (*env)->GetStaticMethodID(env, tk, "wimpThreadRun", "()V");
++  if (tk_run == NULL)
++    return JNI_FALSE;
++  if (riscos_run_on_core0 != NULL)
++    r = riscos_run_on_core0(create_wimp_thread, NULL);
++  else
++    r = create_wimp_thread(NULL);
++  return r == 0 ? JNI_TRUE : JNI_FALSE;
+ }
+ 
+ /* AWT natives that X11 builds have in libawt_xawt (they cache field IDs
+-- 
+2.43.0
+
