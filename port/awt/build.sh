@@ -8,7 +8,8 @@ cd "$(dirname "$0")"
 T=/opt/rtc/tc/bin/arm-riscos-gnueabihf
 INC=${OPENJDK_WORK:-$HOME/openjdk-work}/jdk/src/build/riscos-mixed/support/modules_include/java.base
 $T-gcc -O2 -marm -fPIC -Wall -I$INC -I$INC/linux -c ${OPENJDK_WORK:-$HOME/openjdk-work}/jdk/src/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c -o riscos_wimp.o
-$T-gcc -shared -nodefaultlibs -o libriscoswimp.so riscos_wimp.o -Wl,-soname,libriscoswimp.so \
+$T-gcc -O2 -marm -fPIC -Wall -I$INC -I$INC/linux -c ${OPENJDK_WORK:-$HOME/openjdk-work}/jdk/src/src/java.desktop/unix/native/libriscoswimp/riscos_sprites.c -o riscos_sprites.o
+$T-gcc -shared -nodefaultlibs -o libriscoswimp.so riscos_wimp.o riscos_sprites.o -Wl,-soname,libriscoswimp.so \
   -Wl,--hash-style=sysv -Wl,-Bsymbolic-functions -Wl,-z,noexecstack -lgcc
 rm -rf java/out && mkdir -p java/out
 ${JAVAC:-/usr/lib/jvm/java-25-openjdk-amd64/bin/javac} --release 25 -d java/out java/SwingDemo.java

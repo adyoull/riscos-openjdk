@@ -1,0 +1,1379 @@
+From 2d09e71217827d0a1a48ef42208b7733059d5fd7 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 19:26:49 +0000
+Subject: [PATCH] RISC OS AWT: RISC OS look and feel (Wimp tool sprites for
+ scroll bars, pool sprites for option/radio icons, Wimp palette); the default
+ on the desktop; window Wimp bars removed
+
+---
+ .../sun/awt/riscos/RISCOSLookAndFeel.java     | 161 +++++
+ .../classes/sun/awt/riscos/RScrollBarUI.java  | 230 +++++++
+ .../unix/classes/sun/awt/riscos/RSprites.java |  86 +++
+ .../unix/classes/sun/awt/riscos/RToolkit.java |  10 +-
+ .../unix/classes/sun/awt/riscos/RWimp.java    |   6 +-
+ .../classes/sun/awt/riscos/RWindowPeer.java   | 162 -----
+ .../native/libriscoswimp/riscos_sprites.c     | 591 ++++++++++++++++++
+ .../unix/native/libriscoswimp/riscos_wimp.c   |  12 +-
+ 8 files changed, 1083 insertions(+), 175 deletions(-)
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RSprites.java
+ create mode 100644 src/java.desktop/unix/native/libriscoswimp/riscos_sprites.c
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java b/src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java
+new file mode 100644
+index 000000000..056055df1
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java
+@@ -0,0 +1,161 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.Color;
++import java.awt.Component;
++import java.awt.Font;
++import java.awt.Graphics;
++import java.awt.image.BufferedImage;
++import java.io.Serializable;
++import javax.swing.AbstractButton;
++import javax.swing.ButtonModel;
++import javax.swing.Icon;
++import javax.swing.UIDefaults;
++import javax.swing.plaf.ColorUIResource;
++import javax.swing.plaf.FontUIResource;
++import javax.swing.plaf.UIResource;
++import javax.swing.plaf.metal.DefaultMetalTheme;
++import javax.swing.plaf.metal.MetalLookAndFeel;
++import javax.swing.plaf.metal.MetalTheme;
++
++/**
++ * The RISC OS look and feel: Metal's behaviour, the desktop's look. Scroll
++ * bars from the Wimp's window border sprites (RScrollBarUI), option and radio
++ * icons from the Wimp's sprite pool, and the Wimp's colours: windows and
++ * buttons grey (Wimp colour 1), writable areas white (0), text black (7),
++ * highlights the Wimp's light blue (15). Plain fonts (Dialog: Homerton).
++ * It is the default on the desktop (RToolkit sets swing.defaultlaf unless the
++ * program or user chose one), as riscos-gtk's theme is for GTK programs.
++ */
++public class RISCOSLookAndFeel extends MetalLookAndFeel {
++
++    @Override public String getName() { return "RISC OS"; }
++    @Override public String getID() { return "RISCOS"; }
++    @Override public String getDescription() { return "The RISC OS desktop's look, from the Wimp's sprites and colours"; }
++    @Override public boolean isNativeLookAndFeel() { return true; }
++    @Override public boolean isSupportedLookAndFeel() { return true; }
++
++    /** Metal's theme with the Wimp's colours and plain fonts. */
++    static final class RTheme extends DefaultMetalTheme {
++        private static ColorUIResource w(int n, int fallback) {
++            return new ColorUIResource(RSprites.wimp(n, new Color(fallback)));
++        }
++        private final ColorUIResource grey = w(1, 0xDDDDDD), white = w(0, 0xFFFFFF),
++            black = w(7, 0x000000), mid = w(3, 0xBBBBBB), dark = w(5, 0x777777),
++            blue = w(15, 0xFFBB00 /* fallback cream */), lightGrey = w(2, 0xBBBBBB);
++        private final FontUIResource font = new FontUIResource(Font.DIALOG, Font.PLAIN, 13);
++        private final FontUIResource small = new FontUIResource(Font.DIALOG, Font.PLAIN, 11);
++
++        @Override public String getName() { return "RISC OS"; }
++        @Override protected ColorUIResource getPrimary1() { return dark; }
++        @Override protected ColorUIResource getPrimary2() { return mid; }
++        @Override protected ColorUIResource getPrimary3() { return blue; }
++        @Override protected ColorUIResource getSecondary1() { return dark; }
++        @Override protected ColorUIResource getSecondary2() { return mid; }
++        @Override protected ColorUIResource getSecondary3() { return grey; }
++        @Override protected ColorUIResource getBlack() { return black; }
++        @Override protected ColorUIResource getWhite() { return white; }
++        @Override public ColorUIResource getControl() { return grey; }
++        @Override public ColorUIResource getWindowBackground() { return white; }
++        @Override public ColorUIResource getMenuBackground() { return white; }
++        @Override public ColorUIResource getTextHighlightColor() { return blue; }
++        @Override public FontUIResource getControlTextFont() { return font; }
++        @Override public FontUIResource getSystemTextFont() { return font; }
++        @Override public FontUIResource getUserTextFont() { return font; }
++        @Override public FontUIResource getMenuTextFont() { return font; }
++        @Override public FontUIResource getWindowTitleFont() { return font; }
++        @Override public FontUIResource getSubTextFont() { return small; }
++    }
++
++    @Override
++    protected void createDefaultTheme() {
++        setCurrentTheme(new RTheme());
++    }
++
++    @Override
++    protected void initClassDefaults(UIDefaults table) {
++        super.initClassDefaults(table);
++        table.put("ScrollBarUI", "sun.awt.riscos.RScrollBarUI");
++    }
++
++    @Override
++    protected void initComponentDefaults(UIDefaults table) {
++        MetalTheme t = new RTheme();
++        setCurrentTheme(t);
++        super.initComponentDefaults(table);
++        BufferedImage off = RSprites.pool("optoff"), on = RSprites.pool("opton");
++        if (off != null && on != null) {
++            table.put("CheckBox.icon", new Toggle(off, on));
++            table.put("CheckBoxMenuItem.checkIcon", new Toggle(off, on));
++        }
++        BufferedImage roff = RSprites.pool("radiooff"), ron = RSprites.pool("radioon");
++        if (roff != null && ron != null) {
++            table.put("RadioButton.icon", new Toggle(roff, ron));
++            table.put("RadioButtonMenuItem.checkIcon", new Toggle(roff, ron));
++        }
++        BufferedImage up = RSprites.tool("uicon");
++        if (up != null) {
++            table.put("ScrollBar.width", up.getWidth());
++        }
++        // writable areas white, the rest of a window grey, as on the desktop
++        table.put("Panel.background", t.getControl());
++        table.put("TextArea.background", t.getWindowBackground());
++        table.put("TextField.background", t.getWindowBackground());
++    }
++
++    /** An option or radio icon: the Wimp's off and on sprites (dimmed when disabled). */
++    static final class Toggle implements Icon, UIResource, Serializable {
++        private static final long serialVersionUID = 1L;
++        private final transient BufferedImage off, on;
++
++        Toggle(BufferedImage off, BufferedImage on) {
++            this.off = off;
++            this.on = on;
++        }
++
++        @Override public void paintIcon(Component c, Graphics g, int x, int y) {
++            boolean sel = false, enabled = true;
++            if (c instanceof AbstractButton b) {
++                ButtonModel m = b.getModel();
++                sel = m.isSelected();
++                enabled = m.isEnabled();
++            }
++            BufferedImage i = sel ? on : off;
++            int dy = (getIconHeight() - i.getHeight()) / 2;
++            if (enabled) {
++                g.drawImage(i, x, y + dy, null);
++            } else {
++                java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
++                g2.setComposite(java.awt.AlphaComposite.getInstance(java.awt.AlphaComposite.SRC_OVER, 0.5f));
++                g2.drawImage(i, x, y + dy, null);
++                g2.dispose();
++            }
++        }
++        @Override public int getIconWidth() { return Math.max(off.getWidth(), on.getWidth()); }
++        @Override public int getIconHeight() { return Math.max(off.getHeight(), on.getHeight()); }
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java b/src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java
+new file mode 100644
+index 000000000..ad2b52a26
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java
+@@ -0,0 +1,230 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.Dimension;
++import java.awt.Graphics;
++import java.awt.Image;
++import java.awt.Rectangle;
++import java.awt.image.BufferedImage;
++import javax.swing.JButton;
++import javax.swing.JComponent;
++import javax.swing.JScrollBar;
++import javax.swing.plaf.ComponentUI;
++import javax.swing.plaf.basic.BasicScrollBarUI;
++
++/**
++ * Scroll bars drawn with the Wimp's own window border (tool) sprites, as the
++ * Wimp draws a window's: arrows (pressed while held), the well (end caps and
++ * a section repeated between) and the slider (end caps and a middle section
++ * repeated; the pressed set while dragged). Names from the PRMs' "Naming
++ * Convention", as riscos-gtk's theme uses them. Without the sprites: Basic's
++ * bars.
++ */
++public class RScrollBarUI extends BasicScrollBarUI {
++
++    private static final class Set {
++        BufferedImage up, pup, down, pdown, cap1, cap2, well, bar1, bar2, barmid, pbar1, pbar2, pbarmid;
++        boolean ok() { return up != null && down != null && well != null && barmid != null; }
++    }
++
++    private static Set vset, hset;
++
++    private static synchronized Set set(boolean vertical) {
++        Set s = vertical ? vset : hset;
++        if (s == null) {
++            s = new Set();
++            s.up = RSprites.tool(vertical ? "uicon" : "licon");
++            s.pup = RSprites.tool(vertical ? "puicon" : "plicon");
++            s.down = RSprites.tool(vertical ? "dicon" : "ricon");
++            s.pdown = RSprites.tool(vertical ? "pdicon" : "pricon");
++            s.cap1 = RSprites.tool(vertical ? "vwelltcap" : "hwelllcap");
++            s.cap2 = RSprites.tool(vertical ? "vwellbcap" : "hwellrcap");
++            s.well = RSprites.tool(vertical ? "vwellt" : "hwelll");
++            s.bar1 = RSprites.tool(vertical ? "vbart" : "hbarl");
++            s.bar2 = RSprites.tool(vertical ? "vbarb" : "hbarr");
++            s.barmid = RSprites.tool(vertical ? "vbarmid" : "hbarmid");
++            s.pbar1 = RSprites.tool(vertical ? "pvbart" : "phbarl");
++            s.pbar2 = RSprites.tool(vertical ? "pvbarb" : "phbarr");
++            s.pbarmid = RSprites.tool(vertical ? "pvbarmid" : "phbarmid");
++            if (vertical) {
++                vset = s;
++            } else {
++                hset = s;
++            }
++        }
++        return s;
++    }
++
++    public static ComponentUI createUI(JComponent c) {
++        return new RScrollBarUI();
++    }
++
++    private Set s() {
++        Set s = set(scrollbar.getOrientation() == JScrollBar.VERTICAL);
++        return s.ok() ? s : null;
++    }
++
++    private boolean vertical() {
++        return scrollbar.getOrientation() == JScrollBar.VERTICAL;
++    }
++
++    @Override
++    protected void configureScrollBarColors() {
++        super.configureScrollBarColors();
++    }
++
++    @Override
++    public Dimension getPreferredSize(JComponent c) {
++        Set s = s();
++        if (s == null) {
++            return super.getPreferredSize(c);
++        }
++        int across = vertical() ? s.up.getWidth() : s.up.getHeight();
++        int along = vertical() ? s.up.getHeight() + s.down.getHeight() : s.up.getWidth() + s.down.getWidth();
++        return vertical() ? new Dimension(across, along + 2 * across) : new Dimension(along + 2 * across, across);
++    }
++
++    @Override
++    protected Dimension getMinimumThumbSize() {
++        Set s = s();
++        if (s == null) {
++            return super.getMinimumThumbSize();
++        }
++        int across = vertical() ? s.up.getWidth() : s.up.getHeight();
++        int caps = s.bar1 != null && s.bar2 != null
++            ? (vertical() ? s.bar1.getHeight() + s.bar2.getHeight() : s.bar1.getWidth() + s.bar2.getWidth()) + 2 : 0;
++        int along = Math.max(2 * across, caps);
++        return vertical() ? new Dimension(across, along) : new Dimension(along, across);
++    }
++
++    /** An arrow: the Wimp's sprite, pressed while held. */
++    private final class Arrow extends JButton {
++        private final boolean decrease;
++
++        Arrow(boolean decrease) {
++            this.decrease = decrease;
++            setFocusable(false);
++            setBorder(null);
++            setContentAreaFilled(false);
++            setRequestFocusEnabled(false);
++        }
++
++        private BufferedImage image() {
++            Set s = s();
++            if (s == null) {
++                return null;
++            }
++            boolean pressed = getModel().isArmed() && getModel().isPressed();
++            BufferedImage n = decrease ? s.up : s.down, p = decrease ? s.pup : s.pdown;
++            return pressed && p != null ? p : n;
++        }
++
++        @Override public Dimension getPreferredSize() {
++            BufferedImage i = image();
++            return i == null ? new Dimension(16, 16) : new Dimension(i.getWidth(), i.getHeight());
++        }
++        @Override public Dimension getMinimumSize() { return getPreferredSize(); }
++        @Override public Dimension getMaximumSize() { return getPreferredSize(); }
++
++        @Override protected void paintComponent(Graphics g) {
++            BufferedImage i = image();
++            if (i != null) {
++                g.drawImage(i, (getWidth() - i.getWidth()) / 2, (getHeight() - i.getHeight()) / 2, null);
++            }
++        }
++        @Override protected void paintBorder(Graphics g) {}
++    }
++
++    @Override
++    protected JButton createDecreaseButton(int orientation) {
++        return s() == null ? super.createDecreaseButton(orientation) : new Arrow(true);
++    }
++
++    @Override
++    protected JButton createIncreaseButton(int orientation) {
++        return s() == null ? super.createIncreaseButton(orientation) : new Arrow(false);
++    }
++
++    /** Draw cap1 at the start, cap2 at the end and mid repeated between, along r. */
++    private void strip(Graphics g, Rectangle r, BufferedImage cap1, BufferedImage cap2, BufferedImage mid) {
++        boolean v = vertical();
++        int start = v ? r.y : r.x, end = v ? r.y + r.height : r.x + r.width;
++        int c1 = cap1 == null ? 0 : (v ? cap1.getHeight() : cap1.getWidth());
++        int c2 = cap2 == null ? 0 : (v ? cap2.getHeight() : cap2.getWidth());
++        if (c1 + c2 > end - start) {
++            c1 = c2 = 0;
++            cap1 = cap2 = null;
++        }
++        Graphics cg = g.create(r.x, r.y, r.width, r.height);
++        try {
++            int step = v ? mid.getHeight() : mid.getWidth();
++            for (int p = start + c1; p < end - c2; p += step) {
++                if (v) {
++                    cg.drawImage(mid, 0, p - r.y, r.width, step, null);
++                } else {
++                    cg.drawImage(mid, p - r.x, 0, step, r.height, null);
++                }
++            }
++            if (cap1 != null) {
++                if (v) cg.drawImage(cap1, 0, 0, r.width, c1, null);
++                else cg.drawImage(cap1, 0, 0, c1, r.height, null);
++            }
++            if (cap2 != null) {
++                if (v) cg.drawImage(cap2, 0, r.height - c2, r.width, c2, null);
++                else cg.drawImage(cap2, r.width - c2, 0, c2, r.height, null);
++            }
++        } finally {
++            cg.dispose();
++        }
++    }
++
++    @Override
++    protected void paintTrack(Graphics g, JComponent c, Rectangle r) {
++        Set s = s();
++        if (s == null) {
++            super.paintTrack(g, c, r);
++            return;
++        }
++        if (r.width > 0 && r.height > 0) {
++            strip(g, r, s.cap1, s.cap2, s.well);
++        }
++    }
++
++    @Override
++    protected void paintThumb(Graphics g, JComponent c, Rectangle r) {
++        Set s = s();
++        if (s == null) {
++            super.paintThumb(g, c, r);
++            return;
++        }
++        if (r.isEmpty() || !scrollbar.isEnabled()) {
++            return;
++        }
++        boolean pressed = isDragging && s.pbarmid != null;
++        strip(g, r, pressed ? s.pbar1 : s.bar1, pressed ? s.pbar2 : s.bar2, pressed ? s.pbarmid : s.barmid);
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RSprites.java b/src/java.desktop/unix/classes/sun/awt/riscos/RSprites.java
+new file mode 100644
+index 000000000..0ae167733
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RSprites.java
+@@ -0,0 +1,86 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.Color;
++import java.awt.image.BufferedImage;
++import java.util.HashMap;
++import java.util.Map;
++
++/**
++ * The desktop's Wimp sprites and colours, read once (native: riscos_sprites.c),
++ * for the RISC OS look and feel. Pool sprites (option and radio icons) and
++ * tool sprites (window furniture: scroll bar arrows, wells, sliders).
++ */
++final class RSprites {
++    private static final Map<String, BufferedImage> cache = new HashMap<>();
++    private static final BufferedImage NONE = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
++    private static int[] palette;
++    private static boolean paletteRead;
++
++    private RSprites() {}
++
++    static synchronized BufferedImage pool(String name) {
++        return get(name, false);
++    }
++
++    static synchronized BufferedImage tool(String name) {
++        return get(name, true);
++    }
++
++    private static BufferedImage get(String name, boolean tool) {
++        String key = (tool ? "t:" : "p:") + name;
++        BufferedImage img = cache.get(key);
++        if (img == null) {
++            img = NONE;
++            try {
++                int[] a = RWimp.sprite(name, tool);
++                if (a != null && a.length >= 2 && a[0] > 0 && a[1] > 0 && a.length == 2 + a[0] * a[1]) {
++                    img = new BufferedImage(a[0], a[1], BufferedImage.TYPE_INT_ARGB);
++                    img.setRGB(0, 0, a[0], a[1], a, 2, a[0]);
++                }
++            } catch (Throwable t) {
++                RToolkit.trace("sprite " + key + ": " + t);
++            }
++            cache.put(key, img);
++            RToolkit.trace("sprite " + key + ": " + (img == NONE ? "none" : img.getWidth() + "x" + img.getHeight()));
++        }
++        return img == NONE ? null : img;
++    }
++
++    /** Wimp colour n (0-15), or the fallback. */
++    static synchronized Color wimp(int n, Color fallback) {
++        if (!paletteRead) {
++            paletteRead = true;
++            try {
++                palette = RWimp.wimpPalette();
++            } catch (Throwable t) {
++                palette = null;
++            }
++        }
++        return palette != null && n >= 0 && n < palette.length ? new Color(palette[n] & 0xFFFFFF) : fallback;
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 4ce1e9842..71ed235df 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -75,6 +75,11 @@ public final class RToolkit extends SunToolkit {
+ 
+     public RToolkit() {
+         super();
++        // The RISC OS look and feel is the default on the desktop, unless the
++        // program or user chose another (-Dswing.defaultlaf=...).
++        if (System.getProperty("swing.defaultlaf") == null) {
++            System.setProperty("swing.defaultlaf", "sun.awt.riscos.RISCOSLookAndFeel");
++        }
+         trace("RToolkit: starting the Wimp thread");
+         synchronized (startLock) {
+             if (!RWimp.startThread(RToolkit.class)) {
+@@ -207,7 +212,6 @@ private static void dispatch(int reason, int[] b) {
+                 p = windows.get(b[0]);
+                 if (p != null) {
+                     p.wimpMoved(px(b[1]), py(b[4]), (b[3] - b[1]) >> screen[2], (b[4] - b[2]) >> screen[3]);
+-                    p.wimpScrolled(b[5] >> screen[2], -b[6] >> screen[3]);
+                 }
+             }
+             case RWimp.CLOSE -> {
+@@ -309,9 +313,7 @@ private static void postMouse(RWindowPeer p, int id, int x, int y, int count, in
+         MouseEvent e = new MouseEvent(p.target, id, System.currentTimeMillis(), mods,
+                                       x, y, x + p.x, y + p.y, count, popup, button);
+         p.post(e);
+-        if (id == MouseEvent.MOUSE_MOVED || id == MouseEvent.MOUSE_ENTERED) {
+-            p.pointerAt(x, y);      // the Wimp bars follow the pane under the pointer
+-        }
++
+     }
+ 
+     /** Mouse_Click (button type 10: click = button << 8, drag << 4, double << 0; Menu is always 2) */
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+index d585bc630..aa85959ee 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+@@ -80,8 +80,10 @@ static boolean desktopAvailable() {
+     static native int[] pointer();
+     static native int[] windowState(int handle);
+     static native void deleteWindow(int handle);
+-    /** The window's bars drive a scroll pane: work area size and scroll offsets (pixels); extentH 0 stops. */
+-    static native void setScroll(int handle, int extentW, int extentH, int scrollX, int scrollY);
++    /** The 16 Wimp colours (0xRRGGBB), or null (riscos_sprites.c). */
++    static native int[] wimpPalette();
++    /** A Wimp sprite (pool, or with tool the window border sprites): { w, h, ARGB... } at screen size, or null. */
++    static native int[] sprite(String name, boolean tool);
+     static native int keyModifiers();
+     static native void beep();
+     static native boolean startThread(Class<?> toolkit);
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+index db4ed599b..db9dd64f7 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -189,7 +189,6 @@ void wimpMoved(int nx, int ny, int nw, int nh) {
+             AWTAccessor.getComponentAccessor().setSize(target, nw, nh);
+             post(new ComponentEvent(target, ComponentEvent.COMPONENT_RESIZED));
+             postPaint(0, 0, nw, nh);
+-            rescanScrollPane();
+         }
+         if (moved) {
+             x = nx;
+@@ -199,166 +198,6 @@ void wimpMoved(int nx, int ny, int nw, int nh) {
+         }
+     }
+ 
+-    // ---- The Wimp's scroll bars drive one of the window's scroll panes ----
+-    // Every JScrollPane in the window has its own bars squeezed to no size
+-    // (not hidden: Swing ignores the wheel when the vertical one is hidden).
+-    // The Wimp bars drive the "active" pane: the innermost one under the
+-    // pointer; else the one holding the keyboard focus; else the largest.
+-    // When the pointer leaves the window (onto the Wimp bars, say) the active
+-    // pane stays. The Wimp work area stands for the active pane's view: its
+-    // size is the window's plus what the pane can scroll each way, its scroll
+-    // offsets the view's position. Each follows the other.
+-
+-    private javax.swing.JScrollPane mainPane;            // the active pane
+-    private javax.swing.JScrollPane pointerPane;         // under the pointer (or null)
+-    private final java.util.Set<javax.swing.JScrollPane> panes =
+-        java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+-    private java.beans.PropertyChangeListener focusListener;
+-    private int sentW = -1, sentH = -1, sentX = -1, sentY = -1;
+-
+-    /** Find the window's scroll panes again (on the EDT): after showing and resizing. */
+-    void rescanScrollPane() {
+-        if (!(target instanceof javax.swing.RootPaneContainer) || (furniture & RWimp.F_RESIZE) == 0) {
+-            return;
+-        }
+-        java.awt.EventQueue.invokeLater(() -> {
+-            java.util.List<javax.swing.JScrollPane> found = new java.util.ArrayList<>();
+-            allPanes(target, found);
+-            for (javax.swing.JScrollPane sp : found) {
+-                if (panes.add(sp)) {
+-                    sp.getVerticalScrollBar().setPreferredSize(new Dimension(0, 0));
+-                    sp.getHorizontalScrollBar().setPreferredSize(new Dimension(0, 0));
+-                    sp.setVerticalScrollBarPolicy(javax.swing.ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS);
+-                    sp.setHorizontalScrollBarPolicy(javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS);
+-                    sp.getViewport().addChangeListener(e -> {
+-                        if (sp == mainPane) {
+-                            syncToWimp();
+-                        }
+-                    });
+-                    sp.revalidate();
+-                }
+-            }
+-            if (focusListener == null) {
+-                focusListener = e -> {
+-                    if (pointerPane == null) {
+-                        choosePane();
+-                    }
+-                };
+-                java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+-                    .addPropertyChangeListener("focusOwner", focusListener);
+-            }
+-            choosePane();
+-        });
+-    }
+-
+-    private static void allPanes(Component c, java.util.List<javax.swing.JScrollPane> out) {
+-        if (c instanceof javax.swing.JScrollPane sp && c.isShowing()) {
+-            out.add(sp);
+-        }
+-        if (c instanceof java.awt.Container k) {
+-            for (Component ch : k.getComponents()) {
+-                allPanes(ch, out);
+-            }
+-        }
+-    }
+-
+-    /** The pointer is at x, y in the window (Wimp thread): follow the pane under it. */
+-    void pointerAt(int px, int py) {
+-        if (panes.isEmpty()) {
+-            return;
+-        }
+-        java.awt.EventQueue.invokeLater(() -> {
+-            Component c = javax.swing.SwingUtilities.getDeepestComponentAt(target, px, py);
+-            javax.swing.JScrollPane sp = c instanceof javax.swing.JScrollPane s ? s
+-                : (javax.swing.JScrollPane) javax.swing.SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, c);
+-            if (sp != null && !panes.contains(sp)) {
+-                sp = null;
+-            }
+-            if (sp != pointerPane) {
+-                pointerPane = sp;
+-                choosePane();
+-            }
+-        });
+-    }
+-
+-    /** The pane the Wimp bars drive (EDT): under the pointer, else focused, else the largest. */
+-    private void choosePane() {
+-        javax.swing.JScrollPane best = pointerPane != null && pointerPane.isShowing() ? pointerPane : null;
+-        if (best == null) {
+-            Component f = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+-            if (f != null && javax.swing.SwingUtilities.getWindowAncestor(f) == target) {
+-                javax.swing.JScrollPane fp = (javax.swing.JScrollPane)
+-                    javax.swing.SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, f);
+-                if (fp != null && panes.contains(fp) && fp.isShowing()) {
+-                    best = fp;
+-                }
+-            }
+-        }
+-        if (best == null && mainPane != null && mainPane.isShowing() && pointerPane == null) {
+-            best = mainPane;    // the pointer left the panes (perhaps for the Wimp bars): keep it
+-        }
+-        if (best == null) {
+-            for (javax.swing.JScrollPane sp : panes) {
+-                if (sp.isShowing() && (best == null
+-                        || (long) sp.getWidth() * sp.getHeight() > (long) best.getWidth() * best.getHeight())) {
+-                    best = sp;
+-                }
+-            }
+-        }
+-        if (best != mainPane) {
+-            mainPane = best;
+-            sentW = sentH = sentX = sentY = -1;
+-            if (best == null) {
+-                RWimp.setScroll(handle, 0, 0, 0, 0);
+-            }
+-        }
+-        syncToWimp();
+-    }
+-
+-    /** The pane moved or changed (EDT): tell the Wimp. */
+-    private void syncToWimp() {
+-        javax.swing.JScrollPane sp = mainPane;
+-        if (sp == null) {
+-            return;
+-        }
+-        javax.swing.JViewport vp = sp.getViewport();
+-        Component view = vp.getView();
+-        Dimension ext = vp.getExtentSize();
+-        int overW = view == null ? 0 : Math.max(0, view.getWidth() - ext.width);
+-        int overH = view == null ? 0 : Math.max(0, view.getHeight() - ext.height);
+-        Point p = vp.getViewPosition();
+-        int ew = w + overW, eh = h + overH;
+-        int sx = Math.max(0, Math.min(overW, p.x)), sy = Math.max(0, Math.min(overH, p.y));
+-        if (ew != sentW || eh != sentH || sx != sentX || sy != sentY) {
+-            sentW = ew;
+-            sentH = eh;
+-            sentX = sx;
+-            sentY = sy;
+-            RWimp.setScroll(handle, ew, eh, sx, sy);
+-        }
+-    }
+-
+-    /** The Wimp scrolled the window (a bar dragged or clicked): scroll the pane. */
+-    void wimpScrolled(int sx, int sy) {
+-        javax.swing.JScrollPane sp = mainPane;
+-        if (sp == null || (sx == sentX && sy == sentY)) {
+-            return;
+-        }
+-        sentX = sx;
+-        sentY = sy;
+-        java.awt.EventQueue.invokeLater(() -> {
+-            javax.swing.JViewport vp = sp.getViewport();
+-            Component view = vp.getView();
+-            if (view == null) {
+-                return;
+-            }
+-            Dimension ext = vp.getExtentSize();
+-            int overW = Math.max(0, view.getWidth() - ext.width);
+-            int overH = Math.max(0, view.getHeight() - ext.height);
+-            vp.setViewPosition(new Point(Math.max(0, Math.min(overW, sx)), Math.max(0, Math.min(overH, sy))));
+-        });
+-    }
+-
+     void post(AWTEvent e) {
+         SunToolkit.postEvent(SunToolkit.targetToAppContext(target), e);
+     }
+@@ -413,7 +252,6 @@ public void setVisible(boolean v) {
+             readBack();
+             dirty = true;
+             postPaint(0, 0, w, h);
+-            rescanScrollPane();
+             if (isFocusableWindow() && target.isAutoRequestFocus()) {
+                 RWimp.setCaret(handle);
+             }
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_sprites.c b/src/java.desktop/unix/native/libriscoswimp/riscos_sprites.c
+new file mode 100644
+index 000000000..cd61b78a7
+--- /dev/null
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_sprites.c
+@@ -0,0 +1,591 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ */
++
++/*
++ * riscos_sprites.c - the desktop's Wimp colours and sprites, for the RISC OS
++ * look and feel (sun.awt.riscos.RISCOSLookAndFeel).
++ *
++ *   RWimp.wimpPalette()        the 16 Wimp colours (Wimp_ReadPalette)
++ *   RWimp.sprite(name, tool)   a sprite from the Wimp's sprite pool (option
++ *                              and radio icons...) or, with tool, from its
++ *                              tool sprites (window furniture: scroll bar
++ *                              arrows, wells, sliders), as { w, h, ARGB... }
++ *                              at screen pixel size, or null
++ *
++ * Carried over from riscos-gtk's gdk/riscos/gdkwimptheme-riscos.c (the same
++ * author's), which found on the Pi how RISC OS 5 keeps its tool sprites.
++ * One change: no fault handlers around the reads (the JVM's own SIGSEGV
++ * handling must not be swapped out under other threads); every read is
++ * checked page by page with OS_Memory 24 first, as riscos-gtk does too.
++ *
++ * Sprites are decoded here: 1, 2, 4, 8 bpp with or without a palette, 16
++ * and 32 bpp; old-style masks, new-format 1bpp masks and RISC OS 5 8bpp
++ * alpha masks; RISC OS 5's tool translation tables for a theme's 8bpp tool
++ * sprites without a palette. Each sprite pixel becomes 2^(sprite eig -
++ * screen eig) screen pixels.
++ */
++
++#include <jni.h>
++#include <string.h>
++#include <strings.h>
++#include <stdlib.h>
++#include <kernel.h>
++
++#define Wimp_ReadPalette    0x400E5
++#define Wimp_SpriteOp       0x400E9
++#define Wimp_BaseOfSprites  0x400EA
++#define Wimp_ReadSysInfo    0x400F2
++#define OS_ReadModeVariable 0x35
++#define OS_ReadVduVariables 0x31
++#define OS_ValidateAddress  0x3A
++#define OS_Memory           0x68
++
++#define NELEM(a) ((int) (sizeof (a) / sizeof ((a)[0])))
++#define MINI(a, b) ((a) < (b) ? (a) : (b))
++
++static int read_palette(unsigned int pal[20])
++{
++  _kernel_swi_regs r;
++  memset(pal, 0, 20 * sizeof(unsigned int));
++  r.r[1] = (int)pal;
++  r.r[2] = 0x45555254;              /* "TRUE": true colours */
++  return _kernel_swi(Wimp_ReadPalette, &r, &r) == NULL;
++}
++
++static unsigned int rgb_of(unsigned int bbggrrxx)
++{
++  return ((bbggrrxx >> 8) & 0xFF) << 16 | ((bbggrrxx >> 16) & 0xFF) << 8 | ((bbggrrxx >> 24) & 0xFF);
++}
++
++static unsigned int default256(int c)
++{
++  int tint = c & 3;
++  int r = ((c >> 2) & 1) << 2 | ((c >> 4) & 1) << 3 | tint;
++  int g = ((c >> 5) & 1) << 2 | ((c >> 6) & 1) << 3 | tint;
++  int b = ((c >> 3) & 1) << 2 | ((c >> 7) & 1) << 3 | tint;
++  return (r * 0x11) << 16 | (g * 0x11) << 8 | (b * 0x11);
++}
++
++static int screen_eig(int var)
++{
++  int vars[2] = { var, -1 }, val = 1;
++  _kernel_swi_regs r;
++  r.r[0] = (int)vars;
++  r.r[1] = (int)&val;
++  if (_kernel_swi(OS_ReadVduVariables, &r, &r) != NULL)
++    return 1;
++  return val;
++}
++
++static int mode_var(int mode, int var, int fallback)
++{
++  _kernel_swi_regs r;
++  r.r[0] = mode;
++  r.r[1] = var;
++  if (_kernel_swi(OS_ReadModeVariable, &r, &r) != NULL)
++    return fallback;
++  return r.r[2];
++}
++
++static int eig_for_dpi(int dpi)
++{
++  return dpi >= 180 ? 0 : dpi >= 90 ? 1 : dpi >= 45 ? 2 : 3;
++}
++
++static const unsigned int *tool_table;
++
++/* Decode spr into ARGB pixels (malloc'd, sprite pixels); NULL if it can't */
++static unsigned int *decode(const int *spr, int *wout, int *hout, int *xeig, int *yeig)
++{
++  int words = spr[4] + 1, rows = spr[5] + 1, first = spr[6], last = spr[7];
++  int image = spr[8], mask = spr[9];
++  unsigned int mode = (unsigned int)spr[10];
++  int log2bpp, bpp, width, x, y, newfmt = 0, alpha_mask = 0, n_pal;
++  unsigned int pal[256], wimp[20], *out;
++  const unsigned char *img = (const unsigned char *)spr + image;
++  const unsigned char *msk = mask != image ? (const unsigned char *)spr + mask : NULL;
++  static const int types[] = { -1, 0, 1, 2, 3, 4, 5, -1, -1, -1, 4 };
++
++  if (mode < 256)
++    {
++      log2bpp = mode_var(mode, 9, 2);
++      *xeig = mode_var(mode, 4, 1);
++      *yeig = mode_var(mode, 5, 1);
++    }
++  else if ((mode & 1) && ((mode >> 27) & 15) == 15)
++    {
++      int type = (mode >> 20) & 127;
++      log2bpp = type < NELEM(types) ? types[type] : -1;
++      *xeig = (mode >> 4) & 3;
++      *yeig = (mode >> 6) & 3;
++      newfmt = 1;
++      alpha_mask = (mode >> 31) & 1;
++    }
++  else if (mode & 1)
++    {
++      int type = (mode >> 27) & 15;
++      log2bpp = type < NELEM(types) ? types[type] : -1;
++      *xeig = eig_for_dpi((mode >> 1) & 0x1FFF);
++      *yeig = eig_for_dpi((mode >> 14) & 0x1FFF);
++      newfmt = 1;
++      alpha_mask = (mode >> 31) & 1;
++    }
++  else
++    return NULL;
++  if (log2bpp < 0 || log2bpp > 5)
++    return NULL;
++  bpp = 1 << log2bpp;
++  width = (words * 32 - first - (31 - last)) / bpp;
++  if (width <= 0 || width > 512 || rows <= 0 || rows > 512)
++    return NULL;
++
++  n_pal = (MINI(image, mask) - 44) / 8;
++  if (bpp <= 8)
++    {
++      int i, colours = 1 << bpp;
++      if (n_pal >= colours)
++        for (i = 0; i < colours; i++)
++          pal[i] = rgb_of((unsigned int)spr[11 + 2 * i]);
++      else if (bpp == 8 && n_pal == 0 && tool_table)
++        for (i = 0; i < 256; i++)
++          pal[i] = tool_table[i];
++      else if (bpp == 8 && n_pal >= 16)
++        for (i = 0; i < 256; i++)
++          {
++            unsigned int b = rgb_of((unsigned int)spr[11 + 2 * (i & 15)]);
++            int r = (b >> 16) & 0xFF, g = (b >> 8) & 0xFF, bl = b & 0xFF;
++            r = MINI(255, r + ((i & 0x10) ? 0x88 : 0));
++            g = MINI(255, g + ((i & 0x20) ? 0x44 : 0) + ((i & 0x40) ? 0x88 : 0));
++            bl = MINI(255, bl + ((i & 0x80) ? 0x88 : 0));
++            pal[i] = r << 16 | g << 8 | bl;
++          }
++      else if (bpp == 8)
++        for (i = 0; i < 256; i++)
++          pal[i] = default256(i);
++      else
++        {
++          static const int map1[2] = { 0, 7 }, map2[4] = { 0, 2, 4, 7 };
++          read_palette(wimp);
++          for (i = 0; i < colours; i++)
++            pal[i] = rgb_of(wimp[bpp == 1 ? map1[i] : bpp == 2 ? map2[i] : i]);
++        }
++    }
++
++  out = malloc((size_t)width * rows * 4);
++  if (out == NULL)
++    return NULL;
++  for (y = 0; y < rows; y++)
++    {
++      const unsigned char *row = img + (size_t)y * words * 4;
++      for (x = 0; x < width; x++)
++        {
++          int bit = first + x * bpp;
++          unsigned int c, v;
++          int a = 255;
++          if (bpp <= 8)
++            {
++              v = (row[bit >> 3] >> (bit & 7)) & ((1 << bpp) - 1);
++              c = pal[v];
++            }
++          else if (bpp == 16)
++            {
++              v = row[bit >> 3] | row[(bit >> 3) + 1] << 8;
++              c = ((v & 31) * 255 / 31) << 16 | (((v >> 5) & 31) * 255 / 31) << 8 |
++                  (((v >> 10) & 31) * 255 / 31);
++            }
++          else
++            {
++              v = row[bit >> 3] | row[(bit >> 3) + 1] << 8 | row[(bit >> 3) + 2] << 16;
++              c = (v & 0xFF) << 16 | (v & 0xFF00) | (v >> 16 & 0xFF);
++            }
++          if (msk)
++            {
++              if (!newfmt)
++                {
++                  const unsigned char *mrow = msk + (size_t)y * words * 4;
++                  int m = bpp <= 8 ? (mrow[bit >> 3] >> (bit & 7)) & ((1 << bpp) - 1)
++                                   : mrow[bit >> 3] | mrow[(bit >> 3) + 1];
++                  a = m ? 255 : 0;
++                }
++              else if (alpha_mask)
++                {
++                  int mwords = (width * 8 + 31) / 32;
++                  a = msk[(size_t)y * mwords * 4 + x];
++                }
++              else
++                {
++                  int mwords = (width + 31) / 32;
++                  a = (msk[(size_t)y * mwords * 4 + (x >> 3)] >> (x & 7)) & 1 ? 255 : 0;
++                }
++            }
++          out[(size_t)y * width + x] = (unsigned int)a << 24 | (c & 0xFFFFFF);
++        }
++    }
++  *wout = width;
++  *hout = rows;
++  return out;
++}
++
++/* A decoded sprite at screen pixel size, as a Java int[] { w, h, ARGB... } */
++static jintArray to_java(JNIEnv *env, const int *spr)
++{
++  int w, h, xeig = 1, yeig = 1, sx, sy, W, H, x, y;
++  unsigned int *px = decode(spr, &w, &h, &xeig, &yeig);
++  jintArray a;
++  jint *dst;
++  if (px == NULL)
++    return NULL;
++  sx = xeig - screen_eig(4);
++  sy = yeig - screen_eig(5);
++  W = sx >= 0 ? w << sx : (w >> -sx > 0 ? w >> -sx : 1);
++  H = sy >= 0 ? h << sy : (h >> -sy > 0 ? h >> -sy : 1);
++  a = (*env)->NewIntArray(env, 2 + W * H);
++  if (a == NULL)
++    {
++      free(px);
++      return NULL;
++    }
++  dst = (*env)->GetIntArrayElements(env, a, NULL);
++  dst[0] = W;
++  dst[1] = H;
++  for (y = 0; y < H; y++)
++    for (x = 0; x < W; x++)
++      {
++        int ox = sx >= 0 ? x >> sx : x << -sx;
++        int oy = sy >= 0 ? y >> sy : y << -sy;
++        dst[2 + y * W + x] = (jint)px[oy * w + ox];
++      }
++  (*env)->ReleaseIntArrayElements(env, a, dst, 0);
++  free(px);
++  return a;
++}
++
++/* ---- reading the Wimp's memory, checked --------------------------------- */
++
++static int readable(const void *start, size_t len)
++{
++  _kernel_swi_regs r;
++  int carry = 1;
++  if ((size_t)start < 0x4000 || len <= 0 || len > (64 << 20) ||
++      (size_t)start + len < (size_t)start || (unsigned long long)(size_t)start + len > 0xFFFFFFFFull)
++    return 0;
++  r.r[0] = 24;
++  r.r[1] = (int)start;
++  r.r[2] = (int)start + (int)len;
++  if (_kernel_swi(OS_Memory, &r, &r) == NULL)
++    return (r.r[1] & 1) != 0;
++  r.r[0] = (int)start;
++  r.r[1] = (int)start + (int)len;
++  if (_kernel_swi_c(OS_ValidateAddress, &r, &r, &carry) != NULL)
++    return 0;
++  return carry == 0;
++}
++
++static const int *area_find(const int *area, const char *name)
++{
++  int count = area[1], off = area[2], free_off = area[3], i;
++  for (i = 0; i < count && off >= 16 && off + 44 <= free_off; i++)
++    {
++      const int *spr = (const int *)((const char *)area + off);
++      if (spr[0] < 44 || off + spr[0] > free_off)
++        return NULL;
++      if (strncasecmp((const char *)&spr[1], name, 12) == 0)
++        return spr;
++      off += spr[0];
++    }
++  return NULL;
++}
++
++static int header_ok(const int *area)
++{
++  if (area == NULL || ((unsigned int)(size_t)area & 3) || !readable(area, 16))
++    return 0;
++  if (area[0] < 16 || area[0] > (64 << 20) || area[1] < 0 || area[1] > 65536 ||
++      area[2] < 16 || area[3] < area[2] || area[3] > area[0])
++    return 0;
++  return readable(area, area[3]);
++}
++
++static int looks_like_sprite(const int *spr)
++{
++  return spr[0] >= 44 && spr[0] < (1 << 20) && spr[4] >= 0 && spr[4] < 256 &&
++         spr[5] >= 0 && spr[5] < 1024 && spr[6] >= 0 && spr[6] < 32 && spr[7] >= 0 &&
++         spr[7] < 32 && spr[8] >= 44 && spr[9] >= 44 && spr[8] < spr[0] && spr[9] <= spr[0];
++}
++
++static int name_is(const int *spr, const char *name)
++{
++  size_t len = strlen(name);
++  return strncasecmp((const char *)&spr[1], name, 12) == 0 &&
++         (len >= 12 || ((const char *)&spr[1])[len] == 0);
++}
++
++/* The tool sprites: Wimp_ReadSysInfo 9's block, found four ways (see
++   riscos-gtk): 1 a plain area, 2 by name anywhere in it, 3 a table of
++   pointers after the header, 4 a table of pointers at +16's address */
++static const int *tool_block;
++static int tool_how;
++
++static const int *block_find(const int *block, int how, const char *name)
++{
++  int size = block[0], count = block[1], off, i;
++  if (how == 1)
++    return area_find(block, name);
++  if (how == 2)
++    {
++      const char *ok_to = (const char *)block + 16;
++      for (off = 16; off + 48 <= size; off += 4)
++        {
++          const int *spr = (const int *)((const char *)block + off);
++          if ((const char *)spr + 48 > ok_to)
++            {
++              const char *next = (const char *)((((size_t)spr + 48) + 4095) & ~(size_t)4095);
++              if (next > (const char *)block + size)
++                next = (const char *)block + size;
++              if (!readable(spr, next - (const char *)spr))
++                return NULL;
++              ok_to = next;
++            }
++          if (name_is(spr, name) && looks_like_sprite(spr) && off + spr[0] <= size)
++            return spr;
++        }
++      return NULL;
++    }
++  if (how == 4)
++    {
++      const int *table = (const int *)block[4];
++      if (table == NULL || ((size_t)table & 3) || count <= 0 || count > 4096 ||
++          !readable(table, count * 4))
++        return NULL;
++      for (i = 0; i < count; i++)
++        {
++          const int *spr = (const int *)table[i];
++          if (spr == NULL || ((size_t)spr & 3) || !readable(spr, 48))
++            continue;
++          if (name_is(spr, name) && looks_like_sprite(spr) && readable(spr, spr[0]))
++            return spr;
++        }
++      return NULL;
++    }
++  for (i = 0; i < count && 16 + 4 * i + 4 <= size; i++)
++    {
++      const int *spr = (const int *)block[4 + i];
++      if (spr == NULL || ((size_t)spr & 3) || !readable(spr, 48))
++        continue;
++      if (name_is(spr, name) && looks_like_sprite(spr) && readable(spr, spr[0]))
++        return spr;
++    }
++  return NULL;
++}
++
++static int try_block(const int *block)
++{
++  static const int order[] = { 1, 4, 3, 2 };
++  int k;
++  if (block == NULL || ((size_t)block & 3) || !readable(block, 16) ||
++      block[0] < 16 || block[0] > (16 << 20) || !readable(block, block[0]))
++    return 0;
++  for (k = 0; k < 4; k++)
++    {
++      int how = order[k];
++      if (how == 1 && !header_ok(block))
++        continue;
++      if (block_find(block, how, "uicon") || block_find(block, how, "uicon22"))
++        {
++          tool_block = block;
++          tool_how = how;
++          return 1;
++        }
++    }
++  return 0;
++}
++
++static int tool_area(void)
++{
++  static int looked;
++  _kernel_swi_regs r;
++  if (looked)
++    return tool_block != NULL;
++  looked = 1;
++  memset(&r, 0, sizeof r);
++  r.r[0] = 9;
++  if (_kernel_swi(Wimp_ReadSysInfo, &r, &r) != NULL)
++    return 0;
++  if (!try_block((const int *)r.r[0]))
++    try_block((const int *)r.r[1]);
++  return tool_block != NULL;
++}
++
++/* A sprite among the tool sprites' memory but not in the Wimp's table
++   (the translation tables), found by scanning near the known ones */
++static const int *span_find(const char *name)
++{
++  static const char *const known[] = { "uicon", "dicon", "vwellt", "vbarmid", "sicon", "bicon",
++                                       "uicon22", "dicon22", "vwellt22", "vbarmid22", "sicon22" };
++  const char *lo = NULL, *hi = NULL, *p;
++  size_t len = strlen(name);
++  int i;
++  if (tool_how == 1 || tool_how == 2 || len > 12)
++    return NULL;
++  for (i = 0; i < NELEM(known); i++)
++    {
++      const int *spr = block_find(tool_block, tool_how, known[i]);
++      if (spr == NULL)
++        continue;
++      if (lo == NULL || (const char *)spr < lo)
++        lo = (const char *)spr;
++      if (hi == NULL || (const char *)spr + spr[0] > hi)
++        hi = (const char *)spr + spr[0];
++    }
++  if (lo == NULL)
++    return NULL;
++  lo = (size_t)lo > 0x8000 + 64 * 1024 ? lo - 64 * 1024 : lo;
++  hi = (size_t)hi < 0xFFFFFFFFu - 64 * 1024 ? hi + 64 * 1024 : hi;
++  while (!readable(lo, 4096) && lo < hi)
++    lo += 4096;
++  for (p = (const char *)((size_t)lo & ~(size_t)3); p + 48 <= hi; p += 4)
++    {
++      const int *spr;
++      if (((size_t)p & 4095) == 0 && !readable(p, 4096))
++        break;
++      if ((p[4] | 0x20) != (name[0] | 0x20))
++        continue;
++      spr = (const int *)p;
++      if (name_is(spr, name) && looks_like_sprite(spr) && readable(spr, spr[0]))
++        return spr;
++    }
++  return NULL;
++}
++
++/* RISC OS 5's tool translation tables ("table_<colour>"): scroll bar
++   slider colour 1, well and arrows colour 3, window gadgets 2 */
++static int tool_translation(const char *name, unsigned int table[256])
++{
++  int colour = 2, i;
++  const int *t;
++  char tn[16];
++  size_t n = strlen(name);
++  if (strstr(name, "bar") != NULL)
++    colour = 1;
++  else if (strstr(name, "well") != NULL || (n >= 4 && strcmp(name + n - 4, "icon") == 0))
++    colour = 3;
++  if (!strcmp(name, "sicon") || !strcmp(name, "bicon") || !strcmp(name, "cicon") ||
++      !strcmp(name, "ticon") || !strcmp(name, "iicon"))
++    colour = 2;
++  strcpy(tn, "table_");
++  tn[6] = (char)('0' + colour);
++  tn[7] = 0;
++  t = block_find(tool_block, tool_how, tn);
++  if (t == NULL)
++    t = span_find(tn);
++  if (t == NULL && colour != 2)
++    {
++      t = block_find(tool_block, tool_how, "table_2");
++      if (t == NULL)
++        t = span_find("table_2");
++    }
++  if (t == NULL || t[8] < 44 || (t[0] - t[8]) < 256 * 4)
++    return 0;
++  t = (const int *)((const char *)t + t[8]);
++  for (i = 0; i < 256; i++)
++    {
++      unsigned int w = (unsigned int)t[i];
++      table[i] = (w & 0xFF) << 16 | (w & 0xFF00) | ((w >> 16) & 0xFF);
++    }
++  return 1;
++}
++
++/* int[] wimpPalette(): the 16 Wimp colours as 0xRRGGBB, or null */
++JNIEXPORT jintArray JNICALL Java_sun_awt_riscos_RWimp_wimpPalette(JNIEnv *env, jclass cls)
++{
++  unsigned int pal[20];
++  jint rgb[16];
++  jintArray a;
++  int i;
++  if (!read_palette(pal))
++    return NULL;
++  for (i = 0; i < 16; i++)
++    rgb[i] = (jint)rgb_of(pal[i]);
++  a = (*env)->NewIntArray(env, 16);
++  if (a != NULL)
++    (*env)->SetIntArrayRegion(env, a, 0, 16, rgb);
++  return a;
++}
++
++/* int[] sprite(String name, boolean tool): { w, h, ARGB... } or null */
++JNIEXPORT jintArray JNICALL Java_sun_awt_riscos_RWimp_sprite(JNIEnv *env, jclass cls, jstring jname, jboolean tool)
++{
++  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++  const int *spr = NULL;
++  jintArray result = NULL;
++  _kernel_swi_regs r;
++  if (name == NULL)
++    return NULL;
++  if (strlen(name) > 12)
++    goto out;
++  if (tool)
++    {
++      char full[16];
++      const char *suffix;
++      if (!tool_area())
++        goto out;
++      suffix = screen_eig(4) == 1 && screen_eig(5) == 1 ? "22" :
++               screen_eig(4) == 0 && screen_eig(5) == 0 ? "11" : "";
++      if (*suffix && strlen(name) <= 10)
++        {
++          strcpy(full, name);
++          strcat(full, suffix);
++          spr = block_find(tool_block, tool_how, full);
++        }
++      if (spr == NULL)
++        spr = block_find(tool_block, tool_how, name);
++      if (spr != NULL)
++        {
++          unsigned int table[256];
++          tool_table = tool_translation(name, table) ? table : NULL;
++          result = to_java(env, spr);
++          tool_table = NULL;
++        }
++    }
++  else
++    {
++      const int *areas[2] = { NULL, NULL };
++      int i;
++      memset(&r, 0, sizeof r);
++      if (_kernel_swi(Wimp_BaseOfSprites, &r, &r) == NULL)
++        {
++          areas[0] = (const int *)r.r[1];      /* RAM part first: a theme's */
++          areas[1] = (const int *)r.r[0];
++        }
++      for (i = 0; i < 2 && spr == NULL; i++)
++        if (header_ok(areas[i]))
++          spr = area_find(areas[i], name);
++      if (spr == NULL)
++        {
++          memset(&r, 0, sizeof r);
++          r.r[0] = 24;
++          r.r[2] = (int)name;
++          if (_kernel_swi(Wimp_SpriteOp, &r, &r) == NULL && r.r[2] != 0 && r.r[2] != (int)name)
++            spr = (const int *)r.r[2];
++        }
++      if (spr != NULL)
++        result = to_java(env, spr);
++    }
++out:
++  (*env)->ReleaseStringUTFChars(env, jname, name);
++  return result;
++}
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index 367072f23..6d61ca5c8 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -386,13 +386,11 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_createWindow(JNIEnv *env, jclas
+   if (furniture & F_TITLE) block[7] |= WF_TITLE | WF_MOVEABLE;
+   if (furniture & F_CLOSE) block[7] |= WF_CLOSE;
+   if (furniture & F_BACK) block[7] |= WF_BACK;
+-  /* The Wimp draws the adjust-size icon only on a window with a scroll
+-     bar, so resizable windows get a vertical one. Java does its own
+-     scrolling: the work area never scrolls (Open_Window_Request's scroll
+-     offsets are put back to 0), and the bar's arrows send Scroll_Request,
+-     which becomes wheel steps. */
+-  if (furniture & F_RESIZE)            /* may be sized past the extent: bits 14, 15 */
+-    block[7] |= WF_TOGGLE | WF_ADJUST | WF_VSCROLL | WF_HSCROLL | (1u << 14) | (1u << 15);
++  /* No scroll bars (the owner's choice, 12 Dec): Swing's own bars, drawn
++     with the Wimp's sprites by the RISC OS look and feel, do the scrolling.
++     The Wimp draws the adjust-size icon only with a scroll bar, so these
++     windows resize with the toggle-size icon. */
++  if (furniture & F_RESIZE) block[7] |= WF_TOGGLE | WF_ADJUST;
+   if (furniture == 0) block[7] |= WF_NO_BOUNDS;
+   colours[0] = 7; colours[1] = 2; colours[2] = 7;
+   colours[3] = 255;                     /* work area: we plot all of it */
+-- 
+2.43.0
+
