@@ -54,9 +54,9 @@ Raspberry Pi 4: more cores
 With the MWC module loaded,
   *Set OpenJDK$MWC 1
   *Set UnixLib$MWCFaults 1
-puts Java's threads on the Pi's other cores. For now, use this only for
-programs run in a TaskWindow: leave OpenJDK$MWC unset for programs with
-windows, which can stop when the desktop switches tasks.
+puts Java's threads on the Pi's other cores, for programs with windows
+too (the Wimp thread itself stays on the first core). A program with
+windows takes a few seconds longer to show its window this way.
 
 Fonts and sound
 ---------------
