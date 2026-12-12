@@ -1,0 +1,51 @@
+#!/bin/bash
+# Copyright (c) 2026, Andrew Youll. All rights reserved.
+# DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+#
+# This code is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License version 2 only, as
+# published by the Free Software Foundation.  Oracle designates this
+# particular file as subject to the "Classpath" exception as provided
+# by Oracle in the LICENSE file that accompanied this code.
+#
+# This code is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+# FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# version 2 for more details (a copy is included in the LICENSE file that
+# accompanied this code).
+#
+# You should have received a copy of the GNU General Public License version
+# 2 along with this work; if not, write to the Free Software Foundation,
+# Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+#
+# Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
+# or visit www.oracle.com if you need additional information or have any
+# questions.
+
+# ro-package.sh: put the RISC OS application !OpenJDK together, from the
+# mixed-linked build (ro-mixed-link.sh: romixed/), the runtime image
+# (ro-image.sh: roimg/image) and port/riscos/!OpenJDK (!Boot, !Run, !Help,
+# !Sprites). Output: $J/dist/!OpenJDK with RISC OS filetypes as ,xxx
+# suffixes, and $J/dist/OpenJDK-riscos.zip of it (unzip on RISC OS with
+# SparkFS or InfoZip, which take the ,xxx types).
+set -e
+J=${OPENJDK_WORK:-$HOME/openjdk-work}/jdk; P=$(cd "$(dirname "$0")" && pwd)
+M=$J/romixed; I=$J/roimg/image; D=$J/dist/'!OpenJDK'
+rm -rf $J/dist; mkdir -p "$D"
+for f in "$P"/riscos/'!OpenJDK'/*; do cp "$f" "$D/"; done
+mkdir -p "$D/bin" "$D/lib/server"
+cp $M/bin/java "$D/bin/java,e1f"
+for f in $M/lib/*.so; do cp $f "$D/lib/$(basename $f),e1f"; done
+cp $M/lib/server/libjvm.so "$D/lib/server/libjvm.so,e1f"
+# The image: lib (modules, jvm.cfg, tzdb.dat, ct.sym, security, ...),
+# conf, legal, release. Text files are Text (fff), the rest Data (ffd).
+( cd $I && find . -type f ) | while read -r f; do
+  case "$f" in
+    *.properties*|*.cfg|*/release|*/conf/*|*/legal/*|*.policy|*.security|*.md|*.txt|*/LICENSE|*/ASSEMBLY_EXCEPTION|*/ADDITIONAL_LICENSE_INFO) t=fff ;;
+    *) t=ffd ;;
+  esac
+  mkdir -p "$D/$(dirname "$f")"
+  cp "$I/$f" "$D/$f,$t"
+done
+( cd $J/dist && rm -f OpenJDK-riscos.zip && zip -qr OpenJDK-riscos.zip '!OpenJDK' )
+du -sh "$D"; find "$D" -type f | wc -l; ls -la $J/dist/OpenJDK-riscos.zip

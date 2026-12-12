@@ -129,8 +129,11 @@ program's leaf name:
     Set OpenJDK$Path <OpenJDK$Dir>.lib.,<OpenJDK$Dir>.lib.server.
     Set java$LD$Env "LD_LIBRARY_PATH=/OpenJDK:"
 
-`port/riscos/!OpenJDK` has the application's `!Boot` and `!Run`, which set
-these and check for what's needed. RISC OS names are under the allocated
+`port/riscos/!OpenJDK` has the application's `!Boot`, `!Run`, `!Help` and
+`!Sprites`; `port/ro-package.sh` puts the application together (the mixed
+build, the image and those) as `dist/!OpenJDK` and `dist/OpenJDK-riscos.zip`.
+Run from the application on a Pi 4 in a TaskWindow with a 4000K WimpSlot,
+Java passes `-version`, Hello, fonts, sound and javac. RISC OS names are under the allocated
 application name **OpenJDK** (`OpenJDK$Dir`, `OpenJDK$Path`, `OpenJDK$MWC`):
 "Java" is very probably allocated already. ld-riscos searches both entries
 of `OpenJDK$Path` (tested on a Pi 4).

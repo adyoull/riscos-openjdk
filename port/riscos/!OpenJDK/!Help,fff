@@ -1,0 +1,67 @@
+OpenJDK for RISC OS
+===================
+
+OpenJDK 25 (25.0.5), the Java platform, for RISC OS 5 on ARMv7 and later
+(Raspberry Pi 2 to 4 and similar). HotSpot with the C1 compiler, the Serial
+garbage collector, and 25 modules: java.base, java.desktop (without
+windows, for now), java.net.http, java.sql, java.xml, java.logging,
+java.management, java.rmi, java.prefs, java.scripting, javac
+(jdk.compiler) and more.
+
+Needs
+-----
+  SharedUnixLibrary 1.16 or later, ARMEABISupport, and a !SharedLibs with
+  ld-riscos/so/2 (GCCSDK 8 or later) in !Boot.Resources: PackMan has them.
+
+Running Java
+------------
+OpenJDK has no window of its own: run it from a TaskWindow (Ctrl-F12),
+after the Filer has seen !OpenJDK, with a WimpSlot of at least 4000K:
+
+  *WimpSlot -min 4000K
+  *<OpenJDK$Dir>.bin.java -version
+  *<OpenJDK$Dir>.bin.java -cp /ADFS::HardDisc4/$/MyJava Hello
+  *<OpenJDK$Dir>.bin.java -jar /ADFS::HardDisc4/$/MyJava/app.jar
+
+Class paths and file names given to Java are Unix-style:
+  /ADFS::HardDisc4/$/MyJava         is  ADFS::HardDisc4.$.MyJava
+and several are separated by ; (not :). A class file Hello.class is
+Hello/class on RISC OS. Class names with $ (nested classes) can't be RISC
+OS file names: put those programs in a jar.
+
+The Java heap is in a dynamic area: set its size with -Xmx (for example
+-Xmx128m), not with the WimpSlot.
+
+Raspberry Pi 4: more cores
+--------------------------
+With the MWC module loaded,
+  *Set OpenJDK$MWC 1
+  *Set UnixLib$MWCFaults 1
+puts Java's threads on the Pi's other cores.
+
+Fonts and sound
+---------------
+Java uses the desktop's fonts as converted for GTK (in
+Choices:GTK.FontCache) through fontconfig. The first run reads them all
+(about 10 seconds on a Pi 4) and keeps fontconfig's cache in
+Choices:OpenJDK.FontCache; after that it takes a moment.
+Dialog and SansSerif are Homerton, Serif is Trinity, Monospaced is Corpus.
+
+Sound plays through SharedSoundBuffer (or DigitalRenderer).
+
+Debugging
+---------
+  -XX:ErrorFile=/ADFS::HardDisc4/$/hs.log   where a crash report goes
+  *Set RISCOS_JAVA_DEBUG 1                  prints what the launcher does
+
+Not yet
+-------
+No AWT or Swing windows (planned), no IPv6, no MIDI input or audio capture.
+
+Licence
+-------
+OpenJDK is licensed under the GNU General Public License version 2 with
+the Classpath Exception; the RISC OS port likewise. See the files in
+legal. The RISC OS port: Copyright (c) 2026, Andrew Youll.
+Java and OpenJDK are trademarks or registered trademarks of Oracle and/or
+its affiliates.
