@@ -1,0 +1,23 @@
+| !Run for !OpenJDK: OpenJDK for RISC OS
+| Copyright (c) 2026, Andrew Youll. Licensed as OpenJDK: GPLv2 with the
+| Classpath Exception (see the LICENSE file).
+|
+| OpenJDK is a command-line program: this sets it up, then run it in a
+| TaskWindow, for example
+|   <OpenJDK$Dir>.bin.java -version
+|   <OpenJDK$Dir>.bin.java -cp /ADFS::HardDisc4/$/MyJava Hello
+| (class paths in Unix form, separated by ;).
+| *Set OpenJDK$MWC 1 (and UnixLib$MWCFaults 1) puts Java's threads on the
+| Pi's other cores, with the MWC module loaded.
+Set OpenJDK$Dir <Obey$Dir>
+Run <OpenJDK$Dir>.!Boot
+| What the mixed-linked java needs (riscos-crossdev docs/MIXED.md)
+RMEnsure SharedUnixLibrary 1.16 RMLoad System:Modules.SharedULib
+RMEnsure SharedUnixLibrary 1.16 Error OpenJDK needs SharedUnixLibrary 1.16 or later
+RMEnsure ARMEABISupport 1.05 RMLoad System:Modules.ARMEABISupport
+RMEnsure ARMEABISupport 1.05 Error OpenJDK needs ARMEABISupport 1.05 or later
+If "<SharedLibs$Dir>" = "" Then IfThere Boot:Resources.!SharedLibs.!Boot Then Run Boot:Resources.!SharedLibs.!Boot
+Unset OpenJDK$SO2
+IfThere SharedLibs:lib.ld-riscos-eabihf/so Then Set OpenJDK$SO2 1
+If "<OpenJDK$SO2>" = "" Then Error OpenJDK needs a !SharedLibs with ld-riscos/so/2 (GCCSDK 8 or later) in !Boot.Resources
+Unset OpenJDK$SO2

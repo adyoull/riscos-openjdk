@@ -1,0 +1,89 @@
+From ce2120aa079a7735d1900d0de10ae1770318118f Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 08:48:35 +0000
+Subject: [PATCH] RISC OS: OpenJDK$MWC, not Java$MWC
+
+The RISC OS allocations use the OpenJDK name (!OpenJDK, OpenJDK$...):
+"Java" is very probably allocated already. Tested on a Pi 4.
+
+---
+ src/hotspot/os/linux/os_linux.cpp          |  4 ++--
+ src/java.base/unix/native/libjli/java_md.c | 12 ++++++------
+ 2 files changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index f0cedfb9c..dffdbc53c 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -539,7 +539,7 @@ static const char *unstable_chroot_error = "/proc file system not found.\n"
+ void os::Linux::initialize_system_info() {
+ #ifdef __riscos__
+   // RISC OS: UnixLib counts MWC's worker cores only once the program has
+-  // opted in (the launcher does that before the VM starts, for Java$MWC),
++  // opted in (the launcher does that before the VM starts, for OpenJDK$MWC),
+   // and _SC_NPROCESSORS_ONLN is the one that knows. More than 1 makes
+   // is_MP() true, so the generated code has its memory barriers.
+   {
+@@ -1056,7 +1056,7 @@ bool os::create_thread(Thread* thread, ThreadType thr_type,
+   }
+   pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+ #ifdef __riscos__
+-  // Java decides where its threads run (Java$MWC, read by the launcher).
++  // Java decides where its threads run (OpenJDK$MWC, read by the launcher).
+   // riscos_java_mwc_attr is C (java_md.c): declared extern "C" at file scope
+   // above, or the weak reference is to a C++ name and never resolves.
+   if (riscos_java_mwc_attr != nullptr) riscos_java_mwc_attr(&attr);
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index b69ee4291..77b6d4a72 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -46,11 +46,11 @@
+ int __unixlib_mmap_stacks = 1;
+ 
+ /* MWC: fork, vfork and exec only work on core 0 (UnixLib rc62 P98 refuses
+-   them on a worker). With Java$MWC, every thread made after the launcher
++   them on a worker). With OpenJDK$MWC, every thread made after the launcher
+    opts in is a worker thread, and a thread made by a worker is too. So the
+    launcher makes this one core-0 thread first; riscos_run_on_core0 () runs a
+    function on it and waits. ProcessImpl_md.c sends its vfork here. */
+-/* Java's own MWC decision (Java$MWC), set by the launcher. UnixLib sends a
++/* Java's own MWC decision (OpenJDK$MWC), set by the launcher. UnixLib sends a
+    thread to a worker if its attribute asks, the program default is on, or
+    UnixLib$MWC is set; only an explicit "no" in the attribute wins. So
+    every thread Java makes is marked from this decision. */
+@@ -379,20 +379,20 @@ riscos_launcher_setup(char ***pargv)
+     // RISC OS: work out the program's path now; that sets JAVA_HOME,
+     // which is how the VM finds its home (os::jvm_path).
+     SetExecname(*pargv);
+-    // MWC (worker cores on the Pi 4): with Java$MWC set to anything but
++    // MWC (worker cores on the Pi 4): with OpenJDK$MWC set to anything but
+     // 0, every thread made from here on, starting with the Java main
+     // thread, goes to a worker core. Weak, so an older UnixLib links.
+     {
+         extern int pthread_mwc_default_np(int) __attribute__((weak));
+         /* UnixLib's getenv returns a buffer the next getenv reuses (and
+            pthread_create below calls getenv), so decide at once. */
+-        const char *m0 = getenv("Java$MWC");
++        const char *m0 = getenv("OpenJDK$MWC");
+         const int want_mwc = (m0 != NULL && *m0 != '\0' && *m0 != '0');
+         const char *m = want_mwc ? "1" : "0";
+         /* The core-0 thread for fork/exec (ProcessBuilder) first, made
+            while this thread's children still go to core 0. */
+         riscos_start_core0_thread();
+-        /* Java decides for itself: Java$MWC on sends its threads to the
++        /* Java decides for itself: OpenJDK$MWC on sends its threads to the
+            workers (with UnixLib$MWCFaults for faults there); otherwise
+            they stay on core 0, even if UnixLib$MWC is set machine-wide
+            (Java needs resumable faults, which workers only give with
+@@ -404,7 +404,7 @@ riscos_launcher_setup(char ***pargv)
+             int r;
+             r = pthread_mwc_default_np(1);
+             if (getenv("RISCOS_JAVA_DEBUG") != NULL)
+-                fprintf(stderr, "riscos: Java$MWC=%s pthread_mwc_default_np -> %d, cores %ld\n",
++                fprintf(stderr, "riscos: OpenJDK$MWC=%s pthread_mwc_default_np -> %d, cores %ld\n",
+                         m, r, sysconf(_SC_NPROCESSORS_ONLN));
+         }
+     }
+-- 
+2.43.0
+

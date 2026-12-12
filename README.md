@@ -7,7 +7,7 @@ Java threads can run on the worker cores.
 
 Status (11 Dec 2026, UnixLib 5.0.3.14-rc1, MWC 0.46c, Pi 4):
 
-| | core 0 | worker cores (`Java$MWC 1`) |
+| | core 0 | worker cores (`OpenJDK$MWC 1`) |
 |---|---|---|
 | `java -version`, Hello | ok | ok |
 | C1 JIT (Bench: fib(27) about 51 ms warm) | ok | ok |
@@ -122,21 +122,27 @@ On RISC OS (needs SharedUnixLibrary 1.16+, ARMEABISupport, and a !SharedLibs
 with `ld-riscos/so/2`), tell the loader where the libraries are, by the
 program's leaf name:
 
-    Set JavaLib$Path <Java$Dir>.lib.
-    Set JavaSrv$Path <Java$Dir>.lib.server.
-    Set java$LD$Env "LD_LIBRARY_PATH=/JavaLib:;/JavaSrv:"
+    Set OpenJDK$Path <OpenJDK$Dir>.lib.,<OpenJDK$Dir>.lib.server.
+    Set java$LD$Env "LD_LIBRARY_PATH=/OpenJDK:"
+
+`port/riscos/!OpenJDK` has the application's `!Boot` and `!Run`, which set
+these and check for what's needed. RISC OS names are under the allocated
+application name **OpenJDK** (`OpenJDK$Dir`, `OpenJDK$Path`, `OpenJDK$MWC`):
+"Java" is very probably allocated already. ld-riscos searches both entries
+of `OpenJDK$Path` (tested on a Pi 4).
 
 ld-riscos can't give shared libraries thread-local storage, so the mixed
 build has none (`RISCOS_NO_TLS`: HotSpot's current thread comes from its
 pthread key). Tested on a Pi 4: `-version`, Hello, Bench (53 ms, as static),
-39 font families, and Java Sound's mixer.
+39 font families, and Java Sound's mixer, on core 0 and on the worker
+cores.
 
 ## RISC OS notes
 
 - Page 0 is readable, so loads from null don't fault: every implicit null
   check is an explicit `cmp`/trapping load (`riscos_null_trap`).
 - Safepoint polls in C1 code test the polling word instead of faulting.
-- `Java$MWC` (not `UnixLib$MWC`) decides whether Java's threads go to the
+- `OpenJDK$MWC` (not `UnixLib$MWC`) decides whether Java's threads go to the
   workers; `UnixLib$MWCFaults 1` is needed for faults on a worker to resume.
 - vfork, fork and exec only work on core 0; ProcessBuilder's vfork runs on a
   core-0 helper thread. A vfork child runs to completion before the parent
