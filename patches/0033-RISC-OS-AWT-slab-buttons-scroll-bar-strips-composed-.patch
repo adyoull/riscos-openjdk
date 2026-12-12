@@ -1,0 +1,286 @@
+From 1811fb5e0a95a067f9410e8f30056a31e200d6fe Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 19:55:25 +0000
+Subject: [PATCH] RISC OS AWT: slab buttons; scroll bar strips composed into
+ opaque images; Message_Quit exits on its own thread (never on the Wimp
+ thread); press/release/paint tracing
+
+---
+ .../sun/awt/riscos/RISCOSLookAndFeel.java     |  47 ++++++++
+ .../classes/sun/awt/riscos/RScrollBarUI.java  | 108 +++++++++++++-----
+ .../unix/classes/sun/awt/riscos/RToolkit.java |  28 ++++-
+ 3 files changed, 154 insertions(+), 29 deletions(-)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java b/src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java
+index 056055df1..257571d63 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java
+@@ -121,12 +121,59 @@ protected void initComponentDefaults(UIDefaults table) {
+         if (up != null) {
+             table.put("ScrollBar.width", up.getWidth());
+         }
++        // action buttons: a RISC OS slab (raised bevel, sunk while pressed), no Metal gradient
++        table.put("Button.border", new Slab());
++        table.put("ToggleButton.border", new Slab());
++        table.put("Button.gradient", null);
++        table.put("ToggleButton.gradient", null);
++        table.put("Button.select", t.getControl());
++        table.put("ToggleButton.select", t.getControl());
++        table.put("Button.margin", new javax.swing.plaf.InsetsUIResource(3, 12, 3, 12));
+         // writable areas white, the rest of a window grey, as on the desktop
+         table.put("Panel.background", t.getControl());
+         table.put("TextArea.background", t.getWindowBackground());
+         table.put("TextField.background", t.getWindowBackground());
+     }
+ 
++    /**
++     * A RISC OS action button's slab (the Wimp's R5 validation look): a 2-pixel
++     * bevel, light (Wimp colour 0) top and left, dark (colour 4) bottom and
++     * right, reversed while pressed; a black line round it for the default
++     * button.
++     */
++    static final class Slab extends javax.swing.border.AbstractBorder implements UIResource {
++        private static final long serialVersionUID = 1L;
++
++        @Override public void paintBorder(Component c, Graphics g, int x, int y, int w, int h) {
++            boolean pressed = false, dflt = false;
++            if (c instanceof AbstractButton b) {
++                ButtonModel m = b.getModel();
++                pressed = (m.isArmed() && m.isPressed()) || m.isSelected();
++                dflt = b instanceof javax.swing.JButton jb && jb.isDefaultButton();
++            }
++            Color light = RSprites.wimp(0, Color.WHITE), dark = RSprites.wimp(4, Color.GRAY);
++            Color tl = pressed ? dark : light, br = pressed ? light : dark;
++            if (dflt) {
++                g.setColor(RSprites.wimp(7, Color.BLACK));
++                g.drawRect(x, y, w - 1, h - 1);
++                x++; y++; w -= 2; h -= 2;
++            }
++            for (int i = 0; i < 2; i++) {
++                g.setColor(tl);
++                g.drawLine(x + i, y + i, x + w - 1 - i, y + i);
++                g.drawLine(x + i, y + i, x + i, y + h - 1 - i);
++                g.setColor(br);
++                g.drawLine(x + i, y + h - 1 - i, x + w - 1 - i, y + h - 1 - i);
++                g.drawLine(x + w - 1 - i, y + i, x + w - 1 - i, y + h - 1 - i);
++            }
++        }
++
++        @Override public java.awt.Insets getBorderInsets(Component c, java.awt.Insets in) {
++            in.set(3, 3, 3, 3);
++            return in;
++        }
++    }
++
+     /** An option or radio icon: the Wimp's off and on sprites (dimmed when disabled). */
+     static final class Toggle implements Icon, UIResource, Serializable {
+         private static final long serialVersionUID = 1L;
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java b/src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java
+index ad2b52a26..1f3d993d0 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java
+@@ -153,7 +153,7 @@ private BufferedImage image() {
+         @Override protected void paintComponent(Graphics g) {
+             BufferedImage i = image();
+             if (i != null) {
+-                g.drawImage(i, (getWidth() - i.getWidth()) / 2, (getHeight() - i.getHeight()) / 2, null);
++                g.drawImage(solid(i), (getWidth() - i.getWidth()) / 2, (getHeight() - i.getHeight()) / 2, null);
+             }
+         }
+         @Override protected void paintBorder(Graphics g) {}
+@@ -169,37 +169,85 @@ protected JButton createIncreaseButton(int orientation) {
+         return s() == null ? super.createIncreaseButton(orientation) : new Arrow(false);
+     }
+ 
+-    /** Draw cap1 at the start, cap2 at the end and mid repeated between, along r. */
+-    private void strip(Graphics g, Rectangle r, BufferedImage cap1, BufferedImage cap2, BufferedImage mid) {
+-        boolean v = vertical();
+-        int start = v ? r.y : r.x, end = v ? r.y + r.height : r.x + r.width;
++    /**
++     * A strip along the bar: cap1 at the start, cap2 at the end and mid
++     * repeated between, built pixel by pixel (sprite alpha blended onto the
++     * Wimp's grey) into one opaque image, so it's drawn with one plain blit.
++     * Java2D's scaled, masked drawing isn't relied on. Cached by size.
++     */
++    private static final java.util.Map<String, BufferedImage> strips = new java.util.HashMap<>();
++
++    private static int blend(int argb, int bg) {
++        int a = argb >>> 24;
++        if (a == 255) return argb | 0xFF000000;
++        if (a == 0) return bg | 0xFF000000;
++        int r = (((argb >> 16) & 255) * a + ((bg >> 16) & 255) * (255 - a)) / 255;
++        int g = (((argb >> 8) & 255) * a + ((bg >> 8) & 255) * (255 - a)) / 255;
++        int b = ((argb & 255) * a + (bg & 255) * (255 - a)) / 255;
++        return 0xFF000000 | r << 16 | g << 8 | b;
++    }
++
++    /** Copy src into dst at (dx, dy), blending onto bg; only what fits. */
++    private static void put(BufferedImage dst, BufferedImage src, int dx, int dy, int bg) {
++        int w = Math.min(src.getWidth(), dst.getWidth() - dx), h = Math.min(src.getHeight(), dst.getHeight() - dy);
++        for (int y = 0; y < h; y++) {
++            for (int x = 0; x < w; x++) {
++                if (dx + x >= 0 && dy + y >= 0) {
++                    dst.setRGB(dx + x, dy + y, blend(src.getRGB(x, y), bg));
++                }
++            }
++        }
++    }
++
++    private static synchronized BufferedImage strip(boolean v, int w, int h, String key,
++                                                    BufferedImage cap1, BufferedImage cap2, BufferedImage mid) {
++        String k = key + (v ? "v" : "h") + w + "x" + h;
++        BufferedImage img = strips.get(k);
++        if (img != null) {
++            return img;
++        }
++        if (strips.size() > 64) {
++            strips.clear();
++        }
++        int bg = RSprites.wimp(1, java.awt.Color.LIGHT_GRAY).getRGB() & 0xFFFFFF;
++        img = new BufferedImage(Math.max(1, w), Math.max(1, h), BufferedImage.TYPE_INT_RGB);
++        for (int y = 0; y < img.getHeight(); y++) {
++            for (int x = 0; x < img.getWidth(); x++) {
++                img.setRGB(x, y, bg);
++            }
++        }
++        int len = v ? h : w;
+         int c1 = cap1 == null ? 0 : (v ? cap1.getHeight() : cap1.getWidth());
+         int c2 = cap2 == null ? 0 : (v ? cap2.getHeight() : cap2.getWidth());
+-        if (c1 + c2 > end - start) {
++        if (c1 + c2 > len) {
+             c1 = c2 = 0;
+             cap1 = cap2 = null;
+         }
+-        Graphics cg = g.create(r.x, r.y, r.width, r.height);
+-        try {
+-            int step = v ? mid.getHeight() : mid.getWidth();
+-            for (int p = start + c1; p < end - c2; p += step) {
+-                if (v) {
+-                    cg.drawImage(mid, 0, p - r.y, r.width, step, null);
+-                } else {
+-                    cg.drawImage(mid, p - r.x, 0, step, r.height, null);
+-                }
+-            }
+-            if (cap1 != null) {
+-                if (v) cg.drawImage(cap1, 0, 0, r.width, c1, null);
+-                else cg.drawImage(cap1, 0, 0, c1, r.height, null);
+-            }
+-            if (cap2 != null) {
+-                if (v) cg.drawImage(cap2, 0, r.height - c2, r.width, c2, null);
+-                else cg.drawImage(cap2, r.width - c2, 0, c2, r.height, null);
+-            }
+-        } finally {
+-            cg.dispose();
++        int step = Math.max(1, v ? mid.getHeight() : mid.getWidth());
++        for (int p = c1; p < len - c2; p += step) {
++            if (v) put(img, mid, 0, p, bg); else put(img, mid, p, 0, bg);
++        }
++        if (cap2 != null) {
++            if (v) put(img, cap2, 0, len - c2, bg); else put(img, cap2, len - c2, 0, bg);
++        }
++        if (cap1 != null) {
++            put(img, cap1, 0, 0, bg);
++        }
++        strips.put(k, img);
++        return img;
++    }
++
++    /** An arrow sprite blended onto the Wimp's grey (one plain blit). */
++    private static synchronized BufferedImage solid(BufferedImage src) {
++        String k = "a" + System.identityHashCode(src);
++        BufferedImage img = strips.get(k);
++        if (img == null) {
++            int bg = RSprites.wimp(1, java.awt.Color.LIGHT_GRAY).getRGB() & 0xFFFFFF;
++            img = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_INT_RGB);
++            put(img, src, 0, 0, bg);
++            strips.put(k, img);
+         }
++        return img;
+     }
+ 
+     @Override
+@@ -209,8 +257,10 @@ protected void paintTrack(Graphics g, JComponent c, Rectangle r) {
+             super.paintTrack(g, c, r);
+             return;
+         }
++        RToolkit.trace("paintTrack " + (vertical() ? "v" : "h") + " bar " + c.getWidth() + "x" + c.getHeight()
++                       + " track " + r + " clip " + g.getClipBounds());
+         if (r.width > 0 && r.height > 0) {
+-            strip(g, r, s.cap1, s.cap2, s.well);
++            g.drawImage(strip(vertical(), r.width, r.height, "well", s.cap1, s.cap2, s.well), r.x, r.y, null);
+         }
+     }
+ 
+@@ -225,6 +275,8 @@ protected void paintThumb(Graphics g, JComponent c, Rectangle r) {
+             return;
+         }
+         boolean pressed = isDragging && s.pbarmid != null;
+-        strip(g, r, pressed ? s.pbar1 : s.bar1, pressed ? s.pbar2 : s.bar2, pressed ? s.pbarmid : s.barmid);
++        g.drawImage(strip(vertical(), r.width, r.height, pressed ? "pbar" : "bar",
++                          pressed ? s.pbar1 : s.bar1, pressed ? s.pbar2 : s.bar2, pressed ? s.pbarmid : s.barmid),
++                    r.x, r.y, null);
+     }
+ }
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 71ed235df..607bfceea 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -107,6 +107,7 @@ public static boolean desktopAvailable() {
+ 
+     /** -Driscos.awt.trace=FILE: each step appended to FILE (opened and
+         closed each time, so it can be read while the program runs). */
++    private static volatile boolean quitting;
+     private static final String TRACE = System.getProperty("riscos.awt.trace");
+ 
+     static void trace(String what) {
+@@ -275,7 +276,15 @@ private static void dispatch(int reason, int[] b) {
+             }
+             case RWimp.MESSAGE, RWimp.MESSAGE_RECORDED -> {
+                 if (b[4] == 0) {        // Message_Quit
+-                    Runtime.getRuntime().exit(0);
++                    // Exit on another thread: this one must keep polling the
++                    // Wimp. Exiting here blocked behind a hung System.exit
++                    // and held core 0, which froze the whole desktop (12 Dec).
++                    if (!quitting) {
++                        quitting = true;
++                        Thread q = new Thread(() -> Runtime.getRuntime().exit(0), "RISC OS quit");
++                        q.setDaemon(true);
++                        q.start();
++                    }
+                 }
+             }
+             default -> {}
+@@ -355,6 +364,22 @@ private static void mouseClick(int[] b) {
+         lastX = x;
+         lastY = y;
+         postMouse(p, MouseEvent.MOUSE_PRESSED, x, y, clickCount, button, button == MouseEvent.BUTTON3);
++        if (TRACE != null) {
++            final int fx = x, fy = y;
++            java.awt.EventQueue.invokeLater(() -> {
++                java.awt.Component c = javax.swing.SwingUtilities.getDeepestComponentAt(p.target, fx, fy);
++                trace("press " + button + " at " + fx + "," + fy + " on " + (c == null ? "nothing" : c.getClass().getName()
++                      + " " + javax.swing.SwingUtilities.convertPoint(p.target, fx, fy, c)));
++                if (c instanceof java.awt.Container k && c instanceof javax.swing.JScrollBar) {
++                    StringBuilder sb = new StringBuilder("  bar " + c.getBounds());
++                    for (java.awt.Component ch : k.getComponents()) {
++                        sb.append(" | ").append(ch.getClass().getSimpleName()).append(' ').append(ch.getBounds())
++                          .append(ch.isVisible() ? "" : " hidden");
++                    }
++                    trace(sb.toString());
++                }
++            });
++        }
+     }
+ 
+     /** Null event: the pointer's movement and released buttons. */
+@@ -399,6 +424,7 @@ private static void pointerTick() {
+                     pressedButtons &= ~order[i];
+                     int x = ptr[0] - pressPeer.x, y = ptr[1] - pressPeer.y;
+                     postMouse(pressPeer, MouseEvent.MOUSE_RELEASED, x, y, clickCount, buttons[i], false);
++                    trace("release " + buttons[i] + " at " + x + "," + y + " after " + (System.currentTimeMillis() - lastPressTime) + " ms");
+                     if (!dragged) {
+                         postMouse(pressPeer, MouseEvent.MOUSE_CLICKED, x, y, clickCount, buttons[i], false);
+                     }
+-- 
+2.43.0
+
