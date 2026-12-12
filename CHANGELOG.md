@@ -6,6 +6,21 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
 ## 12 Dec 2026 — M5: windows, Swing and JAR applications
 
 ### Running Java applications
+- **0037** icon bar icons:
+  - Each Java program with windows has its own icon bar icon and Wimp
+    task, named after the JAR (or `-Driscos.taskname`). One program can be
+    quit from its icon or from the Task Manager without touching the others.
+  - Select brings the program's windows to the front, or shows its hidden
+    frames again. Menu gives Info (name, JAR, Java version) and Quit.
+  - The sprite is `!<taskname>` (RiscJAR's applications have one), else
+    `!openjdk`. `-Driscos.iconbar=false` turns the icon off.
+  - `java.awt.SystemTray` is supported: each `TrayIcon` is an icon bar icon
+    showing its own image. Select fires its action, Menu shows its
+    `PopupMenu` as a Wimp menu (ticks, greyed items, separators), and
+    interactive help shows its tooltip. While a program has TrayIcons, its
+    own icon is left out.
+  - Tested on the Pi: a RiscJAR-made `!SwingDemo4` (icon, menu, Info,
+    Select, Quit) and TrayDemo (icon, menu items, action, Quit).
 - **0036** launcher: `<Var>` system variables in `-jar` and `-cp` paths are
   expanded, because Obey passes them through unexpanded. RiscJAR's
   launchers now run from a double-click (tested on the Pi).

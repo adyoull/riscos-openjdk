@@ -1,0 +1,4 @@
+# build outputs (port/awt/build.sh)
+port/awt/*.o
+port/awt/*.so
+port/awt/java/out/

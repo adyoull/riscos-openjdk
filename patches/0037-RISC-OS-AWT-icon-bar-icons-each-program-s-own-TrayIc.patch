@@ -1,0 +1,1041 @@
+From 96fa33f7197e6009254749dd052edc86d3267ae4 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 21:56:13 +0000
+Subject: [PATCH] RISC OS AWT: icon bar icons (each program's own; TrayIcon),
+ task names from the JAR
+
+Each Java program with windows puts an icon on the icon bar (sprite
+!<taskname>, !<riscos.sprite>, !openjdk or application, from the Wimp
+pool; -Driscos.iconbar=false for none): Select brings its windows to the
+front or shows its hidden frames, Menu gives Info and Quit. SystemTray is
+supported: each TrayIcon is an icon bar icon with its own sprite (34x34,
+32 bpp, 1 bpp mask), Select is its action, Menu its PopupMenu as a Wimp
+menu (CheckboxMenuItems ticked, disabled items greyed, separators as
+lines). Interactive help gives the tooltip. The task name, without
+-Driscos.taskname, is the JAR's leaf name without .jar.
+---
+ .../unix/classes/sun/awt/riscos/RIconBar.java | 316 ++++++++++++++++
+ .../unix/classes/sun/awt/riscos/RMsg.java     |   2 +-
+ .../sun/awt/riscos/RSystemTrayPeer.java       |  38 ++
+ .../unix/classes/sun/awt/riscos/RToolkit.java |  36 +-
+ .../classes/sun/awt/riscos/RTrayIconPeer.java | 135 +++++++
+ .../unix/classes/sun/awt/riscos/RWimp.java    |  10 +-
+ .../native/libriscoswimp/riscos_iconbar.c     | 349 ++++++++++++++++++
+ .../unix/native/libriscoswimp/riscos_wimp.c   |   4 +-
+ 8 files changed, 878 insertions(+), 12 deletions(-)
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RSystemTrayPeer.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RTrayIconPeer.java
+ create mode 100644 src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java b/src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java
+new file mode 100644
+index 000000000..8573e482d
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java
+@@ -0,0 +1,316 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.awt.riscos;
++
++import java.awt.CheckboxMenuItem;
++import java.awt.EventQueue;
++import java.awt.Frame;
++import java.awt.Menu;
++import java.awt.MenuItem;
++import java.awt.PopupMenu;
++import java.awt.Toolkit;
++import java.awt.Window;
++import java.awt.event.ActionEvent;
++import java.awt.event.ItemEvent;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++
++/**
++ * The icon bar. Each Java program with windows gets its own icon (unless
++ * -Driscos.iconbar=false, or while it has TrayIcons of its own): Select
++ * brings its windows to the front, or shows them again if none is showing;
++ * Menu gives Info and Quit. java.awt.TrayIcons are icon bar icons too
++ * (RTrayIconPeer): Select is the TrayIcon's action, Menu its PopupMenu as a
++ * Wimp menu. Interactive help shows the task name or the TrayIcon's tooltip.
++ *
++ * The icon's sprite, from the Wimp's pool: -Driscos.iconsprite, else "!" +
++ * the task name in lower case (RiscJAR's applications have it), else "!" +
++ * -Driscos.sprite, else "!openjdk", else "application".
++ */
++final class RIconBar {
++    private static final String ON = System.getProperty("riscos.iconbar", "true");
++    private static volatile int own = -1;
++    private static final Map<Integer, RTrayIconPeer> trays = new ConcurrentHashMap<>();
++    private static volatile List<Runnable> menuActions = List.of();
++
++    private RIconBar() {}
++
++    /** On the Wimp thread, after Wimp_Initialise. */
++    static void start() {
++        if (!"false".equalsIgnoreCase(ON) && trays.isEmpty()) {
++            createOwn();
++        }
++    }
++
++    private static void createOwn() {
++        if (own != -1) {
++            return;
++        }
++        String s = sprite();
++        if (s != null) {
++            own = RWimp.iconBarCreate(s, null, 0, 0);
++        }
++        RToolkit.trace("icon bar: own icon " + own + " sprite " + s);
++    }
++
++    private static void deleteOwn() {
++        int i = own;
++        if (i != -1) {
++            own = -1;
++            RWimp.iconBarDelete(i);
++        }
++    }
++
++    private static String sprite() {
++        List<String> c = new ArrayList<>();
++        String p = System.getProperty("riscos.iconsprite");
++        if (p != null && !p.isEmpty()) {
++            c.add(p);
++        }
++        c.add("!" + RToolkit.taskName().toLowerCase(Locale.ROOT));
++        p = System.getProperty("riscos.sprite");
++        if (p != null && !p.isEmpty()) {
++            c.add(p.startsWith("!") ? p : "!" + p);
++        }
++        c.add("!openjdk");
++        c.add("application");
++        for (String n : c) {
++            n = n.length() > 12 ? n.substring(0, 12) : n;
++            if (RWimp.poolSprite(n)) {
++                return n;
++            }
++        }
++        return null;
++    }
++
++    // ---- TrayIcons (RTrayIconPeer) ----
++
++    static void addTray(int icon, RTrayIconPeer p) {
++        trays.put(icon, p);
++        deleteOwn();            // the program has an icon of its own now
++    }
++
++    static void removeTray(int icon) {
++        trays.remove(icon);
++        if (trays.isEmpty() && !"false".equalsIgnoreCase(ON) && RToolkit.taskHandle() != 0) {
++            createOwn();
++        }
++    }
++
++    // ---- Wimp events (the Wimp thread) ----
++
++    /** Mouse_Click: true if it was on one of our icon bar icons. */
++    static boolean click(int[] b) {
++        if (b[3] != -2) {
++            return false;
++        }
++        int icon = b[4], buttons = b[2];
++        RTrayIconPeer t = trays.get(icon);
++        if (t != null) {
++            if ((buttons & 2) != 0) {
++                t.showMenu(b[0]);
++            } else if ((buttons & 4) != 0) {
++                t.action();
++            }
++            return true;
++        }
++        if (icon == own) {
++            if ((buttons & 2) != 0) {
++                ownMenu(b[0]);
++            } else if ((buttons & 5) != 0) {
++                EventQueue.invokeLater(RIconBar::frontAll);
++            }
++            return true;
++        }
++        return false;
++    }
++
++    /** Select on the program's icon: its windows to the front; if none is
++        showing, the frames it hid (closed) shown again. */
++    private static void frontAll() {
++        boolean any = false;
++        Window top = null;
++        for (Window w : Window.getWindows()) {
++            if (w.isShowing()) {
++                w.toFront();
++                any = true;
++                top = w;
++            }
++        }
++        if (!any) {
++            for (Frame f : Frame.getFrames()) {
++                if (f.isDisplayable() && !f.isVisible()) {
++                    f.setVisible(true);
++                    top = f;
++                }
++            }
++        }
++        if (top != null) {
++            top.toFront();
++            top.requestFocus();
++        }
++    }
++
++    private static void ownMenu(int x) {
++        List<Runnable> acts = List.of(
++            () -> EventQueue.invokeLater(RIconBar::info),
++            RIconBar::quit);
++        show(RToolkit.taskName(), new String[] { "Info", "Quit" }, new int[] { 2, 0 }, acts, x);
++    }
++
++    private static void info() {
++        String name = RToolkit.taskName();
++        String cmd = System.getProperty("sun.java.command", "");
++        int sp = cmd.indexOf(' ');
++        String main = sp > 0 ? cmd.substring(0, sp) : cmd;
++        String text = name + "\n\nA Java application"
++            + (main.isEmpty() ? "" : "\n" + main)
++            + "\n\nOpenJDK " + System.getProperty("java.runtime.version", "")
++            + "\nfor RISC OS";
++        javax.swing.JOptionPane.showMessageDialog(null, text, "About " + name,
++            javax.swing.JOptionPane.INFORMATION_MESSAGE);
++    }
++
++    /** Quit from the icon bar: as Message_Quit, exits on a thread of its own. */
++    static void quit() {
++        Thread q = new Thread(() -> Runtime.getRuntime().exit(0), "RISC OS quit");
++        q.setDaemon(true);
++        q.start();
++    }
++
++    /** A Wimp menu over the icon bar at x (OS units); acts[i] runs when item i is chosen. */
++    static void show(String title, String[] items, int[] flags, List<Runnable> acts, int x) {
++        menuActions = acts;
++        RWimp.menu(title, items, flags, x - 64, 96 + 44 * items.length);
++    }
++
++    /** A TrayIcon's PopupMenu as a Wimp menu (submenus flattened, between lines). */
++    static void showPopup(String title, PopupMenu pm, int x) {
++        List<String> names = new ArrayList<>();
++        List<Integer> flags = new ArrayList<>();
++        List<Runnable> acts = new ArrayList<>();
++        addItems(pm, names, flags, acts);
++        if (names.isEmpty()) {
++            return;
++        }
++        int[] f = new int[flags.size()];
++        for (int i = 0; i < f.length; i++) {
++            f[i] = flags.get(i);
++        }
++        show(title, names.toArray(new String[0]), f, acts, x);
++    }
++
++    private static void addItems(Menu m, List<String> names, List<Integer> flags, List<Runnable> acts) {
++        for (int i = 0; i < m.getItemCount(); i++) {
++            MenuItem it = m.getItem(i);
++            if (it == null) {
++                continue;
++            }
++            if ("-".equals(it.getLabel())) {
++                line(flags);
++                continue;
++            }
++            if (it instanceof Menu sub) {
++                line(flags);
++                addItems(sub, names, flags, acts);
++                line(flags);
++                continue;
++            }
++            int f = it.isEnabled() ? 0 : 4;
++            if (it instanceof CheckboxMenuItem cb && cb.getState()) {
++                f |= 1;
++            }
++            names.add(it.getLabel() == null ? "" : it.getLabel());
++            flags.add(f);
++            acts.add(() -> choose(it));
++        }
++    }
++
++    private static void line(List<Integer> flags) {
++        if (!flags.isEmpty()) {
++            flags.set(flags.size() - 1, flags.get(flags.size() - 1) | 2);
++        }
++    }
++
++    private static void choose(MenuItem it) {
++        if (!it.isEnabled()) {
++            return;
++        }
++        EventQueue q = Toolkit.getDefaultToolkit().getSystemEventQueue();
++        if (it instanceof CheckboxMenuItem cb) {
++            EventQueue.invokeLater(() -> {
++                boolean s = !cb.getState();
++                cb.setState(s);
++                q.postEvent(new ItemEvent(cb, ItemEvent.ITEM_STATE_CHANGED, cb.getLabel(),
++                    s ? ItemEvent.SELECTED : ItemEvent.DESELECTED));
++            });
++        } else {
++            q.postEvent(new ActionEvent(it, ActionEvent.ACTION_PERFORMED, it.getActionCommand(),
++                System.currentTimeMillis(), 0));
++        }
++    }
++
++    /** Menu_Selection: the first level's choice. */
++    static void menuSelection(int[] b) {
++        List<Runnable> acts = menuActions;
++        int i = b[0];
++        if (i >= 0 && i < acts.size()) {
++            try {
++                acts.get(i).run();
++            } catch (Throwable t) {
++                t.printStackTrace();
++            }
++        }
++    }
++
++    /** Message_HelpRequest over one of our icon bar icons: the reply. */
++    static void help(int[] b) {
++        if (b[8] != -2) {
++            return;
++        }
++        String text;
++        RTrayIconPeer t = trays.get(b[9]);
++        if (t != null) {
++            text = t.tooltip();
++            if (text == null || text.isEmpty()) {
++                text = RToolkit.taskName();
++            }
++        } else if (b[9] == own) {
++            text = "This is " + RToolkit.taskName() + ", a Java application.|M"
++                + "Click SELECT to bring its windows to the front.|M"
++                + "Click MENU for its Info and Quit.";
++        } else {
++            return;
++        }
++        int[] r = new int[64];
++        r[3] = b[2];
++        r[4] = RMsg.HELP_REPLY;
++        RMsg.put(r, 20, text.length() > 230 ? text.substring(0, 230) : text);
++        RWimp.sendMessage(RWimp.MESSAGE, r, b[1], 0);
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java b/src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java
+index d7a6a6410..6ccc2b71e 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java
+@@ -32,7 +32,7 @@
+  */
+ final class RMsg {
+     static final int SAVE = 1, SAVE_ACK = 2, LOAD = 3, LOAD_ACK = 4, CLAIM_ENTITY = 0xF,
+-        DATA_REQUEST = 0x10, WINDOW_INFO = 0x400CC;
++        DATA_REQUEST = 0x10, HELP_REQUEST = 0x502, HELP_REPLY = 0x503, WINDOW_INFO = 0x400CC;
+     static final int TEXT = 0xFFF;
+     static final String SCRAP = "<Wimp$Scrap>";
+ 
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RSystemTrayPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RSystemTrayPeer.java
+new file mode 100644
+index 000000000..15937fada
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RSystemTrayPeer.java
+@@ -0,0 +1,38 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.awt.riscos;
++
++import java.awt.Dimension;
++import java.awt.peer.SystemTrayPeer;
++
++/** The system tray is the icon bar; its icons are 34 x 34 pixels (68 OS units, 90 dpi). */
++final class RSystemTrayPeer implements SystemTrayPeer {
++    static final int SIZE = 34;
++
++    @Override
++    public Dimension getTrayIconSize() {
++        return new Dimension(SIZE, SIZE);
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 1bb168bd0..3d76d854f 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -131,7 +131,9 @@ static void unregister(RWindowPeer p) {
+         windows.remove(p.handle);
+     }
+ 
+-    private static String taskName() {
++    /** The task's name: -Driscos.taskname, else the JAR's leaf name
++        without ".jar", else the main class's simple name. */
++    static String taskName() {
+         String n = System.getProperty("riscos.taskname");
+         if (n == null || n.isEmpty()) {
+             n = System.getProperty("sun.java.command", "Java");
+@@ -139,9 +141,16 @@ private static String taskName() {
+             if (sp > 0) {
+                 n = n.substring(0, sp);
+             }
+-            int dot = n.lastIndexOf('.');
+-            if (dot >= 0 && dot < n.length() - 1 && !n.endsWith(".jar")) {
+-                n = n.substring(dot + 1);
++            if (n.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
++                n = n.substring(Math.max(n.lastIndexOf('/'), n.lastIndexOf('.', n.length() - 5)) + 1, n.length() - 4);
++            } else {
++                int dot = n.lastIndexOf('.');
++                if (dot >= 0 && dot < n.length() - 1) {
++                    n = n.substring(dot + 1);
++                }
++            }
++            if (n.isEmpty()) {
++                n = "Java";
+             }
+         }
+         return n;
+@@ -163,6 +172,7 @@ static void wimpThreadRun() {
+         task = RWimp.init(taskName());
+         if (task != 0) {
+             screen = RWimp.screen();
++            RIconBar.start();
+         }
+         synchronized (startLock) {
+             started = true;
+@@ -347,7 +357,12 @@ private static void dispatch(int reason, int[] b) {
+                     followCursor(p, lastX, lastY);
+                 }
+             }
+-            case RWimp.MOUSE_CLICK -> mouseClick(b);
++            case RWimp.MOUSE_CLICK -> {
++                if (!RIconBar.click(b)) {
++                    mouseClick(b);
++                }
++            }
++            case RWimp.MENU_SELECTION -> RIconBar.menuSelection(b);
+             case RWimp.KEY -> {
+                 p = windows.get(b[0]);
+                 if (p != null && !p.isModalBlocked()) {
+@@ -397,6 +412,8 @@ private static void dispatch(int reason, int[] b) {
+                 } else if (!CLIPBOARD.handle(reason, b) && !RDrop.handle(reason, b)) {
+                     if (b[4] == RMsg.WINDOW_INFO) {
+                         windowInfo(b);
++                    } else if (b[4] == RMsg.HELP_REQUEST) {
++                        RIconBar.help(b);
+                     }
+                 }
+             }
+@@ -647,17 +664,20 @@ public FramePeer createLightweightFrame(LightweightFrame target) {
+ 
+     @Override
+     public TrayIconPeer createTrayIcon(TrayIcon target) throws AWTException {
+-        throw new AWTException("RISC OS: no system tray (yet)");
++        RTrayIconPeer p = new RTrayIconPeer(target);
++        targetCreatedPeer(target, p);
++        return p;
+     }
+ 
++    /** The system tray is the icon bar: each TrayIcon is an icon on it. */
+     @Override
+     public SystemTrayPeer createSystemTray(SystemTray target) {
+-        return null;
++        return new RSystemTrayPeer();
+     }
+ 
+     @Override
+     public boolean isTraySupported() {
+-        return false;
++        return task != 0;
+     }
+ 
+     @Override
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RTrayIconPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RTrayIconPeer.java
+new file mode 100644
+index 000000000..b853e38a9
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RTrayIconPeer.java
+@@ -0,0 +1,135 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.awt.riscos;
++
++import java.awt.AWTException;
++import java.awt.Graphics2D;
++import java.awt.Image;
++import java.awt.RenderingHints;
++import java.awt.Toolkit;
++import java.awt.TrayIcon;
++import java.awt.event.ActionEvent;
++import java.awt.image.BufferedImage;
++import java.awt.peer.TrayIconPeer;
++
++/**
++ * A java.awt.TrayIcon as an icon on the icon bar (RIconBar): its image as
++ * a sprite of its own (34 x 34), Select its action, Menu its PopupMenu as a
++ * Wimp menu, and its tooltip as interactive help. The Wimp has no
++ * notification balloons: displayMessage goes to standard error.
++ */
++final class RTrayIconPeer implements TrayIconPeer {
++    private final TrayIcon target;
++    private volatile int icon = -1;
++    private volatile String tooltip;
++
++    RTrayIconPeer(TrayIcon target) throws AWTException {
++        this.target = target;
++        this.tooltip = target.getToolTip();
++        int[] px = pixels();
++        int s = RSystemTrayPeer.SIZE;
++        icon = RWimp.iconBarCreate(null, px, s, s);
++        if (icon == -1) {
++            throw new AWTException("RISC OS: the icon bar icon couldn't be made");
++        }
++        RIconBar.addTray(icon, this);
++        RToolkit.trace("TrayIcon: icon " + icon);
++    }
++
++    /** The image scaled to fit 34 x 34 (kept in proportion, centred), ARGB. */
++    private int[] pixels() {
++        int s = RSystemTrayPeer.SIZE;
++        BufferedImage bi = new BufferedImage(s, s, BufferedImage.TYPE_INT_ARGB);
++        Image im = target.getImage();
++        if (im != null) {
++            im = new javax.swing.ImageIcon(im).getImage();     // waits for it to load
++            int w = im.getWidth(null), h = im.getHeight(null);
++            if (w > 0 && h > 0) {
++                double k = target.isImageAutoSize() || w > s || h > s
++                    ? Math.min((double) s / w, (double) s / h) : 1.0;
++                int dw = Math.max(1, (int) Math.round(w * k)), dh = Math.max(1, (int) Math.round(h * k));
++                Graphics2D g = bi.createGraphics();
++                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
++                g.drawImage(im, (s - dw) / 2, (s - dh) / 2, dw, dh, null);
++                g.dispose();
++            }
++        }
++        return bi.getRGB(0, 0, s, s, null, 0, s);
++    }
++
++    String tooltip() {
++        return tooltip;
++    }
++
++    /** Select: the TrayIcon's ActionEvent. */
++    void action() {
++        Toolkit.getDefaultToolkit().getSystemEventQueue().postEvent(
++            new ActionEvent(target, ActionEvent.ACTION_PERFORMED, target.getActionCommand(),
++                System.currentTimeMillis(), 0));
++    }
++
++    /** Menu: the PopupMenu, at x (OS units) over the icon bar. */
++    void showMenu(int x) {
++        if (target.getPopupMenu() != null) {
++            String t = tooltip;
++            RIconBar.showPopup(t == null || t.isEmpty() ? RToolkit.taskName() : t, target.getPopupMenu(), x);
++        }
++    }
++
++    @Override
++    public void dispose() {
++        int i = icon;
++        if (i != -1) {
++            icon = -1;
++            RIconBar.removeTray(i);
++            RWimp.iconBarDelete(i);
++        }
++    }
++
++    @Override
++    public void setToolTip(String tooltip) {
++        this.tooltip = tooltip;
++    }
++
++    @Override
++    public void updateImage() {
++        int i = icon;
++        if (i != -1) {
++            int s = RSystemTrayPeer.SIZE;
++            RWimp.iconBarSetImage(i, pixels(), s, s);
++        }
++    }
++
++    @Override
++    public void displayMessage(String caption, String text, String messageType) {
++        System.err.println(RToolkit.taskName() + ": " + (caption != null ? caption + ": " : "") + (text != null ? text : ""));
++    }
++
++    @Override
++    public void showPopupMenu(int x, int y) {
++        int[] p = RWimp.pointer();
++        showMenu(p != null ? p[0] << 1 : x << 1);
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+index 6a0b022ad..494ef1a77 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+@@ -34,7 +34,7 @@ final class RWimp {
+     static final int NULL_REASON = 0, REDRAW = 1, OPEN = 2, CLOSE = 3,
+         POINTER_LEAVING = 4, POINTER_ENTERING = 5, MOUSE_CLICK = 6, KEY = 8,
+         SCROLL = 10, LOSE_CARET = 11, GAIN_CARET = 12,
+-        MESSAGE = 17, MESSAGE_RECORDED = 18, MESSAGE_ACK = 19;
++        MENU_SELECTION = 9, MESSAGE = 17, MESSAGE_RECORDED = 18, MESSAGE_ACK = 19;
+     static final int F_TITLE = 1, F_CLOSE = 2, F_BACK = 4, F_RESIZE = 8;
+ 
+     private static final boolean loaded;
+@@ -96,6 +96,14 @@ static boolean desktopAvailable() {
+     static native String unixPath(String name);
+     /** The pointer: 0 normal, 1 text, 2 hand, 3-6 resize, 7 cross, 8 move (riscos_pointer.c). */
+     static native void pointerShape(int shape);
++    /** The sprite is in the Wimp's pool (riscos_iconbar.c). */
++    static native boolean poolSprite(String name);
++    /** An icon bar icon: a pool sprite, or with argb (w x h) a sprite of its own; the icon, or -1. */
++    static native int iconBarCreate(String poolSprite, int[] argb, int w, int h);
++    static native void iconBarSetImage(int icon, int[] argb, int w, int h);
++    static native void iconBarDelete(int icon);
++    /** A Wimp menu; flags per item: 1 ticked, 2 a line after, 4 greyed. x, y: its top left, OS units. */
++    static native void menu(String title, String[] items, int[] flags, int x, int y);
+     static native int keyModifiers();
+     static native void beep();
+     static native boolean startThread(Class<?> toolkit);
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c b/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
+new file mode 100644
+index 000000000..c8e617c0a
+--- /dev/null
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
+@@ -0,0 +1,349 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ */
++
++/*
++ * riscos_iconbar.c - icon bar icons and Wimp menus for the RISC OS toolkit
++ * (sun.awt.riscos.RIconBar: each Java program's own icon, and
++ * java.awt.SystemTray / TrayIcon):
++ *
++ *   RWimp.poolSprite(name)          the sprite is in the Wimp's pool
++ *   RWimp.iconBarCreate(name, argb, w, h)  an icon on the right of the icon
++ *                                   bar: the pool sprite name, or with argb
++ *                                   (w x h, 0xAARRGGBB) a sprite of its own
++ *                                   (32 bpp, 90 dpi, 1 bpp mask at alpha 128);
++ *                                   the icon handle, or -1
++ *   RWimp.iconBarSetImage(icon, argb, w, h)  new pixels, same size
++ *   RWimp.iconBarDelete(icon)
++ *   RWimp.menu(title, items, flags, x, y)  Wimp_CreateMenu with one level of
++ *                                   items (flags: 1 ticked, 2 a line after,
++ *                                   4 greyed), top left at x, y (OS units);
++ *                                   the choice comes as Menu_Selection (9)
++ */
++
++#include <jni.h>
++#include <stdio.h>
++#include <string.h>
++#include <stdlib.h>
++#include <kernel.h>
++
++#define Wimp_CreateIcon    0x400C2
++#define Wimp_DeleteIcon    0x400C4
++#define Wimp_SetIconState  0x400CD
++#define Wimp_CreateMenu    0x400D4
++#define Wimp_SpriteOp      0x400E9
++#define OS_ReadModeVariable 0x35
++
++#define MAX_ICONS 8
++#define SPRITE_MODE 0x301680B5        /* 32 bpp, 90 x 90 dpi */
++
++typedef struct {
++  int icon;                           /* -1: free */
++  char name[16];                      /* the sprite's name (indirected icon data) */
++  int *area;                          /* our sprite area, or NULL (the pool) */
++  int w, h;
++} Bar;
++
++static Bar bars[MAX_ICONS];
++static int bars_ready;
++
++static void bars_init(void)
++{
++  int i;
++  if (bars_ready)
++    return;
++  for (i = 0; i < MAX_ICONS; i++)
++    bars[i].icon = -1;
++  bars_ready = 1;
++}
++
++static Bar *bar_for(int icon)
++{
++  int i;
++  for (i = 0; i < MAX_ICONS; i++)
++    if (bars[i].icon == icon && icon != -1)
++      return &bars[i];
++  return NULL;
++}
++
++/* A sprite area holding one 32 bpp sprite with a 1 bpp mask. */
++static int *new_area(const char *name, int w, int h)
++{
++  int mwords = (w + 31) / 32;
++  int img = w * h * 4, msk = mwords * 4 * h;
++  int size = 16 + 44 + img + msk;
++  int *a = calloc(1, size);
++  int *s;
++  if (a == NULL)
++    return NULL;
++  a[0] = size;
++  a[1] = 1;
++  a[2] = 16;
++  a[3] = size;
++  s = a + 4;
++  s[0] = 44 + img + msk;
++  strncpy((char *)(s + 1), name, 12);
++  s[4] = w - 1;
++  s[5] = h - 1;
++  s[6] = 0;
++  s[7] = 31;
++  s[8] = 44;
++  s[9] = 44 + img;
++  s[10] = SPRITE_MODE;
++  return a;
++}
++
++static void fill_area(int *a, const jint *argb, int w, int h)
++{
++  int *s = a + 4;
++  unsigned int *img = (unsigned int *)((char *)s + 44);
++  unsigned char *msk = (unsigned char *)s + s[9];
++  int mbytes = ((w + 31) / 32) * 4;
++  int x, y;
++  memset(msk, 0, mbytes * h);
++  for (y = 0; y < h; y++)
++    for (x = 0; x < w; x++)
++      {
++        unsigned int p = (unsigned int)argb[y * w + x];
++        img[y * w + x] = ((p & 0xFF) << 16) | (p & 0xFF00) | ((p >> 16) & 0xFF);
++        if ((p >> 24) >= 128)
++          msk[y * mbytes + (x >> 3)] |= 1 << (x & 7);
++      }
++}
++
++/* A pool sprite's size in OS units, or 0 if it isn't there. */
++static int pool_size(const char *name, int *wos, int *hos)
++{
++  _kernel_swi_regs r, m;
++  int xe = 1, ye = 1;
++  r.r[0] = 40;
++  r.r[2] = (int)name;
++  if (_kernel_swi(Wimp_SpriteOp, &r, &r) != NULL)
++    return 0;
++  m.r[0] = r.r[6];
++  m.r[1] = 4;
++  if (_kernel_swi(OS_ReadModeVariable, &m, &m) == NULL)
++    xe = m.r[2];
++  m.r[0] = r.r[6];
++  m.r[1] = 5;
++  if (_kernel_swi(OS_ReadModeVariable, &m, &m) == NULL)
++    ye = m.r[2];
++  *wos = r.r[3] << xe;
++  *hos = r.r[4] << ye;
++  return 1;
++}
++
++JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_poolSprite(JNIEnv *env, jclass cls, jstring jname)
++{
++  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++  int w, h, ok = 0;
++  if (name != NULL)
++    {
++      ok = pool_size(name, &w, &h);
++      (*env)->ReleaseStringUTFChars(env, jname, name);
++    }
++  return ok ? JNI_TRUE : JNI_FALSE;
++}
++
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_iconBarCreate(JNIEnv *env, jclass cls, jstring jname,
++                                                              jintArray jargb, jint w, jint h)
++{
++  static int serial;
++  Bar *b = NULL;
++  int i, block[9], wos = 68, hos = 68;
++  _kernel_swi_regs r;
++
++  bars_init();
++  for (i = 0; i < MAX_ICONS; i++)
++    if (bars[i].icon == -1)
++      {
++        b = &bars[i];
++        break;
++      }
++  if (b == NULL)
++    return -1;
++  b->area = NULL;
++  if (jargb != NULL)
++    {
++      jint *px;
++      if (w <= 0 || h <= 0 || w > 256 || h > 256 || (*env)->GetArrayLength(env, jargb) < w * h)
++        return -1;
++      snprintf(b->name, sizeof b->name, "jtray%d", serial++ % 1000);
++      b->area = new_area(b->name, w, h);
++      if (b->area == NULL)
++        return -1;
++      px = (*env)->GetIntArrayElements(env, jargb, NULL);
++      if (px == NULL)
++        {
++          free(b->area);
++          b->area = NULL;
++          return -1;
++        }
++      fill_area(b->area, px, w, h);
++      (*env)->ReleaseIntArrayElements(env, jargb, px, JNI_ABORT);
++      wos = w * 2;                    /* 90 dpi: 2 OS units a pixel */
++      hos = h * 2;
++    }
++  else
++    {
++      const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++      int ok = 0;
++      if (name != NULL)
++        {
++          snprintf(b->name, sizeof b->name, "%s", name);
++          (*env)->ReleaseStringUTFChars(env, jname, name);
++          ok = pool_size(b->name, &wos, &hos);
++        }
++      if (!ok)
++        return -1;
++    }
++  b->w = w;
++  b->h = h;
++  block[0] = -1;                      /* the icon bar, right hand side */
++  block[1] = 0;
++  block[2] = 0;
++  block[3] = wos < 68 ? 68 : wos;
++  block[4] = hos < 68 ? 68 : hos;
++  /* sprite, h and v centred, indirected, button type 3 (click) */
++  block[5] = 0x2 | 0x8 | 0x10 | 0x100 | (3 << 12);
++  block[6] = (int)b->name;
++  block[7] = b->area != NULL ? (int)b->area : 1;
++  block[8] = strlen(b->name) + 1;
++  r.r[0] = 0;
++  r.r[1] = (int)block;
++  if (_kernel_swi(Wimp_CreateIcon, &r, &r) != NULL)
++    {
++      free(b->area);
++      b->area = NULL;
++      return -1;
++    }
++  b->icon = r.r[0];
++  return b->icon;
++}
++
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_iconBarSetImage(JNIEnv *env, jclass cls, jint icon,
++                                                                jintArray jargb, jint w, jint h)
++{
++  Bar *b = bar_for(icon);
++  jint *px;
++  int block[4];
++  _kernel_swi_regs r;
++  if (b == NULL || b->area == NULL || w != b->w || h != b->h || (*env)->GetArrayLength(env, jargb) < w * h)
++    return;
++  px = (*env)->GetIntArrayElements(env, jargb, NULL);
++  if (px == NULL)
++    return;
++  fill_area(b->area, px, w, h);
++  (*env)->ReleaseIntArrayElements(env, jargb, px, JNI_ABORT);
++  block[0] = -2;
++  block[1] = icon;
++  block[2] = 0;
++  block[3] = 0;
++  r.r[1] = (int)block;
++  _kernel_swi(Wimp_SetIconState, &r, &r);    /* redraws it */
++}
++
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_iconBarDelete(JNIEnv *env, jclass cls, jint icon)
++{
++  Bar *b = bar_for(icon);
++  int block[2];
++  _kernel_swi_regs r;
++  if (b == NULL)
++    return;
++  block[0] = -2;
++  block[1] = icon;
++  r.r[1] = (int)block;
++  _kernel_swi(Wimp_DeleteIcon, &r, &r);
++  free(b->area);
++  b->area = NULL;
++  b->icon = -1;
++}
++
++/* The open menu: it must stay in memory while the Wimp shows it. */
++static int *menu_block;
++static char *menu_text;
++
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_menu(JNIEnv *env, jclass cls, jstring jtitle,
++                                                     jobjectArray jitems, jintArray jflags, jint x, jint y)
++{
++  int n = (*env)->GetArrayLength(env, jitems), i, width = 0;
++  size_t textsize = 0, at = 0;
++  jint *fl;
++  int *m;
++  const char *t;
++  _kernel_swi_regs r;
++
++  if (n <= 0 || n > 64 || (*env)->GetArrayLength(env, jflags) < n)
++    return;
++  for (i = 0; i < n; i++)
++    {
++      jstring s = (*env)->GetObjectArrayElement(env, jitems, i);
++      textsize += (s != NULL ? (*env)->GetStringUTFLength(env, s) : 0) + 1;
++      (*env)->DeleteLocalRef(env, s);
++    }
++  free(menu_block);
++  free(menu_text);
++  menu_block = calloc(1, 28 + 24 * n);
++  menu_text = calloc(1, textsize + 1);
++  if (menu_block == NULL || menu_text == NULL)
++    return;
++  m = menu_block;
++  t = (*env)->GetStringUTFChars(env, jtitle, NULL);
++  strncpy((char *)m, t != NULL ? t : "Java", 12);    /* 12 bytes, unterminated if full */
++  if (t != NULL)
++    {
++      width = strlen(t) > 12 ? 12 : strlen(t);
++      (*env)->ReleaseStringUTFChars(env, jtitle, t);
++    }
++  ((unsigned char *)m)[12] = 7;       /* title foreground, background */
++  ((unsigned char *)m)[13] = 2;
++  ((unsigned char *)m)[14] = 7;       /* work area foreground, background */
++  ((unsigned char *)m)[15] = 0;
++  m[5] = 44;                          /* item height */
++  m[6] = 0;                           /* gap */
++  fl = (*env)->GetIntArrayElements(env, jflags, NULL);
++  for (i = 0; i < n; i++)
++    {
++      int *it = m + 7 + 6 * i;
++      jstring s = (*env)->GetObjectArrayElement(env, jitems, i);
++      const char *c = s != NULL ? (*env)->GetStringUTFChars(env, s, NULL) : NULL;
++      size_t len = c != NULL ? strlen(c) : 0;
++      int f = fl != NULL ? fl[i] : 0;
++      if (c != NULL)
++        memcpy(menu_text + at, c, len);
++      menu_text[at + len] = 0;
++      if ((int)len > width)
++        width = len;
++      it[0] = ((f & 1) ? 1 : 0) | ((f & 2) ? 2 : 0) | (i == n - 1 ? 0x80 : 0);
++      it[1] = -1;                     /* no submenu */
++      /* text, filled, indirected, colours 7 on 0; greyed (bit 22) */
++      it[2] = 0x1 | 0x20 | 0x100 | (7 << 24) | ((f & 4) ? (1 << 22) : 0);
++      it[3] = (int)(menu_text + at);
++      it[4] = -1;
++      it[5] = len + 1;
++      at += len + 1;
++      if (c != NULL)
++        (*env)->ReleaseStringUTFChars(env, s, c);
++      (*env)->DeleteLocalRef(env, s);
++    }
++  if (fl != NULL)
++    (*env)->ReleaseIntArrayElements(env, jflags, fl, JNI_ABORT);
++  m[4] = (width + 2) * 16;            /* width in OS units (16 a character) */
++  r.r[1] = (int)m;
++  r.r[2] = x;
++  r.r[3] = y;
++  _kernel_swi(Wimp_CreateMenu, &r, &r);
++}
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index ae81f4e6d..ba21d6cae 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -319,8 +319,8 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_init(JNIEnv *env, jclass cls, j
+   /* Message_Quit (always), and: DataSave 1, DataSaveAck 2, DataLoad 3,
+      DataLoadAck 4 (drops, clipboard transfers), ClaimEntity &F, DataRequest
+      &10 (the clipboard), WindowInfo &400CC (iconised windows' sprite and
+-     title). The list ends with 0. */
+-  static int messages[] = { 1, 2, 3, 4, 0xF, 0x10, 0x400CC, 0 };
++     title), HelpRequest &502 (icon bar icons' tooltips). The list ends with 0. */
++  static int messages[] = { 1, 2, 3, 4, 0xF, 0x10, 0x502, 0x400CC, 0 };
+   _kernel_swi_regs r;
+   const char *s;
+   if (task != 0)
+-- 
+2.43.0
+
