@@ -3,10 +3,9 @@ OpenJDK for RISC OS
 
 OpenJDK 25 (25.0.5), the Java platform, for RISC OS 5 on ARMv7 and later
 (Raspberry Pi 2 to 4 and similar). HotSpot with the C1 compiler, the Serial
-garbage collector, and 25 modules: java.base, java.desktop (without
-windows, for now), java.net.http, java.sql, java.xml, java.logging,
+garbage collector, and 25 modules: java.base, java.desktop, java.net.http, java.sql, java.xml, java.logging,
 java.management, java.rmi, java.prefs, java.scripting, javac
-(jdk.compiler) and more.
+(jdk.compiler) and more, with AWT and Swing windows on the desktop.
 
 Needs
 -----
@@ -32,6 +31,24 @@ OS file names: put those programs in a jar.
 The Java heap is in a dynamic area: set its size with -Xmx (for example
 -Xmx128m), not with the WimpSlot.
 
+Windows (AWT and Swing)
+-----------------------
+Java programs with windows (AWT and Swing) run as Wimp tasks: start them
+from an Obey file, not in a TaskWindow, for example
+
+  WimpSlot -min 4000K -max 4000K
+  <OpenJDK$Dir>.bin.java -jar /ADFS::HardDisc4/$/MyJava/app.jar
+
+Each Java window is a Wimp window (Swing draws everything inside it); the
+Menu button is the popup menu button. -Driscos.taskname=Name names the
+task in the Task Manager.
+
+After updating
+--------------
+SOManager keeps shared libraries for 30 minutes after a program ends
+(*SOMStatus lists them), so a program run again within 30 minutes of an
+update still uses the old ones: wait, or restart the computer.
+
 Raspberry Pi 4: more cores
 --------------------------
 With the MWC module loaded,
@@ -56,7 +73,7 @@ Debugging
 
 Not yet
 -------
-No AWT or Swing windows (planned), no IPv6, no MIDI input or audio capture.
+Not yet: the clipboard, drag and drop, the pointer shape. No IPv6, no MIDI input or audio capture.
 
 Licence
 -------
