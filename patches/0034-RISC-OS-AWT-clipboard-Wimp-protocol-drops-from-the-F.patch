@@ -1,0 +1,1276 @@
+From 87d64721c090ad12681a91851fdef70aa5f3bcb1 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 21:21:31 +0000
+Subject: [PATCH] RISC OS AWT: clipboard (Wimp protocol), drops from the Filer
+ and other programs, pointer shapes, iconised windows' sprite and name, Wimp
+ messages and files natives
+
+---
+ .../classes/sun/awt/riscos/RClipboard.java    | 227 ++++++++++++++++
+ .../classes/sun/awt/riscos/RDialogPeer.java   |   1 +
+ .../unix/classes/sun/awt/riscos/RDrop.java    | 217 ++++++++++++++++
+ .../classes/sun/awt/riscos/RFramePeer.java    |   1 +
+ .../sun/awt/riscos/RISCOSLookAndFeel.java     |   1 +
+ .../unix/classes/sun/awt/riscos/RMsg.java     |  67 +++++
+ .../classes/sun/awt/riscos/RScrollBarUI.java  |   1 +
+ .../unix/classes/sun/awt/riscos/RToolkit.java | 121 ++++++++-
+ .../unix/classes/sun/awt/riscos/RWimp.java    |  14 +-
+ .../classes/sun/awt/riscos/RWindowPeer.java   |  12 +-
+ .../native/libriscoswimp/riscos_pointer.c     | 243 ++++++++++++++++++
+ .../unix/native/libriscoswimp/riscos_wimp.c   |   6 +-
+ .../unix/native/libriscoswimp/riscos_xfer.c   | 143 +++++++++++
+ 13 files changed, 1048 insertions(+), 6 deletions(-)
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java
+ create mode 100644 src/java.desktop/unix/native/libriscoswimp/riscos_pointer.c
+ create mode 100644 src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java b/src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java
+new file mode 100644
+index 000000000..11f41db7c
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java
+@@ -0,0 +1,227 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.EventQueue;
++import java.awt.datatransfer.Clipboard;
++import java.awt.datatransfer.ClipboardOwner;
++import java.awt.datatransfer.DataFlavor;
++import java.awt.datatransfer.StringSelection;
++import java.awt.datatransfer.Transferable;
++import java.nio.charset.StandardCharsets;
++import java.util.concurrent.CompletableFuture;
++import java.util.concurrent.TimeUnit;
++
++/**
++ * The system clipboard on the Wimp (the RISC OS clipboard protocol, text):
++ * - copying: Message_ClaimEntity (flags 4) says we hold the clipboard; when
++ *   another task asks (Message_DataRequest, flags 4) we offer it with
++ *   Message_DataSave, write the file the receiver names in its DataSaveAck
++ *   (usually <Wimp$Scrap>) and send Message_DataLoad;
++ * - pasting from another task: Message_DataRequest (flags 4, text &FFF),
++ *   recorded, to everyone; the holder answers with DataSave, we reply
++ *   DataSaveAck naming <Wimp$Scrap>, it saves and sends DataLoad, we read and
++ *   delete the scrap file and acknowledge. A bounced request: nobody holds it.
++ * Another task's ClaimEntity (flags 4) takes the clipboard from us.
++ * The Wimp side runs on the Wimp thread (handle); getContents waits for it.
++ */
++final class RClipboard extends Clipboard {
++    private volatile boolean owned;
++    private volatile int requestRef, ackRef, saveRef;
++    private volatile CompletableFuture<String> pending;
++    private byte[] saveData;
++
++    RClipboard() {
++        super("System");
++    }
++
++    @Override
++    public synchronized void setContents(Transferable t, ClipboardOwner o) {
++        super.setContents(t, o);
++        owned = true;
++        int[] m = RMsg.block();
++        m[0] = 24;
++        m[4] = RMsg.CLAIM_ENTITY;
++        m[5] = 4;                                   // the clipboard
++        RWimp.sendMessage(RWimp.MESSAGE, m, 0, 0);  // to every task
++        RToolkit.trace("clipboard: claimed");
++    }
++
++    @Override
++    public synchronized Transferable getContents(Object requestor) {
++        if (owned) {
++            return super.getContents(requestor);
++        }
++        String s = fetch();
++        return s == null ? null : new StringSelection(s);
++    }
++
++    /** Ask the task holding the clipboard for its text (null: nobody, or no answer). */
++    private String fetch() {
++        int win = RToolkit.anyWindowHandle();
++        if (win == 0) {
++            return null;
++        }
++        CompletableFuture<String> f = new CompletableFuture<>();
++        pending = f;
++        int[] m = RMsg.block();
++        m[0] = 48;
++        m[4] = RMsg.DATA_REQUEST;
++        m[5] = win;
++        m[6] = -1;
++        m[9] = 4;                                   // the clipboard
++        m[10] = RMsg.TEXT;
++        m[11] = -1;
++        RWimp.sendMessage(RWimp.MESSAGE_RECORDED, m, 0, 0);
++        requestRef = m[2];
++        try {
++            String s = f.get(2000, TimeUnit.MILLISECONDS);
++            RToolkit.trace("clipboard: fetched " + (s == null ? "nothing" : s.length() + " characters"));
++            return s;
++        } catch (Exception e) {
++            RToolkit.trace("clipboard: no answer");
++            return null;
++        } finally {
++            pending = null;
++            requestRef = 0;
++        }
++    }
++
++    private static String text(Transferable t) {
++        try {
++            if (t != null && t.isDataFlavorSupported(DataFlavor.stringFlavor)) {
++                return (String) t.getTransferData(DataFlavor.stringFlavor);
++            }
++        } catch (Exception e) {
++            // nothing to give
++        }
++        return null;
++    }
++
++    /** A Wimp message (reason 17, 18, or 19 for a bounce), on the Wimp thread; true if it was ours. */
++    boolean handle(int reason, int[] b) {
++        int action = b[4];
++        if (reason == 19) {
++            if (b[2] == requestRef && requestRef != 0) {
++                CompletableFuture<String> f = pending;
++                if (f != null) {
++                    f.complete(null);             // nobody holds the clipboard
++                }
++                return true;
++            }
++            return false;
++        }
++        boolean fromUs = b[1] == RToolkit.taskHandle();
++        switch (action) {
++            case RMsg.CLAIM_ENTITY -> {
++                if (!fromUs && (b[5] & 4) != 0 && owned) {
++                    owned = false;
++                    final ClipboardOwner o = owner;
++                    final Transferable old = contents;
++                    owner = null;
++                    contents = null;
++                    RToolkit.trace("clipboard: taken by task " + Integer.toHexString(b[1]));
++                    if (o != null) {
++                        EventQueue.invokeLater(() -> o.lostOwnership(this, old));
++                    }
++                }
++                return !fromUs && (b[5] & 4) != 0;
++            }
++            case RMsg.DATA_REQUEST -> {
++                if (fromUs || (b[9] & 4) == 0 || !owned) {
++                    return false;
++                }
++                String s = text(contents);
++                if (s == null) {
++                    return true;
++                }
++                saveData = s.getBytes(StandardCharsets.ISO_8859_1);
++                int[] r = RMsg.block();
++                r[3] = b[2];
++                r[4] = RMsg.SAVE;
++                r[5] = b[5];
++                r[6] = b[6];
++                r[7] = b[7];
++                r[8] = b[8];
++                r[9] = saveData.length;
++                r[10] = RMsg.TEXT;
++                RMsg.put(r, 44, "Clipboard");
++                RWimp.sendMessage(RWimp.MESSAGE_RECORDED, r, b[1], 0);
++                saveRef = r[2];
++                RToolkit.trace("clipboard: offered " + saveData.length + " bytes to task " + Integer.toHexString(b[1]));
++                return true;
++            }
++            case RMsg.SAVE_ACK -> {
++                if (b[3] != saveRef || saveRef == 0) {
++                    return false;
++                }
++                saveRef = 0;
++                String path = RMsg.str(b, 44);
++                if (RWimp.saveFile(path, saveData, RMsg.TEXT)) {
++                    int[] r = b.clone();
++                    r[3] = b[2];
++                    r[4] = RMsg.LOAD;
++                    RWimp.sendMessage(RWimp.MESSAGE_RECORDED, r, b[1], 0);
++                }
++                return true;
++            }
++            case RMsg.SAVE -> {
++                if (b[3] != requestRef || requestRef == 0) {
++                    return false;
++                }
++                int[] r = b.clone();
++                r[3] = b[2];
++                r[4] = RMsg.SAVE_ACK;
++                r[9] = -1;                          // not a safe place: a scrap file
++                RMsg.put(r, 44, RMsg.SCRAP);
++                RWimp.sendMessage(RWimp.MESSAGE, r, b[1], 0);
++                ackRef = r[2];
++                return true;
++            }
++            case RMsg.LOAD -> {
++                if (b[3] != ackRef || ackRef == 0) {
++                    return false;
++                }
++                ackRef = 0;
++                String path = RMsg.str(b, 44);
++                byte[] data = RWimp.loadFile(path);
++                RWimp.deleteFile(path);
++                int[] r = b.clone();
++                r[3] = b[2];
++                r[4] = RMsg.LOAD_ACK;
++                RWimp.sendMessage(RWimp.MESSAGE, r, b[1], 0);
++                CompletableFuture<String> f = pending;
++                if (f != null) {
++                    f.complete(data == null ? null : new String(data, StandardCharsets.ISO_8859_1));
++                }
++                return true;
++            }
++            default -> {
++                return false;
++            }
++        }
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
+index f18c09911..f4e7e96fb 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
+@@ -38,6 +38,7 @@ final class RDialogPeer extends RWindowPeer implements DialogPeer {
+ 
+     @Override
+     public void setTitle(String title) {
++        this.title = title;
+         RWimp.setTitle(handle, title);
+     }
+ 
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java b/src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java
+new file mode 100644
+index 000000000..70068b95b
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java
+@@ -0,0 +1,217 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.Component;
++import java.awt.EventQueue;
++import java.awt.Point;
++import java.awt.datatransfer.DataFlavor;
++import java.awt.datatransfer.Transferable;
++import java.awt.datatransfer.UnsupportedFlavorException;
++import java.awt.dnd.DnDConstants;
++import java.awt.dnd.DropTarget;
++import java.awt.dnd.DropTargetContext;
++import java.awt.dnd.DropTargetDragEvent;
++import java.awt.dnd.DropTargetDropEvent;
++import java.awt.dnd.DropTargetEvent;
++import java.awt.dnd.peer.DropTargetContextPeer;
++import java.io.File;
++import java.nio.charset.StandardCharsets;
++import java.util.List;
++import javax.swing.SwingUtilities;
++import sun.awt.AWTAccessor;
++
++/**
++ * Drops onto Java windows:
++ * - a file from the Filer (Message_DataLoad): a java.io.File list, and its
++ *   path as text;
++ * - data dragged from another program (Message_DataSave): we reply
++ *   DataSaveAck naming <Wimp$Scrap>, it saves and sends DataLoad, and a text
++ *   file's contents are dropped as text.
++ * It goes to the AWT DropTarget of the component under the pointer (Swing's
++ * TransferHandler installs one on text components and others), through our
++ * own DropTargetContextPeer: dragEnter, then drop.
++ */
++final class RDrop {
++    private RDrop() {}
++
++    private static volatile int ackRef;
++    private static volatile int ackWindow, ackX, ackY;
++
++    /** A Wimp message on the Wimp thread; true if it was a drop onto one of our windows. */
++    static boolean handle(int reason, int[] b) {
++        if (reason != RWimp.MESSAGE && reason != RWimp.MESSAGE_RECORDED) {
++            return false;
++        }
++        int action = b[4];
++        if (action == RMsg.SAVE && b[3] == 0) {
++            RWindowPeer p = RToolkit.peerFor(b[5]);
++            if (p == null) {
++                return false;
++            }
++            int[] r = b.clone();
++            r[3] = b[2];
++            r[4] = RMsg.SAVE_ACK;
++            r[9] = -1;
++            RMsg.put(r, 44, RMsg.SCRAP);
++            RWimp.sendMessage(RWimp.MESSAGE, r, b[1], 0);
++            ackRef = r[2];
++            ackWindow = b[5];
++            ackX = b[7];
++            ackY = b[8];
++            return true;
++        }
++        if (action == RMsg.LOAD && (b[3] == 0 || (b[3] == ackRef && ackRef != 0))) {
++            boolean scrap = b[3] != 0;
++            int win = scrap ? ackWindow : b[5];
++            RWindowPeer p = RToolkit.peerFor(win);
++            if (p == null) {
++                return false;
++            }
++            String path = RMsg.str(b, 44);
++            int type = b[10];
++            int x = RToolkit.screenX(scrap ? ackX : b[7]) - p.x;
++            int y = RToolkit.screenY(scrap ? ackY : b[8]) - p.y;
++            ackRef = 0;
++            Transferable t;
++            if (scrap) {
++                byte[] data = RWimp.loadFile(path);
++                RWimp.deleteFile(path);
++                t = data == null || type != RMsg.TEXT ? null
++                    : new Text(new String(data, StandardCharsets.ISO_8859_1));
++            } else {
++                String unix = RWimp.unixPath(path);
++                t = new Files(new File(unix != null ? unix : path), path);
++            }
++            int[] r = b.clone();
++            r[3] = b[2];
++            r[4] = RMsg.LOAD_ACK;
++            RWimp.sendMessage(RWimp.MESSAGE, r, b[1], 0);
++            RToolkit.trace("drop " + (scrap ? "data" : "file " + path) + " at " + x + "," + y);
++            if (t != null) {
++                final Transferable ft = t;
++                EventQueue.invokeLater(() -> deliver(p, x, y, ft));
++            }
++            return true;
++        }
++        return false;
++    }
++
++    /** On the EDT: to the drop target under (x, y) in the window. */
++    private static void deliver(RWindowPeer p, int x, int y, Transferable t) {
++        Component c = SwingUtilities.getDeepestComponentAt(p.target, x, y);
++        while (c != null && (c.getDropTarget() == null || !c.getDropTarget().isActive())) {
++            c = c.getParent();
++        }
++        if (c == null) {
++            RToolkit.trace("drop: no drop target there");
++            return;
++        }
++        DropTarget dt = c.getDropTarget();
++        DropTargetContext ctx = dt.getDropTargetContext();
++        Peer peer = new Peer(dt, t);
++        AWTAccessor.DropTargetContextAccessor acc = AWTAccessor.getDropTargetContextAccessor();
++        acc.setDropTargetContextPeer(ctx, peer);
++        Point pt = SwingUtilities.convertPoint(p.target, x, y, c);
++        int act = DnDConstants.ACTION_COPY;
++        try {
++            dt.dragEnter(new DropTargetDragEvent(ctx, pt, act, act));
++            if (peer.dragRejected) {
++                dt.dragExit(new DropTargetEvent(ctx));
++                RToolkit.trace("drop: refused by " + c.getClass().getName());
++                return;
++            }
++            dt.drop(new DropTargetDropEvent(ctx, pt, act, act));
++            RToolkit.trace("drop: to " + c.getClass().getName() + ", " + (peer.success ? "done" : "not done"));
++        } finally {
++            acc.reset(ctx);
++        }
++    }
++
++    /** Our side of a drop's DropTargetContext. */
++    private static final class Peer implements DropTargetContextPeer {
++        private final DropTarget dt;
++        private final Transferable t;
++        private int actions = DnDConstants.ACTION_COPY;
++        boolean dragRejected, success;
++
++        Peer(DropTarget dt, Transferable t) {
++            this.dt = dt;
++            this.t = t;
++        }
++
++        @Override public void setTargetActions(int a) { actions = a; }
++        @Override public int getTargetActions() { return actions; }
++        @Override public DropTarget getDropTarget() { return dt; }
++        @Override public DataFlavor[] getTransferDataFlavors() { return t.getTransferDataFlavors(); }
++        @Override public Transferable getTransferable() { return t; }
++        @Override public boolean isTransferableJVMLocal() { return false; }
++        @Override public void acceptDrag(int a) { dragRejected = false; }
++        @Override public void rejectDrag() { dragRejected = true; }
++        @Override public void acceptDrop(int a) {}
++        @Override public void rejectDrop() {}
++        @Override public void dropComplete(boolean ok) { success = ok; }
++    }
++
++    /** A dropped file: a file list, and its RISC OS path as text. */
++    private static final class Files implements Transferable {
++        private final File file;
++        private final String path;
++
++        Files(File file, String path) {
++            this.file = file;
++            this.path = path;
++        }
++
++        @Override public DataFlavor[] getTransferDataFlavors() {
++            return new DataFlavor[] { DataFlavor.javaFileListFlavor, DataFlavor.stringFlavor };
++        }
++        @Override public boolean isDataFlavorSupported(DataFlavor f) {
++            return f.equals(DataFlavor.javaFileListFlavor) || f.equals(DataFlavor.stringFlavor);
++        }
++        @Override public Object getTransferData(DataFlavor f) throws UnsupportedFlavorException {
++            if (f.equals(DataFlavor.javaFileListFlavor)) return List.of(file);
++            if (f.equals(DataFlavor.stringFlavor)) return path;
++            throw new UnsupportedFlavorException(f);
++        }
++    }
++
++    /** Dropped text. */
++    private static final class Text implements Transferable {
++        private final String s;
++
++        Text(String s) {
++            this.s = s;
++        }
++
++        @Override public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[] { DataFlavor.stringFlavor }; }
++        @Override public boolean isDataFlavorSupported(DataFlavor f) { return f.equals(DataFlavor.stringFlavor); }
++        @Override public Object getTransferData(DataFlavor f) throws UnsupportedFlavorException {
++            if (f.equals(DataFlavor.stringFlavor)) return s;
++            throw new UnsupportedFlavorException(f);
++        }
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java
+index 502b00381..aef2948b4 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java
+@@ -38,6 +38,7 @@ final class RFramePeer extends RWindowPeer implements FramePeer {
+ 
+     @Override
+     public void setTitle(String title) {
++        this.title = title;
+         RWimp.setTitle(handle, title);
+     }
+ 
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java b/src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java
+index 257571d63..ca1291a6a 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RISCOSLookAndFeel.java
+@@ -52,6 +52,7 @@
+  * program or user chose one), as riscos-gtk's theme is for GTK programs.
+  */
+ public class RISCOSLookAndFeel extends MetalLookAndFeel {
++    private static final long serialVersionUID = 1L;
+ 
+     @Override public String getName() { return "RISC OS"; }
+     @Override public String getID() { return "RISCOS"; }
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java b/src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java
+new file mode 100644
+index 000000000..d7a6a6410
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java
+@@ -0,0 +1,67 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++/**
++ * Wimp message blocks as int arrays (words): strings packed Latin-1, little
++ * endian, as the Wimp lays them out. Offsets are in bytes from the block's
++ * start (+20 is the first data word).
++ */
++final class RMsg {
++    static final int SAVE = 1, SAVE_ACK = 2, LOAD = 3, LOAD_ACK = 4, CLAIM_ENTITY = 0xF,
++        DATA_REQUEST = 0x10, WINDOW_INFO = 0x400CC;
++    static final int TEXT = 0xFFF;
++    static final String SCRAP = "<Wimp$Scrap>";
++
++    private RMsg() {}
++
++    static String str(int[] b, int off) {
++        StringBuilder sb = new StringBuilder();
++        for (int i = off; i < b.length * 4; i++) {
++            int c = (b[i >> 2] >>> ((i & 3) * 8)) & 0xFF;
++            if (c < 32) {
++                break;
++            }
++            sb.append((char) c);
++        }
++        return sb.toString();
++    }
++
++    /** Put s (NUL-terminated) at off; the block's size word is set to fit. */
++    static void put(int[] b, int off, String s) {
++        int n = Math.min(s.length(), b.length * 4 - off - 1);
++        for (int i = 0; i <= n; i++) {
++            int c = i < n ? (s.charAt(i) & 0xFF) : 0;
++            int p = off + i;
++            b[p >> 2] = (b[p >> 2] & ~(0xFF << ((p & 3) * 8))) | (c << ((p & 3) * 8));
++        }
++        b[0] = (off + n + 1 + 3) & ~3;
++    }
++
++    static int[] block() {
++        return new int[64];
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java b/src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java
+index 1f3d993d0..e30eaf6cf 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RScrollBarUI.java
+@@ -123,6 +123,7 @@ protected Dimension getMinimumThumbSize() {
+ 
+     /** An arrow: the Wimp's sprite, pressed while held. */
+     private final class Arrow extends JButton {
++        private static final long serialVersionUID = 1L;
+         private final boolean decrease;
+ 
+         Arrow(boolean decrease) {
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 607bfceea..1bb168bd0 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -29,6 +29,8 @@
+ import java.awt.AWTException;
+ import java.awt.Dialog;
+ import java.awt.Dimension;
++import java.awt.Component;
++import java.awt.Cursor;
+ import java.awt.EventQueue;
+ import java.awt.Frame;
+ import java.awt.HeadlessException;
+@@ -71,7 +73,7 @@ public final class RToolkit extends SunToolkit {
+     private static boolean started;
+     private static int task;
+     private static int[] screen = { 1920, 1080, 1, 1 };
+-    private final Clipboard clipboard = new Clipboard("System");
++    static final RClipboard CLIPBOARD = new RClipboard();
+ 
+     public RToolkit() {
+         super();
+@@ -154,7 +156,7 @@ private static String taskName() {
+     private static int clickCount;
+     private static long lastPressTime;
+     private static int lastX = -1, lastY = -1;
+-    private static RWindowPeer pointerPeer;
++    private static volatile RWindowPeer pointerPeer;
+ 
+     /** Called on the Wimp thread (riscos_wimp.c), for the life of the program. */
+     static void wimpThreadRun() {
+@@ -199,6 +201,110 @@ private static int pyPoint(int osy) {
+         return screen[1] - 1 - (osy >> screen[3]);
+     }
+ 
++    // ---- for RClipboard, RDrop and the window peers ----
++
++    static int taskHandle() {
++        return task;
++    }
++
++    /** One of our windows' handles (where clipboard data is to be sent), or 0. */
++    static int anyWindowHandle() {
++        for (Integer h : windows.keySet()) {
++            return h;
++        }
++        return 0;
++    }
++
++    static RWindowPeer peerFor(int handle) {
++        return windows.get(handle);
++    }
++
++    /** A point's screen coordinates (OS units) as pixels from the top left. */
++    static int screenX(int osx) {
++        return px(osx);
++    }
++
++    static int screenY(int osy) {
++        return pyPoint(osy);
++    }
++
++    /**
++     * Message_WindowInfo: the iconiser asks which sprite and name to give one
++     * of our windows' icon. The sprite is "ic_" + -Driscos.sprite (RiscJAR's
++     * launchers set it; default "openjdk"), at most 7 characters; the name the
++     * window title's first word, at most 10.
++     */
++    private static void windowInfo(int[] b) {
++        RWindowPeer p = windows.get(b[5]);
++        if (p == null) {
++            return;
++        }
++        String spr = System.getProperty("riscos.sprite", "openjdk").toLowerCase(java.util.Locale.ROOT);
++        if (spr.startsWith("!")) {
++            spr = spr.substring(1);
++        }
++        spr = spr.length() > 7 ? spr.substring(0, 7) : spr;
++        String title = p.title();
++        if (title == null || title.isBlank()) {
++            title = taskName();
++        }
++        title = title.trim().split("\\s+")[0];
++        title = title.length() > 10 ? title.substring(0, 10) : title;
++        int[] r = b.clone();
++        r[3] = b[2];
++        r[6] = 0;
++        r[7] = r[8] = 0;
++        RMsg.put(r, 28, spr);
++        RMsg.put(r, 36, title);
++        RWimp.sendMessage(RWimp.MESSAGE, r, b[1], 0);
++        trace("windowInfo " + Integer.toHexString(b[5]) + ": ic_" + spr + " \"" + title + "\"");
++    }
++
++    // ---- pointer shapes: the cursor of the component under the pointer ----
++
++    private static volatile int shownShape = -1;
++
++    /** After a move into (x, y) of p (Wimp thread): show that component's cursor (on the EDT). */
++    static void followCursor(RWindowPeer p, int x, int y) {
++        EventQueue.invokeLater(() -> {
++            if (pointerPeer != p) {
++                return;
++            }
++            Component c = javax.swing.SwingUtilities.getDeepestComponentAt(p.target, x, y);
++            Cursor cur = c != null ? c.getCursor() : p.target.getCursor();
++            int shape = shapeOf(cur);
++            if (shape != shownShape) {
++                shownShape = shape;
++                RWimp.pointerShape(shape);
++                trace("pointer shape " + shape + " (" + (c == null ? "-" : c.getClass().getSimpleName()) + ")");
++            }
++        });
++    }
++
++    /** A component's cursor changed: show it if the pointer is in p. */
++    static void cursorChanged(RWindowPeer p) {
++        if (pointerPeer == p) {
++            followCursor(p, lastX, lastY);
++        }
++    }
++
++    private static int shapeOf(Cursor c) {
++        if (c == null) {
++            return 0;
++        }
++        return switch (c.getType()) {
++            case Cursor.TEXT_CURSOR -> 1;
++            case Cursor.HAND_CURSOR -> 2;
++            case Cursor.E_RESIZE_CURSOR, Cursor.W_RESIZE_CURSOR -> 3;
++            case Cursor.N_RESIZE_CURSOR, Cursor.S_RESIZE_CURSOR -> 4;
++            case Cursor.NW_RESIZE_CURSOR, Cursor.SE_RESIZE_CURSOR -> 5;
++            case Cursor.NE_RESIZE_CURSOR, Cursor.SW_RESIZE_CURSOR -> 6;
++            case Cursor.CROSSHAIR_CURSOR -> 7;
++            case Cursor.MOVE_CURSOR -> 8;
++            default -> 0;
++        };
++    }
++
+     private static void dispatch(int reason, int[] b) {
+         RWindowPeer p;
+         switch (reason) {
+@@ -226,6 +332,8 @@ private static void dispatch(int reason, int[] b) {
+                 if (p != null && pressedButtons == 0) {
+                     postMouse(p, MouseEvent.MOUSE_EXITED, lastX, lastY, 0, MouseEvent.NOBUTTON, false);
+                     pointerPeer = null;
++                    shownShape = 0;
++                    RWimp.pointerShape(0);          // the normal pointer outside our windows
+                 }
+             }
+             case RWimp.POINTER_ENTERING -> {
+@@ -236,6 +344,7 @@ private static void dispatch(int reason, int[] b) {
+                     lastX = ptr[0] - p.x;
+                     lastY = ptr[1] - p.y;
+                     postMouse(p, MouseEvent.MOUSE_ENTERED, lastX, lastY, 0, MouseEvent.NOBUTTON, false);
++                    followCursor(p, lastX, lastY);
+                 }
+             }
+             case RWimp.MOUSE_CLICK -> mouseClick(b);
+@@ -285,8 +394,13 @@ private static void dispatch(int reason, int[] b) {
+                         q.setDaemon(true);
+                         q.start();
+                     }
++                } else if (!CLIPBOARD.handle(reason, b) && !RDrop.handle(reason, b)) {
++                    if (b[4] == RMsg.WINDOW_INFO) {
++                        windowInfo(b);
++                    }
+                 }
+             }
++            case RWimp.MESSAGE_ACK -> CLIPBOARD.handle(reason, b);
+             default -> {}
+         }
+     }
+@@ -407,6 +521,7 @@ private static void pointerTick() {
+                     }
+                 } else {
+                     postMouse(p, MouseEvent.MOUSE_MOVED, x, y, 0, MouseEvent.NOBUTTON, false);
++                    followCursor(p, x, y);
+                 }
+                 lastX = x;
+                 lastY = y;
+@@ -582,7 +697,7 @@ public void beep() {
+ 
+     @Override
+     public Clipboard getSystemClipboard() {
+-        return clipboard;
++        return CLIPBOARD;
+     }
+ 
+     @Override
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+index aa85959ee..6a0b022ad 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+@@ -34,7 +34,7 @@ final class RWimp {
+     static final int NULL_REASON = 0, REDRAW = 1, OPEN = 2, CLOSE = 3,
+         POINTER_LEAVING = 4, POINTER_ENTERING = 5, MOUSE_CLICK = 6, KEY = 8,
+         SCROLL = 10, LOSE_CARET = 11, GAIN_CARET = 12,
+-        MESSAGE = 17, MESSAGE_RECORDED = 18;
++        MESSAGE = 17, MESSAGE_RECORDED = 18, MESSAGE_ACK = 19;
+     static final int F_TITLE = 1, F_CLOSE = 2, F_BACK = 4, F_RESIZE = 8;
+ 
+     private static final boolean loaded;
+@@ -84,6 +84,18 @@ static boolean desktopAvailable() {
+     static native int[] wimpPalette();
+     /** A Wimp sprite (pool, or with tool the window border sprites): { w, h, ARGB... } at screen size, or null. */
+     static native int[] sprite(String name, boolean tool);
++    /** Wimp_SendMessage: the block goes in and comes back (my_ref at [2]); the receiving task, or -1 (riscos_xfer.c). */
++    static native int sendMessage(int reason, int[] block, int dest, int icon);
++    /** OS_File 10: save data as a typed file. */
++    static native boolean saveFile(String name, byte[] data, int type);
++    /** A whole file, or null. */
++    static native byte[] loadFile(String name);
++    /** OS_File 6. */
++    static native void deleteFile(String name);
++    /** A RISC OS path in UnixLib's Unix form (for java.io.File), or null. */
++    static native String unixPath(String name);
++    /** The pointer: 0 normal, 1 text, 2 hand, 3-6 resize, 7 cross, 8 move (riscos_pointer.c). */
++    static native void pointerShape(int shape);
+     static native int keyModifiers();
+     static native void beep();
+     static native boolean startThread(Class<?> toolkit);
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+index db9dd64f7..de638688d 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -85,7 +85,15 @@ class RWindowPeer implements WindowPeer {
+     private Font font;
+     private final int furniture;
+ 
++    /** The window title, for iconised windows' names. */
++    protected volatile String title;
++
++    String title() {
++        return title;
++    }
++
+     RWindowPeer(Window target, int furniture, String title) {
++        this.title = title;
+         this.target = target;
+         this.furniture = furniture;
+         Rectangle r = target.getBounds();
+@@ -350,7 +358,9 @@ public void setFont(Font f) {
+         font = f;
+     }
+ 
+-    @Override public void updateCursorImmediately() {}
++    @Override public void updateCursorImmediately() {
++        RToolkit.cursorChanged(this);
++    }
+ 
+     @Override
+     public boolean requestFocus(Component lightweightChild, boolean temporary,
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_pointer.c b/src/java.desktop/unix/native/libriscoswimp/riscos_pointer.c
+new file mode 100644
+index 000000000..e8187139d
+--- /dev/null
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_pointer.c
+@@ -0,0 +1,243 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ */
++
++/*
++ * riscos_pointer.c - pointer shapes for the RISC OS toolkit (Java cursors):
++ * RWimp.pointerShape(n): 0 the normal pointer (Wimp's ptr_default, shape 1),
++ * 1 text (the Wimp's own ptr_write), 2 hand, 3 left-right resize, 4 up-down
++ * resize, 5 NW-SE resize, 6 NE-SW resize, 7 cross, 8 move, as pointer shape
++ * 2 in the desktop's pointer colours. The drawings and method are carried
++ * over from riscos-gtk's gdk/riscos/gdkpointer-riscos.c (the same author's).
++ */
++
++#include <jni.h>
++#include <string.h>
++#include <stdlib.h>
++#include <kernel.h>
++
++#define OS_SpriteOp    0x2E
++#define OS_ReadPalette 0x2F
++#define Wimp_SpriteOp  0x400E9
++#define MAXW 32
++#define MAXH 32
++#define COUNT 9
++#define ABSI(a) ((a) < 0 ? -(a) : (a))
++#define MINI(a, b) ((a) < (b) ? (a) : (b))
++
++typedef struct { const char *name; int w, h, hx, hy; } Shape;
++
++static const Shape shapes[COUNT] = {
++  { NULL, 0, 0, 0, 0 },
++  { "jdk_text",  7, 18,  3,  9 },
++  { "jdk_hand", 15, 17,  4,  0 },
++  { "jdk_hsize", 23, 11, 11,  5 },
++  { "jdk_vsize", 11, 23,  5, 11 },
++  { "jdk_nwse", 17, 17,  8,  8 },
++  { "jdk_nesw", 17, 17,  8,  8 },
++  { "jdk_cross", 17, 17,  8,  8 },
++  { "jdk_move", 19, 19,  9,  9 },
++};
++
++static const char *hand[] = {
++  "    oo", "    oo", "    oo", "    oo", "    oo oo", "    oo oo oo", "    oo oo oo o",
++  "oo  oo oo oo o", "oo ooooooooooo", "ooooooooooooooo", " oooooooooooooo", "  ooooooooooooo",
++  "  oooooooooooo", "   ooooooooooo", "   oooooooooo", "    ooooooooo", "    ooooooooo",
++};
++
++static int *area;
++static int fill_colour = 2, outline_colour = 1, current = -1;
++
++static int white(int s, int x, int y)
++{
++  if (x < 0 || y < 0)
++    return 0;
++  switch (s)
++    {
++    case 1:
++      return (x == 3 && y >= 1 && y <= 16) || ((y == 1 || y == 16) && x >= 1 && x <= 5);
++    case 2:
++      return y < (int)(sizeof hand / sizeof hand[0]) && x < (int)strlen(hand[y]) && hand[y][x] == 'o';
++    case 3: case 4:
++      {
++        int a = s == 3 ? x : y, b = s == 3 ? y : x, d = ABSI(b - 5);
++        return (d <= 1 && a >= 3 && a <= 19) || (a >= 1 && a <= 5 && d <= a - 1) || (a >= 17 && a <= 21 && d <= 21 - a);
++      }
++    case 5: case 6:
++      {
++        int u = s == 5 ? x : 16 - x;
++        return (ABSI(u - y) <= 1 && u >= 2 && u <= 14) || (u >= 1 && y >= 1 && u + y <= 7) || (u <= 15 && y <= 15 && u + y >= 25);
++      }
++    case 7:
++      return (x == 8 && y >= 1 && y <= 15) || (y == 8 && x >= 1 && x <= 15);
++    case 8:
++      {
++        int dx = ABSI(x - 9), dy = ABSI(y - 9);
++        return (dy <= 1 && x >= 3 && x <= 15) || (dx <= 1 && y >= 3 && y <= 15) ||
++               (x >= 1 && x <= 4 && dy <= x - 1) || (x >= 14 && x <= 17 && dy <= 17 - x) ||
++               (y >= 1 && y <= 4 && dx <= y - 1) || (y >= 14 && y <= 17 && dx <= 17 - y);
++      }
++    }
++  return 0;
++}
++
++static int colour(int s, int x, int y)
++{
++  int dx, dy;
++  if (white(s, x - 1, y - 1))
++    return fill_colour;
++  for (dy = -1; dy <= 1; dy++)
++    for (dx = -1; dx <= 1; dx++)
++      if (white(s, x - 1 + dx, y - 1 + dy))
++        return outline_colour;
++  return 0;
++}
++
++static void make_area(void)
++{
++  int s, size = 16, n = 0;
++  char *p;
++  for (s = 1; s < COUNT; s++)
++    {
++      int w = MINI(shapes[s].w + 2, MAXW), h = MINI(shapes[s].h + 2, MAXH);
++      size += 44 + 32 + ((w * 2 + 31) / 32) * 4 * h;
++    }
++  free(area);
++  area = calloc(1, size);
++  if (area == NULL)
++    return;
++  area[0] = size;
++  area[2] = 16;
++  p = (char *)area + 16;
++  for (s = 1; s < COUNT; s++)
++    {
++      int w = MINI(shapes[s].w + 2, MAXW), h = MINI(shapes[s].h + 2, MAXH);
++      int words = (w * 2 + 31) / 32, x, y;
++      int *spr = (int *)p;
++      unsigned int *pal, *img;
++      spr[0] = 44 + 32 + words * 4 * h;
++      strncpy((char *)&spr[1], shapes[s].name, 12);
++      spr[4] = words - 1;
++      spr[5] = h - 1;
++      spr[6] = 0;
++      spr[7] = (w * 2 - 1) % 32;
++      spr[8] = 44 + 32;
++      spr[9] = 44 + 32;
++      spr[10] = (2 << 27) | (90 << 14) | (90 << 1) | 1;
++      pal = (unsigned int *)&spr[11];
++      pal[0] = pal[1] = 0xFFFFFF00;
++      pal[2] = pal[3] = 0x00000000;
++      pal[4] = pal[5] = 0xFFFFFF00;
++      pal[6] = pal[7] = 0x80808000;
++      img = (unsigned int *)(p + 44 + 32);
++      for (y = 0; y < h; y++)
++        for (x = 0; x < w; x++)
++          img[y * words + x / 16] |= (unsigned int)colour(s, x, y) << ((x % 16) * 2);
++      p += spr[0];
++      n++;
++    }
++  area[1] = n;
++  area[3] = p - (char *)area;
++}
++
++static int luma(int c)
++{
++  _kernel_swi_regs r;
++  unsigned int v;
++  r.r[0] = c;
++  r.r[1] = 25;
++  if (_kernel_swi(OS_ReadPalette, &r, &r) != NULL)
++    return c == 1 ? 0 : 255;
++  v = (unsigned int)r.r[2];
++  return (int)((((v >> 8) & 0xFF) * 3 + ((v >> 16) & 0xFF) * 6 + ((v >> 24) & 0xFF)) / 10);
++}
++
++static void normal(void)
++{
++  _kernel_swi_regs r;
++  memset(&r, 0, sizeof r);
++  r.r[0] = 36;
++  r.r[2] = (int)"ptr_default";
++  r.r[3] = 1;
++  _kernel_swi(Wimp_SpriteOp, &r, &r);
++}
++
++static int wimp_sprite(const char *name)
++{
++  _kernel_swi_regs r;
++  int w, h;
++  memset(&r, 0, sizeof r);
++  r.r[0] = 40;
++  r.r[2] = (int)name;
++  if (_kernel_swi(Wimp_SpriteOp, &r, &r) != NULL)
++    return 0;
++  w = r.r[3];
++  h = r.r[4];
++  memset(&r, 0, sizeof r);
++  r.r[0] = 36;
++  r.r[2] = (int)name;
++  r.r[3] = 2 | (1 << 5);
++  r.r[4] = w / 2;
++  r.r[5] = h / 2;
++  return _kernel_swi(Wimp_SpriteOp, &r, &r) == NULL;
++}
++
++/* void pointerShape(int shape): set it (again only when it changes, unless
++   shape is -1: forget the current one, as when the pointer left) */
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_pointerShape(JNIEnv *env, jclass cls, jint shape)
++{
++  _kernel_swi_regs r;
++  int fill, outline;
++  if (shape < 0)
++    {
++      current = -1;
++      return;
++    }
++  if (shape >= COUNT)
++    shape = 0;
++  if (shape == current)
++    return;
++  current = shape;
++  if (shape == 0)
++    {
++      normal();
++      return;
++    }
++  if (shape == 1 && wimp_sprite("ptr_write"))
++    return;
++  fill = luma(2) >= luma(1) ? 2 : 1;
++  outline = 3 - fill;
++  if (area == NULL || fill != fill_colour || outline != outline_colour)
++    {
++      fill_colour = fill;
++      outline_colour = outline;
++      make_area();
++    }
++  if (area == NULL)
++    {
++      normal();
++      return;
++    }
++  memset(&r, 0, sizeof r);
++  r.r[0] = 36 + 256;
++  r.r[1] = (int)area;
++  r.r[2] = (int)shapes[shape].name;
++  r.r[3] = 2 | (1 << 5);
++  r.r[4] = shapes[shape].hx + 1;
++  r.r[5] = shapes[shape].hy + 1;
++  if (_kernel_swi(OS_SpriteOp, &r, &r) != NULL)
++    normal();
++}
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index 6d61ca5c8..ae81f4e6d 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -316,7 +316,11 @@ JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_desktop(JNIEnv *env, jclass
+ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_init(JNIEnv *env, jclass cls, jstring name)
+ {
+   static char tname[64];
+-  static int messages[] = { 0 };      /* only Message_Quit */
++  /* Message_Quit (always), and: DataSave 1, DataSaveAck 2, DataLoad 3,
++     DataLoadAck 4 (drops, clipboard transfers), ClaimEntity &F, DataRequest
++     &10 (the clipboard), WindowInfo &400CC (iconised windows' sprite and
++     title). The list ends with 0. */
++  static int messages[] = { 1, 2, 3, 4, 0xF, 0x10, 0x400CC, 0 };
+   _kernel_swi_regs r;
+   const char *s;
+   if (task != 0)
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c b/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
+new file mode 100644
+index 000000000..6794bcf52
+--- /dev/null
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
+@@ -0,0 +1,143 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ */
++
++/*
++ * riscos_xfer.c - Wimp messages and files for the RISC OS toolkit's clipboard,
++ * drag and drop, and iconised windows (sun.awt.riscos.RClipboard, RDrop,
++ * RToolkit):
++ *
++ *   RWimp.sendMessage(reason, block, dest, icon)  Wimp_SendMessage; the block
++ *                                  (words) goes in and comes back (my_ref at
++ *                                  +8); returns the receiving task handle
++ *   RWimp.saveFile(name, bytes, type)  OS_File 10 (save, typed)
++ *   RWimp.loadFile(name)           the whole file as bytes, or null
++ *   RWimp.deleteFile(name)         OS_File 6
++ *   RWimp.unixPath(name)           a RISC OS path in UnixLib's Unix form, for
++ *                                  java.io.File (UnixLib's __unixify_std)
++ */
++
++#include <jni.h>
++#include <string.h>
++#include <stdlib.h>
++#include <kernel.h>
++#include <unixlib/local.h>
++
++#define Wimp_SendMessage 0x400E7
++#define OS_File          0x08
++
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_sendMessage(JNIEnv *env, jclass cls, jint reason,
++                                                             jintArray jblock, jint dest, jint icon)
++{
++  int block[64];
++  _kernel_swi_regs r;
++  jsize n = (*env)->GetArrayLength(env, jblock);
++  if (n > 64)
++    n = 64;
++  memset(block, 0, sizeof block);
++  (*env)->GetIntArrayRegion(env, jblock, 0, n, block);
++  r.r[0] = reason;
++  r.r[1] = (int)block;
++  r.r[2] = dest;
++  r.r[3] = icon;
++  if (_kernel_swi(Wimp_SendMessage, &r, &r) != NULL)
++    return -1;
++  (*env)->SetIntArrayRegion(env, jblock, 0, n, block);
++  return r.r[2];
++}
++
++JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_saveFile(JNIEnv *env, jclass cls, jstring jname,
++                                                              jbyteArray jdata, jint type)
++{
++  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++  jsize n = (*env)->GetArrayLength(env, jdata);
++  jbyte *data = (*env)->GetByteArrayElements(env, jdata, NULL);
++  _kernel_swi_regs r;
++  jboolean ok = JNI_FALSE;
++  if (name != NULL && data != NULL)
++    {
++      r.r[0] = 10;
++      r.r[1] = (int)name;
++      r.r[2] = type;
++      r.r[4] = (int)data;
++      r.r[5] = (int)data + n;
++      ok = _kernel_swi(OS_File, &r, &r) == NULL;
++    }
++  if (data != NULL)
++    (*env)->ReleaseByteArrayElements(env, jdata, data, JNI_ABORT);
++  if (name != NULL)
++    (*env)->ReleaseStringUTFChars(env, jname, name);
++  return ok;
++}
++
++JNIEXPORT jbyteArray JNICALL Java_sun_awt_riscos_RWimp_loadFile(JNIEnv *env, jclass cls, jstring jname)
++{
++  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++  _kernel_swi_regs r;
++  jbyteArray result = NULL;
++  char *buf;
++  int size;
++  if (name == NULL)
++    return NULL;
++  r.r[0] = 17;                        /* read catalogue info: R0 object type, R4 length */
++  r.r[1] = (int)name;
++  if (_kernel_swi(OS_File, &r, &r) == NULL && r.r[0] == 1 && r.r[4] >= 0 && r.r[4] < (64 << 20))
++    {
++      size = r.r[4];
++      buf = malloc(size > 0 ? size : 1);
++      if (buf != NULL)
++        {
++          r.r[0] = 16;                /* load at R2 */
++          r.r[1] = (int)name;
++          r.r[2] = (int)buf;
++          r.r[3] = 0;
++          if (_kernel_swi(OS_File, &r, &r) == NULL)
++            {
++              result = (*env)->NewByteArray(env, size);
++              if (result != NULL)
++                (*env)->SetByteArrayRegion(env, result, 0, size, (jbyte *)buf);
++            }
++          free(buf);
++        }
++    }
++  (*env)->ReleaseStringUTFChars(env, jname, name);
++  return result;
++}
++
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_deleteFile(JNIEnv *env, jclass cls, jstring jname)
++{
++  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++  _kernel_swi_regs r;
++  if (name == NULL)
++    return;
++  r.r[0] = 6;
++  r.r[1] = (int)name;
++  _kernel_swi(OS_File, &r, &r);
++  (*env)->ReleaseStringUTFChars(env, jname, name);
++}
++
++JNIEXPORT jstring JNICALL Java_sun_awt_riscos_RWimp_unixPath(JNIEnv *env, jclass cls, jstring jname)
++{
++  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++  char buf[1024];
++  jstring result = NULL;
++  if (name == NULL)
++    return NULL;
++  if (__unixify_std(name, buf, sizeof buf, __RISCOSIFY_FILETYPE_NOTSPECIFIED) != NULL)
++    result = (*env)->NewStringUTF(env, buf);
++  (*env)->ReleaseStringUTFChars(env, jname, name);
++  return result;
++}
+-- 
+2.43.0
+

@@ -1,0 +1,3 @@
+| !Boot for RiscJAR
+Set RiscJAR$Dir <Obey$Dir>
+IconSprites <Obey$Dir>.!Sprites

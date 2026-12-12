@@ -1,0 +1,37 @@
+REM ClipServe: claims the clipboard (Message_ClaimEntity) and gives its text to
+REM whoever asks, for 40 seconds (OpenJDK clipboard test)
+DIM b% 256, m% 16
+text$ = "Text from the RISC OS clipboard test"
+m%!0 = &10 : m%!4 = 2 : m%!8 = 0
+SYS "Wimp_Initialise", 380, &4B534154, "ClipServe", m% TO , t%
+!b% = 24 : b%!12 = 0 : b%!16 = &F : b%!20 = 4
+SYS "Wimp_SendMessage", 17, b%, 0
+SYS "OS_ReadMonotonicTime" TO t0%
+quit% = FALSE
+REPEAT
+  SYS "OS_ReadMonotonicTime" TO now%
+  SYS "Wimp_PollIdle", &1830, b%, now% + 10 TO r%
+  IF r% = 17 OR r% = 18 THEN
+    IF b%!16 = &10 AND (b%!36 AND 4) <> 0 AND b%!4 <> t% THEN
+      b%!12 = b%!8 : b%!16 = 1 : b%!36 = LEN text$ : b%!40 = &FFF
+      $(b% + 44) = "Clip" + CHR$0 : !b% = 52
+      SYS "Wimp_SendMessage", 18, b%, b%!4
+    ENDIF
+    IF b%!16 = 2 THEN
+      f$ = FNs(b% + 44)
+      f% = OPENOUT(f$) : BPUT#f%, text$; : CLOSE#f%
+      SYS "OS_File", 18, f$, &FFF
+      b%!12 = b%!8 : b%!16 = 3
+      SYS "Wimp_SendMessage", 18, b%, b%!4
+    ENDIF
+    IF b%!16 = 0 THEN quit% = TRUE
+  ENDIF
+  SYS "OS_ReadMonotonicTime" TO now%
+UNTIL quit% OR now% - t0% > 4000
+SYS "Wimp_CloseDown", t%, &4B534154
+END
+
+DEF FNs(p%)
+LOCAL s$
+WHILE ?p% >= 32 : s$ += CHR$?p% : p% += 1 : ENDWHILE
+=s$

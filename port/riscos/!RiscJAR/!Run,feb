@@ -1,0 +1,4 @@
+| !Run for RiscJAR: makes a RISC OS application from a Java JAR
+Run <Obey$Dir>.!Boot
+WimpSlot -min 160K -max 160K
+Run <RiscJAR$Dir>.!RunImage

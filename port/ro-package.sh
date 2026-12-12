@@ -47,5 +47,7 @@ cp $M/lib/server/libjvm.so "$D/lib/server/libjvm.so,e1f"
   mkdir -p "$D/$(dirname "$f")"
   cp "$I/$f" "$D/$f,$t"
 done
-( cd $J/dist && rm -f OpenJDK-riscos.zip && zip -qr OpenJDK-riscos.zip '!OpenJDK' )
+# RiscJAR, the JAR-to-application utility, goes beside it
+if [ -d $J/port/riscos/'!RiscJAR' ]; then cp -r $J/port/riscos/'!RiscJAR' $J/dist/; fi
+( cd $J/dist && rm -f OpenJDK-riscos.zip && zip -qr OpenJDK-riscos.zip '!OpenJDK' $( [ -d '!RiscJAR' ] && echo '!RiscJAR' ) )
 du -sh "$D"; find "$D" -type f | wc -l; ls -la $J/dist/OpenJDK-riscos.zip

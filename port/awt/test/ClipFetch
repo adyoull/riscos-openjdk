@@ -1,0 +1,45 @@
+REM ClipFetch: asks the clipboard holder for text (Message_DataRequest) and
+REM saves what arrives as SDFS::ePic.$.Test.Java.ClipOut (OpenJDK clipboard test)
+DIM b% 256, m% 16
+out$ = "SDFS::ePic.$.Test.Java.ClipOut"
+m%!0 = 1 : m%!4 = 3 : m%!8 = 0
+SYS "Wimp_Initialise", 380, &4B534154, "ClipFetch", m% TO , t%
+!b% = 48 : b%!12 = 0 : b%!16 = &10 : b%!20 = 0 : b%!24 = -1 : b%!28 = 0 : b%!32 = 0
+b%!36 = 4 : b%!40 = &FFF : b%!44 = -1
+SYS "Wimp_SendMessage", 18, b%, 0
+ref% = b%!8 : done% = FALSE
+SYS "OS_ReadMonotonicTime" TO t0%
+REPEAT
+  SYS "OS_ReadMonotonicTime" TO now%
+  SYS "Wimp_PollIdle", &1830, b%, now% + 10 TO r%
+  IF r% = 19 AND b%!8 = ref% THEN PROCsave("(nobody holds the clipboard)") : done% = TRUE
+  IF r% = 17 OR r% = 18 THEN
+    IF b%!16 = 1 THEN
+      b%!12 = b%!8 : b%!16 = 2 : b%!36 = -1 : $(b% + 44) = "<Wimp$Scrap>" + CHR$0 : !b% = 64
+      SYS "Wimp_SendMessage", 17, b%, b%!4
+    ENDIF
+    IF b%!16 = 3 THEN
+      f$ = FNs(b% + 44)
+      SYS "OS_FSControl", 26, f$, out$, 2
+      SYS "OS_File", 6, f$
+      b%!12 = b%!8 : b%!16 = 4
+      SYS "Wimp_SendMessage", 17, b%, b%!4
+      done% = TRUE
+    ENDIF
+    IF b%!16 = 0 THEN done% = TRUE
+  ENDIF
+  SYS "OS_ReadMonotonicTime" TO now%
+UNTIL done% OR now% - t0% > 1000
+IF NOT done% THEN PROCsave("(no answer in 10 s)")
+SYS "Wimp_CloseDown", t%, &4B534154
+END
+
+DEF FNs(p%)
+LOCAL s$
+WHILE ?p% >= 32 : s$ += CHR$?p% : p% += 1 : ENDWHILE
+=s$
+
+DEF PROCsave(t$)
+LOCAL f%
+f% = OPENOUT(out$) : BPUT#f%, t$ : CLOSE#f%
+ENDPROC

@@ -1,0 +1,107 @@
+From 8d0c10d2c8b0d2ab80c19172b7ae5e597f627131 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 21:21:31 +0000
+Subject: [PATCH] RISC OS launcher: RISC OS paths after -jar and -cp are
+ converted to UnixLib's Unix form
+
+---
+ src/java.base/share/native/libjli/java.c   |  7 +++
+ src/java.base/unix/native/libjli/java_md.c | 64 ++++++++++++++++++++++
+ 2 files changed, 71 insertions(+)
+
+diff --git a/src/java.base/share/native/libjli/java.c b/src/java.base/share/native/libjli/java.c
+index e19ba280f..26c4e50b5 100644
+--- a/src/java.base/share/native/libjli/java.c
++++ b/src/java.base/share/native/libjli/java.c
+@@ -245,6 +245,13 @@ JLI_Launch(int argc, char ** argv,              /* main argc, argv */
+     char jdkroot[MAXPATHLEN];
+     char jvmcfg[MAXPATHLEN];
+ 
++#ifdef __riscos__
++    {
++        /* RISC OS paths after -jar, -cp/-classpath/--class-path (java_md.c) */
++        extern void riscos_translate_args(int argc, char **argv);
++        riscos_translate_args(argc, argv);
++    }
++#endif
+     _fVersion = fullversion;
+     _launcher_name = lname;
+     _program_name = pname;
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index 77b6d4a72..e94ec0e86 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -372,6 +372,70 @@ RequiresSetenv(const char *jvmpath) {
+ #endif /* SETENV_REQUIRED */
+ 
+ #ifdef __riscos__
++/* Is s a RISC OS path (not a Unix one)? A filing system ("ADFS::HD4.$.x",
++   "Resources:$.x"), a system variable ("<Foo$Dir>.x"), or the root ("$.x"). */
++static int
++riscos_native_path(const char *s)
++{
++    return s != NULL && s[0] != '/' &&
++           (strstr(s, "::") != NULL || strstr(s, ":$") != NULL || s[0] == '<' ||
++            (s[0] == '$' && s[1] == '.') || (s[0] == '@' && s[1] == '.'));
++}
++
++/* A RISC OS path in UnixLib's Unix form ("SDFS::ePic.$.Apps.!Foo.Foo/jar"
++   -> "/SDFS::ePic.$/Apps/!Foo/Foo.jar"), so Java can use it; others as given. */
++static char *
++riscos_unix_path(const char *s)
++{
++    char *u;
++    if (!riscos_native_path(s))
++        return (char *)s;
++    u = __unixify_std(s, NULL, 0, __RISCOSIFY_FILETYPE_NOTSPECIFIED);
++    return u != NULL ? u : (char *)s;
++}
++
++/* Let RISC OS paths be given for the JAR and the class path (Obey files
++   pass expanded <Foo$Dir> paths, as RiscJAR's launchers do): java -jar
++   SDFS::ePic.$.Apps.!Foo.Foo/jar. Class path entries are separated by ';'
++   here (path.separator), each converted. Called first thing in JLI_Launch. */
++void
++riscos_translate_args(int argc, char **argv)
++{
++    int i;
++    for (i = 1; i + 1 < argc; i++) {
++        const char *o = argv[i];
++        if (strcmp(o, "-jar") == 0) {
++            argv[i + 1] = riscos_unix_path(argv[i + 1]);
++            return;                 /* the rest are the program's arguments */
++        }
++        if (strcmp(o, "-cp") == 0 || strcmp(o, "-classpath") == 0 || strcmp(o, "--class-path") == 0) {
++            const char *v = argv[i + 1];
++            size_t cap = strlen(v) * 2 + 1024;
++            char *out = malloc(cap), *dup = strdup(v), *tok, *save = NULL;
++            if (out == NULL || dup == NULL) {
++                free(out);
++                free(dup);
++                continue;
++            }
++            out[0] = 0;
++            for (tok = strtok_r(dup, ";", &save); tok != NULL; tok = strtok_r(NULL, ";", &save)) {
++                char *u = riscos_unix_path(tok);
++                if (strlen(out) + strlen(u) + 2 < cap) {
++                    if (out[0])
++                        strcat(out, ";");
++                    strcat(out, u);
++                }
++            }
++            free(dup);
++            argv[i + 1] = out;
++            i++;
++            continue;
++        }
++        if (o[0] != '-')
++            return;                 /* the main class: the program's arguments follow */
++    }
++}
++
+ /* RISC OS start-up, for the static launcher and the mixed-linked one alike. */
+ static void
+ riscos_launcher_setup(char ***pargv)
+-- 
+2.43.0
+

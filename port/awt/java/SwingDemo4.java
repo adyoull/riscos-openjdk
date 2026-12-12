@@ -17,6 +17,14 @@ import javax.swing.JFrame;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.UIManager;
+import javax.swing.JLabel;
+import javax.swing.TransferHandler;
+import java.awt.Cursor;
+import java.awt.Toolkit;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
+import java.io.File;
+import java.util.List;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
@@ -79,6 +87,46 @@ public class SwingDemo4 {
         opts.add(r1);
         opts.add(r2);
         opts.add(btn);
+        JButton copy = new JButton("Copy");
+        copy.addActionListener(e -> {
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection("Text from Java on RISC OS"), null);
+            log("copied");
+        });
+        JButton paste = new JButton("Paste");
+        paste.addActionListener(e -> {
+            try {
+                Object o = Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
+                log("paste: " + o);
+            } catch (Exception ex) {
+                log("paste: " + ex);
+            }
+        });
+        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        opts.add(copy);
+        opts.add(paste);
+        JLabel drop = new JLabel("  Drop files here  ");
+        drop.setOpaque(true);
+        drop.setBackground(java.awt.Color.WHITE);
+        drop.setTransferHandler(new TransferHandler() {
+            @Override public boolean canImport(TransferSupport ts) {
+                return ts.isDataFlavorSupported(DataFlavor.javaFileListFlavor);
+            }
+            @Override @SuppressWarnings("unchecked")
+            public boolean importData(TransferSupport ts) {
+                try {
+                    List<File> fs = (List<File>) ts.getTransferable().getTransferData(DataFlavor.javaFileListFlavor);
+                    for (File f : fs) {
+                        log("dropped " + f + " exists " + f.exists() + " length " + f.length());
+                    }
+                    drop.setText("  " + fs.get(0).getName() + "  ");
+                    return true;
+                } catch (Exception ex) {
+                    log("drop: " + ex);
+                    return false;
+                }
+            }
+        });
+        opts.add(drop);
         south.add(opts, BorderLayout.SOUTH);
         f.getContentPane().add(south, BorderLayout.SOUTH);
         f.setBounds(300, 200, 600, 400);
