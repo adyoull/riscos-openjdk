@@ -1,0 +1,17 @@
+| Commands for !OpenJDK: the usual Java commands, for programs, scripts and
+| makefiles that expect them. !Boot runs this only if no other Java (!Java)
+| has been seen, that is when Java$Dir isn't set. A Java seen later sets
+| its own commands over these.
+| Copyright (c) 2026, Andrew Youll. Licensed as OpenJDK: GPLv2 with the
+| Classpath Exception (see the files in legal).
+|
+| Each command is bin.java with the JDK tool's own main class (as the JDK's
+| own launchers do), after making the WimpSlot big enough. Use them in a
+| TaskWindow or an Obey file.
+SetMacro Alias$java        WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java %%*0
+SetMacro Alias$javac       WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java --add-modules ALL-DEFAULT -m jdk.compiler/com.sun.tools.javac.Main %%*0
+SetMacro Alias$serialver   WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.compiler/sun.tools.serialver.SerialVer %%*0
+SetMacro Alias$jar         WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.jartool/sun.tools.jar.Main %%*0
+SetMacro Alias$jarsigner   WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.jartool/sun.security.tools.jarsigner.Main %%*0
+SetMacro Alias$keytool     WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m java.base/sun.security.tools.keytool.Main %%*0
+SetMacro Alias$rmiregistry WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m java.rmi/sun.rmi.registry.RegistryImpl %%*0

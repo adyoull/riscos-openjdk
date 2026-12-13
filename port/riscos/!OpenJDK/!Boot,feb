@@ -7,3 +7,6 @@ If "<OpenJDK$Dir>" = "" Then Set OpenJDK$Dir <Obey$Dir>
 Set OpenJDK$Path <OpenJDK$Dir>.lib.,<OpenJDK$Dir>.lib.server.
 Set java$LD$Env "LD_LIBRARY_PATH=/OpenJDK:"
 IfThere <OpenJDK$Dir>.!Sprites Then IconSprites <OpenJDK$Dir>.!Sprites
+| The usual Java commands (java, javac, jar, keytool...), unless another
+| Java has been seen: see Commands
+If "<Java$Dir>" = "" Then Obey <OpenJDK$Dir>.Commands

@@ -5,6 +5,15 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
 
 ## 12 Dec 2026 — M5: windows, Swing and JAR applications
 
+### The Java commands
+- `java`, `javac`, `jar`, `jarsigner`, `keytool`, `serialver` and `rmiregistry` are
+  set as `Alias$` commands when the Filer sees `!OpenJDK` (`!OpenJDK.Commands`).
+  - Each sets the WimpSlot it needs and runs `bin.java` with that JDK tool's
+    main class, as the JDK's launchers do.
+  - They aren't set if another Java has been seen (`Java$Dir`), and a Java
+    seen later replaces them.
+  - The names have been sent to Packages for allocation.
+
 ### AWT's own components and menus (0038)
 - Programs that use AWT's own components now run. These are `Canvas`,
   `Panel`, `Label`, `Button`, `Checkbox` (with `CheckboxGroup`), `TextField`,

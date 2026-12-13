@@ -22,6 +22,25 @@ after the Filer has seen !OpenJDK, with a WimpSlot of at least 4000K:
   *<OpenJDK$Dir>.bin.java -cp /ADFS::HardDisc4/$/MyJava Hello
   *<OpenJDK$Dir>.bin.java -jar /ADFS::HardDisc4/$/MyJava/app.jar
 
+Commands
+--------
+When the Filer sees !OpenJDK it also sets up the usual Java commands, so
+that scripts and programs that expect them work:
+
+  java  javac  jar  jarsigner  keytool  serialver  rmiregistry
+
+so in a TaskWindow, for example:
+
+  *java -version
+  *javac Hello.java
+  *java -cp . Hello
+  *jar --create --file app.jar --main-class Hello Hello.class
+
+Each sets the WimpSlot it needs. They aren't set if another Java (!Java)
+has been seen first, and a Java seen later replaces them; then use
+<OpenJDK$Dir>.bin.java as above. (jshell, javadoc and jlink aren't
+included.)
+
 Class paths and file names given to Java are Unix-style:
   /ADFS::HardDisc4/$/MyJava         is  ADFS::HardDisc4.$.MyJava
 and several are separated by ; (not :). A class file Hello.class is
