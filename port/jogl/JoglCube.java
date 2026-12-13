@@ -2,6 +2,7 @@
 // through riscos-mesa's EGL, where RISC3D picks the GPU or software, and copies each frame in).
 // Prints the GL vendor, renderer and version, and frames per second; quits after N seconds.
 import com.jogamp.opengl.*;
+import com.jogamp.opengl.awt.GLCanvas;
 import com.jogamp.opengl.awt.GLJPanel;
 import com.jogamp.opengl.util.FPSAnimator;
 import javax.swing.*;
@@ -19,11 +20,16 @@ public class JoglCube implements GLEventListener {
         GLProfile p = GLProfile.getMaxFixedFunc(true);
         System.out.println("profile: " + p);
         GLCapabilities caps = new GLCapabilities(p);
-        GLJPanel panel = new GLJPanel(caps);
-        panel.addGLEventListener(new JoglCube());
+        // third argument "canvas": a heavyweight GLCanvas, drawn straight
+        // into the window (RISC OS: an EGL surface in the work area);
+        // otherwise a GLJPanel (offscreen, copied into Swing)
+        boolean canvas = a.length > 2 && a[2].equals("canvas");
+        System.out.println(canvas ? "GLCanvas" : "GLJPanel");
+        java.awt.Component panel = canvas ? new GLCanvas(caps) : new GLJPanel(caps);
+        ((GLAutoDrawable) panel).addGLEventListener(new JoglCube());
         panel.setPreferredSize(new java.awt.Dimension(320, 240));
         int fps = a.length > 1 ? Integer.parseInt(a[1]) : 60;
-        FPSAnimator anim = new FPSAnimator(panel, fps, true);
+        FPSAnimator anim = new FPSAnimator((GLAutoDrawable) panel, fps, true);
         final JFrame[] frame = new JFrame[1];
         SwingUtilities.invokeAndWait(() -> {
             JFrame f = new JFrame("JOGL cube");

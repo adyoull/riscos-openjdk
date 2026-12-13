@@ -13,11 +13,50 @@ index 4644163..886eac7 100644
      }
      return null;
    }
+diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java b/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java
+index ef3c96a..369a725 100644
+--- a/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java
++++ b/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java
+@@ -37,6 +37,7 @@
+ package jogamp.opengl.egl;
+ 
+ import com.jogamp.common.ExceptionUtils;
++import com.jogamp.nativewindow.NativeSurface;
+ import com.jogamp.nativewindow.ProxySurface;
+ import com.jogamp.opengl.GLContext;
+ import com.jogamp.opengl.GLException;
+@@ -95,6 +96,10 @@ public class EGLDrawable extends GLDrawableImpl {
+         final EGLGraphicsDevice eglDevice = (EGLGraphicsDevice) eglSurf.getGraphicsConfiguration().getScreen().getDevice();
+         if( eglSurf.containsUpstreamOptionBits( ProxySurface.OPT_PROXY_OWNS_UPSTREAM_SURFACE ) ) {
+             if( EGL.EGL_NO_SURFACE != eglSurfHandle ) {
++                final NativeSurface up = eglSurf.getUpstreamSurface();
++                if( up instanceof jogamp.nativewindow.riscos.WimpSurface ) { // RISC OS: out of the window's redraws first
++                    ((jogamp.nativewindow.riscos.WimpSurface) up).eglSurfaceChanged(eglDevice.getHandle(), eglSurfHandle, false);
++                }
+                 EGL.eglDestroySurface(eglDevice.getHandle(), eglSurfHandle);
+                 eglSurf.setSurfaceHandle(EGL.EGL_NO_SURFACE);
+             }
 diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java b/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java
-index 4c6da35..55c5d7e 100644
+index 4c6da35..806fca6 100644
 --- a/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java
 +++ b/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java
-@@ -968,7 +968,7 @@ public class EGLDrawableFactory extends GLDrawableFactoryImpl {
+@@ -369,6 +369,15 @@ public class EGLDrawableFactory extends GLDrawableFactoryImpl {
+                     // Register our GraphicsConfigurationFactory implementations
+                     // The act of constructing them causes them to be registered
+                     EGLGraphicsConfigurationFactory.registerFactory();
++                    if( PlatformPropsImpl.OS_lower.startsWith("risc os") && NativeWindowFactory.isAWTAvailable() ) {
++                        // RISC OS: GLCanvas's AWT configurations through EGL
++                        try {
++                            ReflectionUtil.callStaticMethod("jogamp.opengl.egl.awt.EGLAWTGraphicsConfigurationFactory",
++                                                            "registerFactory", null, null, getClass().getClassLoader());
++                        } catch (final Exception e) {
++                            if(DEBUG) { e.printStackTrace(); }
++                        }
++                    }
+ 
+                     // Note: defaultDevice.open() triggers eglInitialize(..) which crashed on Windows w/ Chrome/ANGLE, FF/ANGLE!
+                     // Hence opening will happen later, eventually
+@@ -968,7 +977,7 @@ public class EGLDrawableFactory extends GLDrawableFactoryImpl {
           * switching the API via 'eglBindAPI(EGL_OpenGL_API)' the latter 'eglCreateContext(..)' fails w/ EGL_BAD_ACCESS.
           * Hence we require both: OpenGL API support _and_  'EGL_KHR_create_context'.
           */
@@ -98,8 +137,107 @@ index b30a901..879d92f 100644
          final List<List<String>> libsList = new ArrayList<List<String>>();
          {
              final List<String> libsGL = new ArrayList<String>();
+diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLSurface.java b/src/jogl/classes/jogamp/opengl/egl/EGLSurface.java
+index 885be59..0fcc22b 100644
+--- a/src/jogl/classes/jogamp/opengl/egl/EGLSurface.java
++++ b/src/jogl/classes/jogamp/opengl/egl/EGLSurface.java
+@@ -157,6 +157,17 @@ public class EGLSurface extends WrappedSurface {
+         if( isPBuffer ) {
+             return EGLDrawableFactory.createPBufferSurfaceImpl(config, getSurfaceWidth(), getSurfaceHeight(), false);
+         } else {
++            if( nativeSurface instanceof jogamp.nativewindow.riscos.WimpSurface ) {
++                // RISC OS: a GL view in a Wimp window's work area (riscos-mesa)
++                final jogamp.nativewindow.riscos.WimpSurface ws = (jogamp.nativewindow.riscos.WimpSurface) nativeSurface;
++                final long dpy = config.getScreen().getDevice().getHandle();
++                final long s = EGL.eglCreateWindowSurface(dpy, config.getNativeConfig(), ws.getWimpWindowHandle(),
++                                                          com.jogamp.common.nio.Buffers.newDirectIntBuffer(ws.getEGLWindowAttribs()));
++                if( EGL.EGL_NO_SURFACE != s ) {
++                    ws.eglSurfaceChanged(dpy, s, true);
++                }
++                return s;
++            }
+             final long eglNativeWin = useNativeSurface ?  nativeSurface.getSurfaceHandle() : ((NativeWindow)nativeSurface).getWindowHandle();
+             final long eglSurface = eglCreateWindowSurface(config.getScreen().getDevice().getHandle(), config.getNativeConfig(), eglNativeWin);
+             if(DEBUG) {
+diff --git a/src/jogl/classes/jogamp/opengl/egl/awt/EGLAWTGraphicsConfigurationFactory.java b/src/jogl/classes/jogamp/opengl/egl/awt/EGLAWTGraphicsConfigurationFactory.java
+new file mode 100644
+index 0000000..cc8adc2
+--- /dev/null
++++ b/src/jogl/classes/jogamp/opengl/egl/awt/EGLAWTGraphicsConfigurationFactory.java
+@@ -0,0 +1,71 @@
++/*
++ * RISC OS (OpenJDK's RISC OS port): an AWT GraphicsConfiguration for
++ * GLCanvas, choosing the GL config through EGL (riscos-mesa), as the
++ * Windows (WGL) and macOS (CGL) AWT factories do through theirs. AWT's own
++ * GraphicsConfiguration is the device's default: the toolkit doesn't
++ * depend on the GL pixel format.
++ */
++package jogamp.opengl.egl.awt;
++
++import com.jogamp.nativewindow.AbstractGraphicsConfiguration;
++import com.jogamp.nativewindow.AbstractGraphicsDevice;
++import com.jogamp.nativewindow.AbstractGraphicsScreen;
++import com.jogamp.nativewindow.CapabilitiesChooser;
++import com.jogamp.nativewindow.CapabilitiesImmutable;
++import com.jogamp.nativewindow.DefaultGraphicsScreen;
++import com.jogamp.nativewindow.GraphicsConfigurationFactory;
++import com.jogamp.nativewindow.awt.AWTGraphicsConfiguration;
++import com.jogamp.nativewindow.awt.AWTGraphicsDevice;
++import com.jogamp.nativewindow.awt.AWTGraphicsScreen;
++import com.jogamp.opengl.GLCapabilitiesChooser;
++import com.jogamp.opengl.GLCapabilitiesImmutable;
++import com.jogamp.opengl.GLDrawableFactory;
++import com.jogamp.opengl.GLException;
++
++import jogamp.opengl.GLGraphicsConfigurationFactory;
++import jogamp.opengl.egl.EGLGraphicsConfiguration;
++import jogamp.opengl.egl.EGLGraphicsConfigurationFactory;
++
++public class EGLAWTGraphicsConfigurationFactory extends GLGraphicsConfigurationFactory {
++    public static void registerFactory() {
++        GraphicsConfigurationFactory.registerFactory(AWTGraphicsDevice.class, GLCapabilitiesImmutable.class,
++                                                     new EGLAWTGraphicsConfigurationFactory());
++    }
++    private EGLAWTGraphicsConfigurationFactory() {
++    }
++
++    @Override
++    protected AbstractGraphicsConfiguration chooseGraphicsConfigurationImpl(
++            final CapabilitiesImmutable capsChosen, final CapabilitiesImmutable capsRequested,
++            final CapabilitiesChooser chooser, AbstractGraphicsScreen absScreen, final int nativeVisualID) {
++        if (absScreen != null && !(absScreen instanceof AWTGraphicsScreen)) {
++            throw new IllegalArgumentException("This GraphicsConfigurationFactory accepts only AWTGraphicsScreen objects");
++        }
++        if (null == absScreen) {
++            absScreen = AWTGraphicsScreen.createDefault();
++        }
++        if (!(capsChosen instanceof GLCapabilitiesImmutable) || !(capsRequested instanceof GLCapabilitiesImmutable)) {
++            throw new IllegalArgumentException("This GraphicsConfigurationFactory accepts only GLCapabilities objects");
++        }
++        if (chooser != null && !(chooser instanceof GLCapabilitiesChooser)) {
++            throw new IllegalArgumentException("This GraphicsConfigurationFactory accepts only GLCapabilitiesChooser objects");
++        }
++        final AWTGraphicsScreen awtScreen = (AWTGraphicsScreen) absScreen;
++        final java.awt.GraphicsDevice device = ((AWTGraphicsDevice) awtScreen.getDevice()).getGraphicsDevice();
++
++        final GLDrawableFactory eglFactory = GLDrawableFactory.getEGLFactory();
++        if (null == eglFactory) {
++            throw new GLException("No EGL drawable factory");
++        }
++        final AbstractGraphicsDevice eglDevice = eglFactory.getDefaultDevice();
++        final DefaultGraphicsScreen eglScreen = new DefaultGraphicsScreen(eglDevice, 0);
++        final EGLGraphicsConfiguration eglConfig = EGLGraphicsConfigurationFactory.chooseGraphicsConfigurationStatic(
++                (GLCapabilitiesImmutable) capsChosen, (GLCapabilitiesImmutable) capsRequested,
++                (GLCapabilitiesChooser) chooser, eglScreen, nativeVisualID, false);
++        if (null == eglConfig) {
++            throw new GLException("Unable to choose an EGL configuration: " + capsChosen + ", " + eglScreen);
++        }
++        return new AWTGraphicsConfiguration(awtScreen, eglConfig.getChosenCapabilities(), eglConfig.getRequestedCapabilities(),
++                                            device.getDefaultConfiguration(), eglConfig);
++    }
++}
 diff --git a/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java b/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java
-index a7a022c..a2c9431 100644
+index a7a022c..fec314e 100644
 --- a/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java
 +++ b/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java
 @@ -155,6 +155,11 @@ public abstract class NativeWindowFactory {
@@ -114,17 +252,36 @@ index a7a022c..a2c9431 100644
                if( debug ) {
                    guessX(true);
                    guessWayland(true);
-@@ -382,7 +387,9 @@ public abstract class NativeWindowFactory {
+@@ -382,7 +387,13 @@ public abstract class NativeWindowFactory {
  
              isAWTAvailable = false; // may be set to true below
  
 -            if( Platform.AWT_AVAILABLE &&
 +            // RISC OS: no JAWT (no native AWT drawing surface, libjawt is X11);
 +            // AWT/Swing use GLJPanel, which draws offscreen through EGL.
-+            if( Platform.AWT_AVAILABLE && !PlatformPropsImpl.OS_lower.startsWith("risc os") &&
++            if( Platform.AWT_AVAILABLE && PlatformPropsImpl.OS_lower.startsWith("risc os") ) {
++                // RISC OS: AWT without JAWT natives; GLCanvas goes through
++                // the toolkit's GL views (RISCOSJAWTWindow), GLJPanel offscreen
++                isAWTAvailable = !java.awt.GraphicsEnvironment.isHeadless();
++            } else if( Platform.AWT_AVAILABLE &&
                  ReflectionUtil.isClassAvailable("com.jogamp.nativewindow.awt.AWTGraphicsDevice", cl) ) {
  
                  final Method[] jawtUtilMethods = SecurityUtil.doPrivileged(new PrivilegedAction<Method[]>() {
+diff --git a/src/nativewindow/classes/jogamp/nativewindow/NativeWindowFactoryImpl.java b/src/nativewindow/classes/jogamp/nativewindow/NativeWindowFactoryImpl.java
+index a4fcb1d..71c3df1 100644
+--- a/src/nativewindow/classes/jogamp/nativewindow/NativeWindowFactoryImpl.java
++++ b/src/nativewindow/classes/jogamp/nativewindow/NativeWindowFactoryImpl.java
+@@ -82,7 +82,9 @@ public class NativeWindowFactoryImpl extends NativeWindowFactory {
+                 // We break compile-time dependencies on the AWT here to
+                 // make it easier to run this code on mobile devices
+ 
+-                if (TYPE_WINDOWS == windowingType) {
++                if (jogamp.common.os.PlatformPropsImpl.OS_lower.startsWith("risc os")) {
++                    windowClassName = "jogamp.nativewindow.jawt.riscos.RISCOSJAWTWindow";
++                } else if (TYPE_WINDOWS == windowingType) {
+                     windowClassName = "jogamp.nativewindow.jawt.windows.WindowsJAWTWindow";
+                 } else if (TYPE_MACOSX == windowingType) {
+                     windowClassName = "jogamp.nativewindow.jawt.macosx.MacOSXJAWTWindow";
 diff --git a/src/nativewindow/classes/jogamp/nativewindow/jawt/JAWTUtil.java b/src/nativewindow/classes/jogamp/nativewindow/jawt/JAWTUtil.java
 index 86de6e3..c9c5ab1 100644
 --- a/src/nativewindow/classes/jogamp/nativewindow/jawt/JAWTUtil.java
@@ -140,3 +297,171 @@ index 86de6e3..c9c5ab1 100644
          // Headless case
          jawtLockObject = null;
          isQueueFlusherThread = null;
+diff --git a/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java b/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java
+new file mode 100644
+index 0000000..80ab26b
+--- /dev/null
++++ b/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java
+@@ -0,0 +1,138 @@
++/*
++ * RISC OS (OpenJDK's RISC OS port): JOGL's GLCanvas on a RISC OS AWT
++ * component. There is no native JAWT: OpenJDK's RISC OS toolkit gives what
++ * JAWT would, through its "riscos.glview" desktop property (public API:
++ * a Function<Object[], Object>):
++ *   {"view", Component} -> int[] { window, work area x, y (OS units), w, h }
++ *   {"lock"} / {"unlock"} -> the window lock, held while the surface is
++ *                            locked (eglSwapBuffers plots into the window)
++ *   {"surface", Integer window, Long dpy, Long surf, Boolean add}
++ * The surface handle is the Wimp window handle with a generation number in
++ * its top 32 bits, which changes when the view moves or resizes: JOGL then
++ * remakes the EGL surface at the new place (work area surfaces have a fixed
++ * place and size).
++ */
++package jogamp.nativewindow.jawt.riscos;
++
++import java.awt.Component;
++import java.awt.GraphicsConfiguration;
++import java.awt.Toolkit;
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.util.Arrays;
++import java.util.function.Function;
++
++import com.jogamp.nativewindow.AbstractGraphicsConfiguration;
++import com.jogamp.nativewindow.NativeSurface;
++import com.jogamp.nativewindow.NativeWindowException;
++import com.jogamp.nativewindow.awt.JAWTWindow;
++import com.jogamp.nativewindow.util.Point;
++
++import jogamp.nativewindow.jawt.JAWT;
++import jogamp.nativewindow.jawt.JAWT_Rectangle;
++import jogamp.nativewindow.riscos.WimpSurface;
++
++public class RISCOSJAWTWindow extends JAWTWindow implements WimpSurface {
++    // riscos-mesa EGL/eglext_riscos.h
++    private static final int EGL_WORK_AREA_X_RISCOS = 0x3FF0;
++    private static final int EGL_WORK_AREA_Y_RISCOS = 0x3FF1;
++    private static final int EGL_WORK_AREA_WIDTH_RISCOS = 0x3FF2;
++    private static final int EGL_WORK_AREA_HEIGHT_RISCOS = 0x3FF3;
++    private static final int EGL_NONE = 0x3038;
++    private static final Object[] LOCK = { "lock" }, UNLOCK = { "unlock" };
++
++    private Function<Object[], Object> hook;
++    private int[] view;            // as the hook last gave it
++    private int generation;
++    private boolean locked;
++
++    public RISCOSJAWTWindow(final Object comp, final AbstractGraphicsConfiguration config) {
++        super(comp, config);
++    }
++
++    @SuppressWarnings("unchecked")
++    private Function<Object[], Object> hook() {
++        if (hook == null) {
++            final Object o = Toolkit.getDefaultToolkit().getDesktopProperty("riscos.glview");
++            if (o instanceof Function) {
++                hook = (Function<Object[], Object>) o;
++            }
++        }
++        return hook;
++    }
++
++    @Override
++    protected void invalidateNative(final long _offscreenSurfaceLayer) {
++        view = null;
++    }
++
++    @Override
++    protected JAWT fetchJAWTImpl() throws NativeWindowException {
++        if (hook() == null) {
++            throw new NativeWindowException("RISC OS: this AWT toolkit has no GL views (riscos.glview)");
++        }
++        return JAWT.create(); // nothing native: version 0, no offscreen layer
++    }
++
++    @Override
++    protected int lockSurfaceImpl(final GraphicsConfiguration gc) throws NativeWindowException {
++        final Function<Object[], Object> h = hook();
++        if (h == null) {
++            return LOCK_SURFACE_NOT_READY;
++        }
++        final int[] v = (int[]) h.apply(new Object[] { "view", component });
++        if (v == null || v[3] <= 0 || v[4] <= 0) {
++            return LOCK_SURFACE_NOT_READY;
++        }
++        h.apply(LOCK);
++        locked = true;
++        if (!Arrays.equals(v, view)) {
++            view = v;
++            generation++;
++        }
++        final ByteBuffer b = ByteBuffer.allocateDirect(JAWT_Rectangle.size()).order(ByteOrder.nativeOrder());
++        b.putInt(0, 0).putInt(4, 0).putInt(8, v[3]).putInt(12, v[4]);
++        updateLockedData(JAWT_Rectangle.create(b), gc);
++        drawable = ((long) generation << 32) | (v[0] & 0xFFFFFFFFL);
++        return NativeSurface.LOCK_SUCCESS;
++    }
++
++    @Override
++    protected void unlockSurfaceImpl() throws NativeWindowException {
++        if (locked) {
++            locked = false;
++            hook.apply(UNLOCK);
++        }
++    }
++
++    @Override
++    protected Point getLocationOnScreenNativeImpl(final int x, final int y) {
++        final java.awt.Point p = component.getLocationOnScreen();
++        return new Point(p.x + x, p.y + y);
++    }
++
++    // ---- WimpSurface ----
++
++    @Override
++    public int getWimpWindowHandle() {
++        return (int) drawable;
++    }
++
++    @Override
++    public int[] getEGLWindowAttribs() {
++        final int[] v = view;
++        return new int[] {
++            EGL_WORK_AREA_X_RISCOS, v[1], EGL_WORK_AREA_Y_RISCOS, v[2],
++            EGL_WORK_AREA_WIDTH_RISCOS, v[3], EGL_WORK_AREA_HEIGHT_RISCOS, v[4],
++            EGL_NONE };
++    }
++
++    @Override
++    public void eglSurfaceChanged(final long eglDisplay, final long eglSurface, final boolean add) {
++        final Function<Object[], Object> h = hook();
++        if (h != null) {
++            h.apply(new Object[] { "surface", Integer.valueOf((int) drawable), Long.valueOf(eglDisplay),
++                                   Long.valueOf(eglSurface), Boolean.valueOf(add) });
++        }
++    }
++}
+diff --git a/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java b/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java
+new file mode 100644
+index 0000000..e161d19
+--- /dev/null
++++ b/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java
+@@ -0,0 +1,18 @@
++/*
++ * RISC OS (OpenJDK's RISC OS port): a native surface that is a GL view in a
++ * Wimp window, for riscos-mesa's eglCreateWindowSurface. No AWT here, so
++ * JOGL's EGL code can test for it on any platform.
++ */
++package jogamp.nativewindow.riscos;
++
++public interface WimpSurface {
++    /** The Wimp window handle, the native window for eglCreateWindowSurface */
++    int getWimpWindowHandle();
++
++    /** eglCreateWindowSurface's attributes (EGL_WORK_AREA_*_RISCOS ...), ending EGL_NONE */
++    int[] getEGLWindowAttribs();
++
++    /** EGL made (add) or destroyed (!add) a surface on this view: the
++        window's redraws plot it (eglPlotSurfaceRISCOS) while it lives */
++    void eglSurfaceChanged(long eglDisplay, long eglSurface, boolean add);
++}
