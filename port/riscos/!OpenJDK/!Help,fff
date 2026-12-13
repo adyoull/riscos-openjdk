@@ -27,7 +27,7 @@ Commands
 When the Filer sees !OpenJDK it also sets up the usual Java commands, so
 that scripts and programs that expect them work:
 
-  java  javac  jar  jarsigner  keytool  serialver  rmiregistry
+  java  javac  jar  jarsigner  keytool  serialver  rmiregistry  jshell
 
 so in a TaskWindow, for example:
 
@@ -35,11 +35,11 @@ so in a TaskWindow, for example:
   *javac Hello.java
   *java -cp . Hello
   *jar --create --file app.jar --main-class Hello Hello.class
+  *jshell             (type Java and see it run; /exit to leave)
 
 Each sets the WimpSlot it needs. They aren't set if another Java (!Java)
 has been seen first, and a Java seen later replaces them; then use
-<OpenJDK$Dir>.bin.java as above. (jshell, javadoc and jlink aren't
-included.)
+<OpenJDK$Dir>.bin.java as above. (javadoc and jlink aren't included.)
 
 Class paths and file names given to Java are Unix-style:
   /ADFS::HardDisc4/$/MyJava         is  ADFS::HardDisc4.$.MyJava

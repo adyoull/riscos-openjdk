@@ -27,7 +27,9 @@
 # from lib/jvm.cfg; the VM is linked into bin/java (static), so only modules
 # without native libraries of their own go in (or ones whose natives are
 # linked into the static launcher: java.base).
-#   ro-image.sh            the default set below
+#   ro-image.sh            the default set below (jshell's: jdk.jdi, attach and
+#                          jdwp.agent are there for its module graph only; jshell
+#                          runs with --execution local, so their natives aren't needed)
 #   ro-image.sh java.base  just java.base
 set -e
 J=${OPENJDK_WORK:-$HOME/openjdk-work}/jdk; B=$J/src/build/riscos; S=$J/src/src; R=$J/roimg
@@ -37,7 +39,8 @@ DEFAULT="java.base java.logging java.xml java.net.http java.naming java.sql
  jdk.zipfs jdk.charsets jdk.unsupported jdk.httpserver jdk.jartool
  java.security.sasl jdk.naming.dns
  java.prefs java.management jdk.management java.rmi java.management.rmi
- java.datatransfer java.desktop"
+ java.datatransfer java.desktop
+ jdk.jshell jdk.jdi jdk.attach jdk.internal.jvmstat jdk.jdwp.agent jdk.internal.le jdk.internal.ed jdk.internal.md"
 MODS=${*:-$DEFAULT}
 run() { env -u JAVA_TOOL_OPTIONS -u _JAVA_OPTIONS "$@"; }
 rm -rf $R; mkdir -p $R/jmods

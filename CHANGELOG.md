@@ -15,6 +15,12 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
   - The names have been sent to Packages for allocation.
   - Tested on the Pi in a TaskWindow: `java -version`, `javac -version`,
     `jar --version`, `keytool -help` and `serialver` all worked.
+- **jshell**, Java's interactive prompt, is in the image and is a `jshell` command.
+  - It uses `jdk.jshell` and the modules it needs; the image is 89 MB, up from 83 MB.
+  - It runs what you type in its own VM (`--execution local`). Its usual
+    second VM needs the JDWP debug agent, which isn't ported.
+  - Tested on the Pi in a TaskWindow: variables, expressions, a method
+    declared and called, and `/exit`. Six lines took 12 s, start-up included.
 
 ### AWT's own components and menus (0038)
 - Programs that use AWT's own components now run. These are `Canvas`,

@@ -15,3 +15,6 @@ SetMacro Alias$jar         WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.ja
 SetMacro Alias$jarsigner   WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.jartool/sun.security.tools.jarsigner.Main %%*0
 SetMacro Alias$keytool     WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m java.base/sun.security.tools.keytool.Main %%*0
 SetMacro Alias$rmiregistry WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m java.rmi/sun.rmi.registry.RegistryImpl %%*0
+| jshell runs what you type in its own VM (--execution local): its usual
+| second VM needs the debug agent, which isn't in this port
+SetMacro Alias$jshell      WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.jshell/jdk.internal.jshell.tool.JShellToolProvider --execution local %%*0
