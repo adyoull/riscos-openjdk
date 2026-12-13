@@ -22,9 +22,12 @@ public class JoglCube implements GLEventListener {
         GLJPanel panel = new GLJPanel(caps);
         panel.addGLEventListener(new JoglCube());
         panel.setPreferredSize(new java.awt.Dimension(320, 240));
-        FPSAnimator anim = new FPSAnimator(panel, 30, true);
+        int fps = a.length > 1 ? Integer.parseInt(a[1]) : 60;
+        FPSAnimator anim = new FPSAnimator(panel, fps, true);
+        final JFrame[] frame = new JFrame[1];
         SwingUtilities.invokeAndWait(() -> {
             JFrame f = new JFrame("JOGL cube");
+            frame[0] = f;
             f.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             f.add(panel);
             f.pack();
@@ -34,6 +37,10 @@ public class JoglCube implements GLEventListener {
         anim.start();
         Thread.sleep(secs * 1000L);
         System.out.println("timed out");
+        // Release the GL context while everything is still loaded
+        anim.stop();
+        SwingUtilities.invokeAndWait(() -> frame[0].dispose());
+        System.out.println("disposed");
         System.exit(0);
     }
 

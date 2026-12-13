@@ -1,3 +1,31 @@
+diff --git a/src/jogl/classes/com/jogamp/opengl/GLDrawableFactory.java b/src/jogl/classes/com/jogamp/opengl/GLDrawableFactory.java
+index 4644163..886eac7 100644
+--- a/src/jogl/classes/com/jogamp/opengl/GLDrawableFactory.java
++++ b/src/jogl/classes/com/jogamp/opengl/GLDrawableFactory.java
+@@ -508,6 +508,10 @@ public abstract class GLDrawableFactory {
+         if(null!=nativeOSFactory && nativeOSFactory.hasOpenGLDesktopSupport() ) {
+             return nativeOSFactory;
+         }
++        // No native desktop factory (RISC OS: no X11/GLX): desktop GL through EGL
++        if(null==nativeOSFactory && null!=eglFactory && eglFactory.hasOpenGLDesktopSupport() ) {
++            return eglFactory;
++        }
+     }
+     return null;
+   }
+diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java b/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java
+index 4c6da35..55c5d7e 100644
+--- a/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java
++++ b/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java
+@@ -968,7 +968,7 @@ public class EGLDrawableFactory extends GLDrawableFactoryImpl {
+          * switching the API via 'eglBindAPI(EGL_OpenGL_API)' the latter 'eglCreateContext(..)' fails w/ EGL_BAD_ACCESS.
+          * Hence we require both: OpenGL API support _and_  'EGL_KHR_create_context'.
+          */
+-        return null != eglGLnDynamicLookupHelper &&
++        return null != eglGLnDynamicLookupHelper && null != defaultDeviceEGLFeatures && // not yet set while GLProfile initialises
+                defaultDeviceEGLFeatures.hasGLAPI && defaultDeviceEGLFeatures.hasKHRCreateContext;
+     }
+ 
 diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLDynamicLibraryBundleInfo.java b/src/jogl/classes/jogamp/opengl/egl/EGLDynamicLibraryBundleInfo.java
 index 8d993ab..1fa9704 100644
 --- a/src/jogl/classes/jogamp/opengl/egl/EGLDynamicLibraryBundleInfo.java
@@ -71,7 +99,7 @@ index b30a901..879d92f 100644
          {
              final List<String> libsGL = new ArrayList<String>();
 diff --git a/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java b/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java
-index a7a022c..6257666 100644
+index a7a022c..a2c9431 100644
 --- a/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java
 +++ b/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java
 @@ -155,6 +155,11 @@ public abstract class NativeWindowFactory {
@@ -86,3 +114,29 @@ index a7a022c..6257666 100644
                if( debug ) {
                    guessX(true);
                    guessWayland(true);
+@@ -382,7 +387,9 @@ public abstract class NativeWindowFactory {
+ 
+             isAWTAvailable = false; // may be set to true below
+ 
+-            if( Platform.AWT_AVAILABLE &&
++            // RISC OS: no JAWT (no native AWT drawing surface, libjawt is X11);
++            // AWT/Swing use GLJPanel, which draws offscreen through EGL.
++            if( Platform.AWT_AVAILABLE && !PlatformPropsImpl.OS_lower.startsWith("risc os") &&
+                 ReflectionUtil.isClassAvailable("com.jogamp.nativewindow.awt.AWTGraphicsDevice", cl) ) {
+ 
+                 final Method[] jawtUtilMethods = SecurityUtil.doPrivileged(new PrivilegedAction<Method[]>() {
+diff --git a/src/nativewindow/classes/jogamp/nativewindow/jawt/JAWTUtil.java b/src/nativewindow/classes/jogamp/nativewindow/jawt/JAWTUtil.java
+index 86de6e3..c9c5ab1 100644
+--- a/src/nativewindow/classes/jogamp/nativewindow/jawt/JAWTUtil.java
++++ b/src/nativewindow/classes/jogamp/nativewindow/jawt/JAWTUtil.java
+@@ -334,7 +334,9 @@ public class JAWTUtil {
+ 
+     headlessMode = GraphicsEnvironment.isHeadless();
+ 
+-    if( headlessMode ) {
++    // RISC OS: no JAWT natives (libjawt is X11 here); like headless for
++    // them, while AWT itself works (GLJPanel draws offscreen through EGL).
++    if( headlessMode || PlatformPropsImpl.OS_lower.startsWith("risc os") ) {
+         // Headless case
+         jawtLockObject = null;
+         isQueueFlusherThread = null;

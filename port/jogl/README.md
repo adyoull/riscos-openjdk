@@ -7,7 +7,9 @@ riscos-mesa's EGL. RISC3D decides where the GL calls go: the GPU
 - `gluegen-riscos.patch`: RISC OS is treated as Linux (ELF, UnixLib, dlopen).
 - `jogl-riscos.patch`: RISC OS uses pure EGL (no X11). Its EGL bundles load
   `libMesaGPU.so.1`, `libOSMesa.so.8`, then `libEGL.so.1`, and find every
-  GL function through `eglGetProcAddress`.
+  GL function through `eglGetProcAddress`. JAWT is skipped (AWT/Swing use
+  GLJPanel, which draws offscreen), and desktop GL profiles use the EGL
+  factory, as there is no GLX one.
 - `build-natives.sh`: builds `libgluegen_rt.so`, `libjogl_mobile.so` and
   `libjogl_desktop.so`.
 - `javagl-link.sh`: links `bin.javagl`. crossdev's mixed `dlopen` can only
@@ -15,4 +17,13 @@ riscos-mesa's EGL. RISC3D decides where the GL calls go: the GPU
   libraries and Mesa's. Plain `java` doesn't load Mesa.
 - `JoglCube.java`: a test (a spinning cube in a GLJPanel).
 
-Status: being tested on the Pi.
+Running it (the jars from the host Ant build, the natives in JOGL2):
+
+    Set javagl$LD$Env "LD_LIBRARY_PATH=/OpenJDKLib:;/JOGLLib:;/MesaLibs:"
+    <OpenJDK$Dir>.bin.javagl -Djava.library.path=/<JOGL natives dir> -cp gluegen-rt.jar;jogl-all.jar;app.jar App
+
+Tested on the Pi 4 (13 Dec 2026): GL_RENDERER V3D 4.2.14.0, GL 2.1
+Mesa 26.1.6 (GLES 3.1 too), all in hardware through RISC3D. JoglCube spins
+at about 33 fps in a 320x240 GLJPanel. Known: a crash in libEGL at exit,
+after the program has finished (handed to MESA); GLCanvas (heavyweight)
+and NEWT aren't done.

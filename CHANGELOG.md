@@ -3,6 +3,26 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 13 Dec 2026 — OpenGL: JOGL
+
+### JOGL 2.5.0 (`port/jogl`)
+
+- JOGL draws through riscos-mesa's EGL, and RISC3D decides where the GL calls
+  go. Tested on the Pi 4: V3D 4.2 in hardware, GL 2.1 and GLES 3.1.
+  JoglCube (a GLJPanel in a Swing window) runs at about 33 fps.
+- Patches to gluegen and jogl:
+  - RISC OS is treated as Linux;
+  - pure EGL, with no X11 or JAWT;
+  - desktop GL profiles use the EGL factory.
+- `build-natives.sh` builds `libgluegen_rt`, `libjogl_mobile` and
+  `libjogl_desktop`.
+- `bin.javagl` (`javagl-link.sh`): crossdev's mixed `dlopen` can only open
+  libraries loaded at start-up, so this launcher is linked with JOGL's and
+  Mesa's libraries. Plain `java` doesn't load Mesa. Asked crossdev for a
+  `dlopen` that can load new libraries.
+- Known: libEGL crashes at exit, after the program has finished. Handed to
+  MESA.
+
 ## 12 Dec 2026 — M5: windows, Swing and JAR applications
 
 ### The Java commands
