@@ -1,0 +1,1008 @@
+From 1f79a624ce45c7f0ff6f0289c4cfe12bec244e3c Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 08:21:57 +0000
+Subject: [PATCH] RISC OS AWT: ScrollPane, FileDialog as RISC OS save and load
+ boxes; painting fixes
+
+ScrollPane: a heavyweight container with Swing JScrollBars along its
+edges, in step with its Adjustables; its child moves with them and is
+drawn clipped to the viewport (the bars' strips stay the ScrollPane's).
+It reports its own size as its preferred size, as native peers do.
+
+FileDialog: SAVE is a save box (drag the file's icon to a Filer window:
+Message_DataSave, and the DataSaveAck gives the path; or type a full name),
+LOAD a box to drop a file on or type its name. Results are Unix paths.
+RSaveDrag does the drag (DragASprite, or Wimp_DragBox) and the protocol.
+
+Painting: RepaintArea sets a rectangle clip and clears before paint();
+both now happen after the clip that spares heavyweight children, so a
+container no longer paints over the components inside it.
+---
+ .../sun/awt/riscos/RComponentPeer.java        |  68 ++++-
+ .../classes/sun/awt/riscos/RDialogPeer.java   |   2 +-
+ .../sun/awt/riscos/RFileDialogPeer.java       | 288 ++++++++++++++++++
+ .../classes/sun/awt/riscos/RSaveDrag.java     | 111 +++++++
+ .../sun/awt/riscos/RScrollPanePeer.java       | 209 +++++++++++++
+ .../unix/classes/sun/awt/riscos/RToolkit.java |  29 +-
+ .../unix/classes/sun/awt/riscos/RWimp.java    |   5 +-
+ .../classes/sun/awt/riscos/RWindowPeer.java   |  27 +-
+ .../native/libriscoswimp/riscos_iconbar.c     |  54 ++++
+ 9 files changed, 773 insertions(+), 20 deletions(-)
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RFileDialogPeer.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RSaveDrag.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RScrollPanePeer.java
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RComponentPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RComponentPeer.java
+index a0c136809..4f009bb41 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RComponentPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RComponentPeer.java
+@@ -94,9 +94,11 @@ class RComponentPeer implements ComponentPeer {
+         paintArea = new RepaintArea() {
+             @Override
+             protected void updateComponent(Component comp, Graphics g) {
++                reclip(g);
+                 if (paintsItself()) {
+                     paintPeer(g);
+                     comp.paint(g);
++                    paintPeerAfter(g);
+                 } else {
+                     super.updateComponent(comp, g);
+                 }
+@@ -104,10 +106,18 @@ protected void updateComponent(Component comp, Graphics g) {
+ 
+             @Override
+             protected void paintComponent(Component comp, Graphics g) {
++                reclip(g);
++                if (shouldClearOnPaint()) {
++                    // here, not in RepaintArea.paint: after the clip that spares heavyweight children
++                    g.clearRect(0, 0, comp.getWidth(), comp.getHeight());
++                }
+                 if (paintsItself()) {
+                     paintPeer(g);
+                 }
+                 super.paintComponent(comp, g);
++                if (paintsItself()) {
++                    paintPeerAfter(g);
++                }
+             }
+         };
+     }
+@@ -120,6 +130,9 @@ boolean paintsItself() {
+     /** Draws the widget (component coordinates). */
+     void paintPeer(Graphics g) {}
+ 
++    /** Draws what goes over the program's own painting (a ScrollPane's bars). */
++    void paintPeerAfter(Graphics g) {}
++
+     /** The component's top left in its window's work area. */
+     Point inWindow() {
+         int x = 0, y = 0;
+@@ -158,6 +171,14 @@ static Shape clipWithoutHeavyChildren(Container c, int w, int h) {
+         for (Component ch : c.getComponents()) {
+             a = subtract(ch, 0, 0, a, w, h);
+         }
++        if (a != null && c instanceof java.awt.ScrollPane) {
++            // its child shows only in the viewport: the bars' strips stay the ScrollPane's
++            java.awt.Insets in = c.getInsets();
++            Area outside = new Area(new Rectangle(0, 0, w, h));
++            outside.subtract(new Area(new Rectangle(in.left, in.top, w - in.left - in.right,
++                                                    h - in.top - in.bottom)));
++            a.add(outside);
++        }
+         return a;
+     }
+ 
+@@ -274,7 +295,7 @@ public void handleEvent(AWTEvent e) {
+         int id = e.getID();
+         if (id == PaintEvent.PAINT || id == PaintEvent.UPDATE) {
+             if (showing()) {
+-                paintArea.paint(target, shouldClearOnPaint());
++                paintArea.paint(target, false);     // cleared in paintComponent
+             }
+         } else if (id == java.awt.event.MouseEvent.MOUSE_PRESSED && e.getSource() == target
+                    && !target.isFocusOwner() && KeyboardFocusManagerPeerImpl.shouldFocusOnClick(target)) {
+@@ -321,6 +342,29 @@ public Graphics getGraphics() {
+         Graphics2D g = (Graphics2D) window.rawGraphics();
+         Point p = inWindow();
+         g.translate(p.x, p.y);
++        g.setClip(baseClip());
++        Color fg = target.getForeground();
++        g.setColor(fg != null ? fg : Color.BLACK);
++        Color bg = target.getBackground();
++        g.setBackground(bg != null ? bg : window.background());
++        Font f = target.getFont();
++        if (f != null) {
++            g.setFont(f);
++        }
++        return g;
++    }
++
++    /** RepaintArea sets a rectangle clip: put back what the component may not draw on. */
++    void reclip(Graphics g) {
++        ((Graphics2D) g).clip(baseClip());
++    }
++
++    /**
++     * Where the component may draw (its coordinates): its bounds, within
++     * each parent's (a ScrollPane's viewport), less the heavyweight
++     * components inside it.
++     */
++    Shape baseClip() {
+         int w = target.getWidth(), h = target.getHeight();
+         // within each parent up to the window
+         Rectangle clip = new Rectangle(0, 0, w, h);
+@@ -329,25 +373,21 @@ public Graphics getGraphics() {
+             ox -= c.getX();
+             oy -= c.getY();
+             Container par = c.getParent();
+-            clip = clip.intersection(new Rectangle(ox, oy, par.getWidth(), par.getHeight()));
++            Rectangle pr = new Rectangle(ox, oy, par.getWidth(), par.getHeight());
++            if (par instanceof java.awt.ScrollPane) {
++                java.awt.Insets in = par.getInsets();      // its viewport: not under the bars
++                pr.width -= in.left + in.right;
++                pr.height -= in.top + in.bottom;
++            }
++            clip = clip.intersection(pr);
+         }
+         Shape own = target instanceof Container k ? clipWithoutHeavyChildren(k, w, h) : null;
+         if (own != null) {
+             Area a = new Area(own);
+             a.intersect(new Area(clip));
+-            g.setClip(a);
+-        } else {
+-            g.setClip(clip);
+-        }
+-        Color fg = target.getForeground();
+-        g.setColor(fg != null ? fg : Color.BLACK);
+-        Color bg = target.getBackground();
+-        g.setBackground(bg != null ? bg : window.background());
+-        Font f = target.getFont();
+-        if (f != null) {
+-            g.setFont(f);
++            return a;
+         }
+-        return g;
++        return clip;
+     }
+ 
+     @Override
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
+index f4e7e96fb..a32484fdc 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
+@@ -31,7 +31,7 @@
+ import java.util.List;
+ 
+ /** A Dialog: a Wimp window with title bar, close and back icons. */
+-final class RDialogPeer extends RWindowPeer implements DialogPeer {
++class RDialogPeer extends RWindowPeer implements DialogPeer {
+     RDialogPeer(Dialog target) {
+         super(target, furniture(!target.isUndecorated(), target.isResizable()), target.getTitle());
+     }
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RFileDialogPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RFileDialogPeer.java
+new file mode 100644
+index 000000000..60ba90bb3
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RFileDialogPeer.java
+@@ -0,0 +1,288 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.awt.riscos;
++
++import java.awt.BorderLayout;
++import java.awt.Dialog;
++import java.awt.EventQueue;
++import java.awt.FileDialog;
++import java.awt.FlowLayout;
++import java.awt.Point;
++import java.awt.Window;
++import java.awt.datatransfer.DataFlavor;
++import java.awt.event.MouseAdapter;
++import java.awt.event.MouseEvent;
++import java.awt.image.BufferedImage;
++import java.awt.peer.FileDialogPeer;
++import java.io.File;
++import java.io.FilenameFilter;
++import java.util.List;
++
++import javax.swing.BorderFactory;
++import javax.swing.ImageIcon;
++import javax.swing.JButton;
++import javax.swing.JComponent;
++import javax.swing.JDialog;
++import javax.swing.JLabel;
++import javax.swing.JPanel;
++import javax.swing.JTextField;
++import javax.swing.SwingConstants;
++import javax.swing.TransferHandler;
++
++import sun.awt.AWTAccessor;
++
++/**
++ * java.awt.FileDialog, the RISC OS way, instead of a file browser:
++ * - SAVE: a save box. Drag the file's icon to a Filer window (Message_DataSave:
++ *   the Filer gives the full path), or type a full name and click Save.
++ * - LOAD: drag a file from the Filer onto the box, or type its full name.
++ * The box is a Swing dialog over the FileDialog, which is never shown itself;
++ * the chosen file goes back to the FileDialog as Unix paths, as on other
++ * systems.
++ */
++final class RFileDialogPeer extends RDialogPeer implements FileDialogPeer {
++    private final FileDialog fd;
++    private volatile boolean showing;
++
++    RFileDialogPeer(FileDialog target) {
++        super(target);
++        this.fd = target;
++    }
++
++    @Override
++    public void setVisible(boolean v) {
++        if (v && !showing) {
++            showing = true;
++            // after Dialog.show() has entered its modal loop
++            EventQueue.invokeLater(this::run);
++        }
++    }
++
++    @Override public void toFront() {}
++    @Override public void toBack() {}
++    @Override public void setFile(String file) {}
++    @Override public void setDirectory(String dir) {}
++    @Override public void setFilenameFilter(FilenameFilter filter) {}
++
++    private void run() {
++        File[] chosen = null;
++        try {
++            chosen = fd.getMode() == FileDialog.SAVE ? saveBox() : loadBox();
++        } catch (Throwable t) {
++            t.printStackTrace();
++        }
++        AWTAccessor.FileDialogAccessor a = AWTAccessor.getFileDialogAccessor();
++        if (chosen != null && chosen.length > 0) {
++            String dir = chosen[0].getParent();
++            a.setDirectory(fd, dir == null ? null : dir.endsWith("/") ? dir : dir + "/");
++            a.setFile(fd, chosen[0].getName());
++            a.setFiles(fd, chosen);
++        } else {
++            a.setFile(fd, null);
++            a.setFiles(fd, null);
++        }
++        showing = false;
++        fd.setVisible(false);       // ends Dialog.show()'s modal loop
++    }
++
++    /** A typed name: RISC OS (SDFS::Disc.$.x, $.x, <Var>.x) or Unix; short names go in the FileDialog's directory. */
++    private File resolve(String s) {
++        s = s.trim();
++        if (s.isEmpty()) {
++            return null;
++        }
++        if (s.startsWith("/")) {
++            return new File(s);
++        }
++        if (s.contains(":") || s.startsWith("$.") || s.startsWith("<") || s.startsWith("@.")
++            || s.startsWith("&.") || s.startsWith("%.")) {
++            String u = RWimp.unixPath(s);
++            return new File(u != null ? u : s);
++        }
++        String dir = fd.getDirectory();
++        if (dir == null || dir.isEmpty()) {
++            dir = System.getProperty("user.dir");
++        }
++        return new File(dir, s);
++    }
++
++    private JDialog box(String title) {
++        Window owner = fd.getOwner();
++        JDialog d = new JDialog(owner, title, Dialog.ModalityType.APPLICATION_MODAL);
++        d.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
++        return d;
++    }
++
++    private static void place(JDialog d) {
++        d.pack();
++        int[] p = RWimp.pointer();
++        if (p != null) {
++            d.setLocation(Math.max(0, p[0] - d.getWidth() / 2), Math.max(0, p[1] - 40));
++        }
++    }
++
++    private static ImageIcon sprite(String name) {
++        BufferedImage im = RSprites.pool(name);
++        if (im == null || im.getWidth() <= 1) {
++            im = RSprites.pool("file_xxx");
++        }
++        return new ImageIcon(im);
++    }
++
++    private File[] saveBox() {
++        String t = fd.getTitle();
++        JDialog d = box(t == null || t.isEmpty() ? "Save as" : t);
++        File[] result = new File[1];
++        String start = fd.getFile();
++        JTextField name = new JTextField(start == null || start.isEmpty() ? "Untitled" : start, 22);
++        String typeSprite = "file_" + fileType(name.getText());
++        JLabel icon = new JLabel(sprite(typeSprite));
++        icon.setHorizontalAlignment(SwingConstants.CENTER);
++        icon.setToolTipText("Drag to a directory to save there");
++        icon.addMouseListener(new MouseAdapter() {
++            @Override
++            public void mousePressed(MouseEvent e) {
++                if (e.getButton() != MouseEvent.BUTTON1 && e.getButton() != MouseEvent.BUTTON3) {
++                    return;
++                }
++                Point p = icon.getLocationOnScreen();
++                String leaf = new File(name.getText().trim().replace('.', '/')).getName();
++                RSaveDrag.start(sprite(typeSprite).getIconWidth() > 1 ? typeSprite : "file_xxx",
++                    p.x, p.y, icon.getWidth(), icon.getHeight(),
++                    leaf.isEmpty() ? "Untitled" : leaf, Integer.parseInt(fileType(leaf), 16), -1,
++                    path -> {
++                        String u = RWimp.unixPath(path);
++                        result[0] = new File(u != null ? u : path);
++                        d.dispose();
++                    });
++            }
++        });
++        JButton save = new JButton("Save"), cancel = new JButton("Cancel");
++        Runnable typed = () -> {
++            File f = resolve(name.getText());
++            if (f != null) {
++                result[0] = f;
++                d.dispose();
++            }
++        };
++        save.addActionListener(e -> typed.run());
++        name.addActionListener(e -> typed.run());
++        cancel.addActionListener(e -> d.dispose());
++        JPanel p = new JPanel(new BorderLayout(6, 6));
++        p.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
++        p.add(icon, BorderLayout.NORTH);
++        p.add(name, BorderLayout.CENTER);
++        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
++        buttons.add(cancel);
++        buttons.add(save);
++        p.add(buttons, BorderLayout.SOUTH);
++        d.setContentPane(p);
++        d.getRootPane().setDefaultButton(save);
++        place(d);
++        d.setVisible(true);         // modal: returns when the box is closed
++        return result[0] != null ? result : null;
++    }
++
++    private File[] loadBox() {
++        String t = fd.getTitle();
++        JDialog d = box(t == null || t.isEmpty() ? "Open" : t);
++        File[][] result = new File[1][];
++        String start = fd.getFile();
++        JTextField name = new JTextField(start == null ? "" : start, 26);
++        JLabel hint = new JLabel("Drag a file here, or type its full name", SwingConstants.CENTER);
++        JButton open = new JButton("Open"), cancel = new JButton("Cancel");
++        Runnable typed = () -> {
++            File f = resolve(name.getText());
++            if (f != null) {
++                result[0] = new File[] { f };
++                d.dispose();
++            }
++        };
++        open.addActionListener(e -> typed.run());
++        name.addActionListener(e -> typed.run());
++        cancel.addActionListener(e -> d.dispose());
++        TransferHandler drop = new TransferHandler() {
++            private static final long serialVersionUID = 1L;
++
++            @Override
++            public boolean canImport(TransferSupport s) {
++                return s.isDataFlavorSupported(DataFlavor.javaFileListFlavor);
++            }
++
++            @Override
++            @SuppressWarnings("unchecked")
++            public boolean importData(TransferSupport s) {
++                try {
++                    List<File> files = (List<File>) s.getTransferable()
++                        .getTransferData(DataFlavor.javaFileListFlavor);
++                    if (files.isEmpty()) {
++                        return false;
++                    }
++                    result[0] = AWTAccessor.getFileDialogAccessor().isMultipleMode(fd)
++                        ? files.toArray(new File[0]) : new File[] { files.get(0) };
++                    d.dispose();
++                    return true;
++                } catch (Exception e) {
++                    return false;
++                }
++            }
++        };
++        JPanel p = new JPanel(new BorderLayout(6, 6));
++        p.setBorder(BorderFactory.createEmptyBorder(10, 10, 8, 10));
++        p.add(hint, BorderLayout.NORTH);
++        p.add(name, BorderLayout.CENTER);
++        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
++        buttons.add(cancel);
++        buttons.add(open);
++        p.add(buttons, BorderLayout.SOUTH);
++        for (JComponent c : new JComponent[] { p, hint, name, buttons }) {
++            c.setTransferHandler(drop);
++        }
++        d.setContentPane(p);
++        d.getRootPane().setDefaultButton(open);
++        place(d);
++        d.setVisible(true);
++        return result[0];
++    }
++
++    /** The file type (hex) for a name's extension, as the Filer would map it (text if unknown). */
++    private static String fileType(String name) {
++        String n = name.toLowerCase(java.util.Locale.ROOT);
++        int dot = Math.max(n.lastIndexOf('.'), n.lastIndexOf('/'));
++        String ext = dot >= 0 ? n.substring(dot + 1) : "";
++        return switch (ext) {
++            case "png" -> "b60";
++            case "jpg", "jpeg" -> "c85";
++            case "gif" -> "695";
++            case "html", "htm" -> "faf";
++            case "csv" -> "dfe";
++            case "zip", "jar" -> "a91";
++            case "pdf" -> "adf";
++            case "xml" -> "f80";
++            case "json" -> "f13";
++            default -> "fff";
++        };
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RSaveDrag.java b/src/java.desktop/unix/classes/sun/awt/riscos/RSaveDrag.java
+new file mode 100644
+index 000000000..ad397d12f
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RSaveDrag.java
+@@ -0,0 +1,111 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.awt.riscos;
++
++import java.util.function.Consumer;
++
++/**
++ * Dragging a file out of Java, the RISC OS way (a save box's icon): the
++ * sprite follows the pointer (DragASprite); where it is let go, the window
++ * under the pointer is sent Message_DataSave with the leaf name, and its
++ * DataSaveAck gives the full path to save to (a Filer window's directory,
++ * or <Wimp$Scrap> for another program). The path goes to the callback, on
++ * the event thread; nothing is written here.
++ */
++final class RSaveDrag {
++    private static volatile boolean active;
++    private static volatile int ref;
++    private static String leaf;
++    private static int type, size;
++    private static Consumer<String> done;
++
++    private RSaveDrag() {}
++
++    /** Starts a drag of sprite from the box (screen pixels: x, y top left, w, h). */
++    static void start(String sprite, int x, int y, int w, int h, String leafName, int fileType,
++                      int estimatedSize, Consumer<String> callback) {
++        leaf = leafName;
++        type = fileType;
++        size = estimatedSize;
++        done = callback;
++        ref = 0;
++        active = true;
++        RWimp.dragStart(sprite, RToolkit.osX(x), RToolkit.osY(y + h), RToolkit.osX(x + w), RToolkit.osY(y));
++        RToolkit.trace("save drag " + leafName);
++    }
++
++    static boolean active() {
++        return active;
++    }
++
++    /** User_Drag_Box (the Wimp thread): DataSave to the window under the pointer. */
++    static void ended() {
++        if (!active) {
++            return;
++        }
++        active = false;
++        RWimp.dragStop();
++        int[] p = RWimp.pointer();
++        if (p == null || p[3] < 0 && p[3] != -2) {
++            return;
++        }
++        if (RToolkit.peerFor(p[3]) != null) {
++            RToolkit.trace("save drag: dropped on our own window");
++            return;
++        }
++        int[] m = RMsg.block();
++        m[4] = RMsg.SAVE;
++        m[5] = p[3];
++        m[6] = p[4];
++        m[7] = RToolkit.osX(p[0]);
++        m[8] = RToolkit.osY(p[1]);
++        m[9] = size;
++        m[10] = type;
++        RMsg.put(m, 44, leaf.length() > 200 ? leaf.substring(0, 200) : leaf);
++        RWimp.sendMessage(RWimp.MESSAGE_RECORDED, m, p[3], p[4]);
++        ref = m[2];
++        RToolkit.trace("save drag: DataSave to window " + Integer.toHexString(p[3]) + " ref " + ref);
++    }
++
++    /** A message (the Wimp thread): true if it was the DataSaveAck to our DataSave. */
++    static boolean handle(int reason, int[] b) {
++        if ((reason == RWimp.MESSAGE || reason == RWimp.MESSAGE_RECORDED)
++            && b[4] == RMsg.SAVE_ACK && ref != 0 && b[3] == ref) {
++            ref = 0;
++            String path = RMsg.str(b, 44);
++            Consumer<String> cb = done;
++            RToolkit.trace("save drag: save to " + path);
++            if (cb != null) {
++                java.awt.EventQueue.invokeLater(() -> cb.accept(path));
++            }
++            return true;
++        }
++        if (reason == RWimp.MESSAGE_ACK && ref != 0 && b[2] == ref) {
++            ref = 0;                    // nobody took it
++            return true;
++        }
++        return false;
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RScrollPanePeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RScrollPanePeer.java
+new file mode 100644
+index 000000000..0c7153351
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RScrollPanePeer.java
+@@ -0,0 +1,209 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.awt.riscos;
++
++import java.awt.Adjustable;
++import java.awt.Component;
++import java.awt.Dimension;
++import java.awt.Graphics;
++import java.awt.Insets;
++import java.awt.ScrollPane;
++import java.awt.peer.ScrollPanePeer;
++import javax.swing.JPanel;
++import javax.swing.JScrollBar;
++
++/**
++ * java.awt.ScrollPane: a heavyweight container whose scroll bars are Swing
++ * JScrollBars (the RISC OS look) along its right and bottom edges, kept in
++ * step with the ScrollPane's Adjustables. Its child is moved as they move,
++ * and drawn clipped to the viewport (RComponentPeer.getGraphics).
++ */
++final class RScrollPanePeer extends RSwingPeer<JPanel> implements ScrollPanePeer {
++    private final ScrollPane sp;
++    private final JScrollBar hbar = new JScrollBar(JScrollBar.HORIZONTAL);
++    private final JScrollBar vbar = new JScrollBar(JScrollBar.VERTICAL);
++    private boolean setting;
++
++    RScrollPanePeer(ScrollPane target) {
++        super(target, new JPanel(null));
++        this.sp = target;
++        delegate.setOpaque(false);
++        delegate.add(hbar);
++        delegate.add(vbar);
++        hbar.setFocusable(false);
++        vbar.setFocusable(false);
++        hbar.addAdjustmentListener(e -> moved(sp.getHAdjustable(), e.getValue()));
++        vbar.addAdjustmentListener(e -> moved(sp.getVAdjustable(), e.getValue()));
++    }
++
++    private void moved(Adjustable a, int v) {
++        if (!setting) {
++            onEDT(() -> a.setValue(v));     // the ScrollPane's listener calls setValue(a, v) below
++        }
++    }
++
++    private int thickness() {
++        return vbar.getPreferredSize().width;
++    }
++
++    /** Which bars show: [horizontal, vertical]. */
++    private boolean[] bars() {
++        int pol = sp.getScrollbarDisplayPolicy();
++        if (pol == ScrollPane.SCROLLBARS_ALWAYS) {
++            return new boolean[] { true, true };
++        }
++        if (pol == ScrollPane.SCROLLBARS_NEVER || sp.getComponentCount() == 0) {
++            return new boolean[] { false, false };
++        }
++        Dimension cs = sp.getComponent(0).getPreferredSize();
++        int w = sp.getWidth(), h = sp.getHeight(), t = thickness();
++        boolean vb = cs.height > h;
++        boolean hb = cs.width > w - (vb ? t : 0);
++        if (hb && !vb) {
++            vb = cs.height > h - t;
++        }
++        return new boolean[] { hb, vb };
++    }
++
++    @Override
++    public Insets getInsets() {
++        boolean[] b = bars();
++        int t = thickness();
++        return new Insets(0, 0, b[0] ? t : 0, b[1] ? t : 0);
++    }
++
++    @Override public void beginValidate() {}
++    @Override public void endValidate() {}
++    @Override public void beginLayout() {}
++    @Override public void endLayout() {}
++
++    @Override
++    void layoutDelegate() {
++        super.layoutDelegate();
++        boolean[] b = bars();
++        int w = target.getWidth(), h = target.getHeight(), t = thickness();
++        hbar.setVisible(b[0]);
++        vbar.setVisible(b[1]);
++        hbar.setBounds(0, h - t, w - (b[1] ? t : 0), t);
++        vbar.setBounds(w - t, 0, t, h - (b[0] ? t : 0));
++        setting = true;
++        try {
++            sync(hbar, sp.getHAdjustable());
++            sync(vbar, sp.getVAdjustable());
++        } finally {
++            setting = false;
++        }
++    }
++
++    private static void sync(JScrollBar bar, Adjustable a) {
++        bar.setValues(a.getValue(), a.getVisibleAmount(), a.getMinimum(), a.getMaximum());
++        bar.setUnitIncrement(a.getUnitIncrement());
++        bar.setBlockIncrement(a.getBlockIncrement());
++    }
++
++    /** The background now; the bars after the program's own painting (over any lightweight child). */
++    @Override
++    void paintPeer(Graphics g) {
++        layoutDelegate();
++        g.setColor(proxy.getBackground());
++        g.fillRect(0, 0, target.getWidth(), target.getHeight());
++    }
++
++    @Override
++    void paintPeerAfter(Graphics g) {
++        boolean[] b = bars();
++        int w = target.getWidth(), h = target.getHeight(), t = thickness();
++        if (b[0]) {
++            Graphics h2 = g.create(hbar.getX(), hbar.getY(), hbar.getWidth(), hbar.getHeight());
++            hbar.paint(h2);
++            h2.dispose();
++        }
++        if (b[1]) {
++            Graphics v2 = g.create(vbar.getX(), vbar.getY(), vbar.getWidth(), vbar.getHeight());
++            vbar.paint(v2);
++            v2.dispose();
++        }
++        if (b[0] && b[1]) {
++            g.setColor(proxy.getBackground());
++            g.fillRect(w - t, h - t, t, t);
++        }
++    }
++
++    private void moveChild() {
++        if (sp.getComponentCount() == 0) {
++            return;
++        }
++        Component c = sp.getComponent(0);
++        int x = -sp.getHAdjustable().getValue(), y = -sp.getVAdjustable().getValue();
++        onEDT(() -> {
++            if (c.getX() != x || c.getY() != y) {
++                c.setLocation(x, y);
++            }
++            repaintPeer();
++        });
++    }
++
++    /** As native peers: its size (ScrollPane has no preferred size of its own). */
++    @Override
++    public Dimension getPreferredSize() {
++        Dimension d = target.getSize();
++        return d.width > 0 && d.height > 0 ? d : new Dimension(100, 100);
++    }
++
++    @Override
++    public Dimension getMinimumSize() {
++        return getPreferredSize();
++    }
++
++    @Override
++    public int getHScrollbarHeight() {
++        return thickness();
++    }
++
++    @Override
++    public int getVScrollbarWidth() {
++        return thickness();
++    }
++
++    @Override
++    public void setScrollPosition(int x, int y) {
++        moveChild();
++    }
++
++    @Override
++    public void childResized(int w, int h) {
++        repaintPeer();
++    }
++
++    @Override
++    public void setUnitIncrement(Adjustable adj, int u) {
++        (adj.getOrientation() == Adjustable.HORIZONTAL ? hbar : vbar).setUnitIncrement(u);
++    }
++
++    @Override
++    public void setValue(Adjustable adj, int v) {
++        moveChild();
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index f8cb8e7c1..9a9e27d70 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -372,6 +372,7 @@ private static void dispatch(int reason, int[] b) {
+                 }
+             }
+             case RWimp.MENU_SELECTION -> RIconBar.menuSelection(b);
++            case RWimp.USER_DRAG -> RSaveDrag.ended();
+             case RWimp.KEY -> {
+                 p = windows.get(b[0]);
+                 if (p != null && !p.isModalBlocked()) {
+@@ -418,7 +419,7 @@ private static void dispatch(int reason, int[] b) {
+                         q.setDaemon(true);
+                         q.start();
+                     }
+-                } else if (!CLIPBOARD.handle(reason, b) && !RDrop.handle(reason, b)) {
++                } else if (!RSaveDrag.handle(reason, b) && !CLIPBOARD.handle(reason, b) && !RDrop.handle(reason, b)) {
+                     if (b[4] == RMsg.WINDOW_INFO) {
+                         windowInfo(b);
+                     } else if (b[4] == RMsg.HELP_REQUEST) {
+@@ -426,7 +427,11 @@ private static void dispatch(int reason, int[] b) {
+                     }
+                 }
+             }
+-            case RWimp.MESSAGE_ACK -> CLIPBOARD.handle(reason, b);
++            case RWimp.MESSAGE_ACK -> {
++                if (!RSaveDrag.handle(reason, b)) {
++                    CLIPBOARD.handle(reason, b);
++                }
++            }
+             default -> {}
+         }
+     }
+@@ -526,6 +531,12 @@ private static Component heavyAt(Window w, int x, int y) {
+         int cx = x, cy = y;
+         outer:
+         for (;;) {
++            if (c instanceof java.awt.ScrollPane sp) {
++                java.awt.Insets in = sp.getInsets();
++                if (cx >= sp.getWidth() - in.right || cy >= sp.getHeight() - in.bottom) {
++                    break;              // on its scroll bars, not its child
++                }
++            }
+             for (Component ch : c.getComponents()) {
+                 if (ch.isVisible() && ch.getBounds().contains(cx, cy)) {
+                     if (RComponentPeer.isHeavy(ch)) {
+@@ -826,6 +837,20 @@ public java.awt.peer.ScrollbarPeer createScrollbar(java.awt.Scrollbar target) {
+         return p;
+     }
+ 
++    @Override
++    public java.awt.peer.ScrollPanePeer createScrollPane(java.awt.ScrollPane target) {
++        RScrollPanePeer p = new RScrollPanePeer(target);
++        targetCreatedPeer(target, p);
++        return p;
++    }
++
++    @Override
++    public java.awt.peer.FileDialogPeer createFileDialog(java.awt.FileDialog target) {
++        RFileDialogPeer p = new RFileDialogPeer(target);
++        targetCreatedPeer(target, p);
++        return p;
++    }
++
+     @Override
+     public java.awt.peer.MenuBarPeer createMenuBar(java.awt.MenuBar target) {
+         return new RMenuBarPeer();
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+index 60bda8bde..8ed5d5f06 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+@@ -34,7 +34,7 @@ final class RWimp {
+     static final int NULL_REASON = 0, REDRAW = 1, OPEN = 2, CLOSE = 3,
+         POINTER_LEAVING = 4, POINTER_ENTERING = 5, MOUSE_CLICK = 6, KEY = 8,
+         SCROLL = 10, LOSE_CARET = 11, GAIN_CARET = 12,
+-        MENU_SELECTION = 9, MESSAGE = 17, MESSAGE_RECORDED = 18, MESSAGE_ACK = 19;
++        USER_DRAG = 7, MENU_SELECTION = 9, MESSAGE = 17, MESSAGE_RECORDED = 18, MESSAGE_ACK = 19;
+     static final int F_TITLE = 1, F_CLOSE = 2, F_BACK = 4, F_RESIZE = 8;
+ 
+     private static final boolean loaded;
+@@ -104,6 +104,9 @@ static boolean desktopAvailable() {
+     static native void iconBarDelete(int icon);
+     /** A Wimp menu tree (RMenus): item i in menu menuOf[i], opening menu sub[i] or -1; flags 1 ticked, 2 a line after, 4 greyed. x, y: its top left, OS units. */
+     static native void menuTree(String[] titles, String[] items, int[] flags, int[] menuOf, int[] sub, int x, int y);
++    /** Drags sprite (Wimp pool) from the box (screen, OS units); the end is User_Drag_Box (riscos_iconbar.c). */
++    static native void dragStart(String sprite, int x0, int y0, int x1, int y1);
++    static native void dragStop();
+     static native int keyModifiers();
+     static native void beep();
+     static native boolean startThread(Class<?> toolkit);
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+index e3bc24d1e..a19f7fd30 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -85,7 +85,30 @@ class RWindowPeer implements WindowPeer {
+     private Font font;
+     private final int furniture;
+     private volatile int heavyChildren;     // Canvas, Panel, AWT widgets drawn inside (RComponentPeer)
+-    private final sun.awt.RepaintArea paintArea = new sun.awt.RepaintArea();
++    private final sun.awt.RepaintArea paintArea = new sun.awt.RepaintArea() {
++        // RepaintArea sets a rectangle clip: keep the window off the heavyweight components in it
++        @Override
++        protected void paintComponent(java.awt.Component comp, Graphics g) {
++            reclip(g);
++            g.clearRect(0, 0, comp.getWidth(), comp.getHeight());   // after the clip, so not over heavyweight children
++            super.paintComponent(comp, g);
++        }
++
++        @Override
++        protected void updateComponent(java.awt.Component comp, Graphics g) {
++            reclip(g);
++            super.updateComponent(comp, g);
++        }
++    };
++
++    private void reclip(Graphics g) {
++        if (heavyChildren > 0) {
++            java.awt.Shape clip = RComponentPeer.clipWithoutHeavyChildren(target, w, h);
++            if (clip != null) {
++                ((Graphics2D) g).clip(clip);
++            }
++        }
++    }
+ 
+     void heavyChildAdded() {
+         heavyChildren++;
+@@ -327,7 +350,7 @@ public void setBounds(int nx, int ny, int nw, int nh, int op) {
+     public void handleEvent(AWTEvent e) {
+         int id = e.getID();
+         if ((id == PaintEvent.PAINT || id == PaintEvent.UPDATE) && visible) {
+-            paintArea.paint(target, true);
++            paintArea.paint(target, false);     // cleared in paintComponent
+         }
+     }
+ 
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c b/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
+index 6409be0e6..0b882de89 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
+@@ -382,3 +382,57 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_menuTree(JNIEnv *env, jclass cl
+   if (sb != NULL)
+     (*env)->ReleaseIntArrayElements(env, jsub, sb, JNI_ABORT);
+ }
++
++/* Dragging a file's icon out of a save box (RSaveDrag):
++   RWimp.dragStart(sprite, x0, y0, x1, y1): the sprite (Wimp pool) dragged
++   from the box (screen, OS units) with DragASprite, or a dotted box
++   (Wimp_DragBox type 5) without it; the end comes as User_Drag_Box (7).
++   RWimp.dragStop(): after User_Drag_Box. */
++#define DragASprite_Start 0x42400
++#define DragASprite_Stop  0x42401
++#define Wimp_DragBox      0x400D0
++
++static int drag_sprite;
++
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_dragStart(JNIEnv *env, jclass cls, jstring jname,
++                                                          jint x0, jint y0, jint x1, jint y1)
++{
++  static char name[16];
++  int box[4], d[10];
++  _kernel_swi_regs r;
++  const char *c = (*env)->GetStringUTFChars(env, jname, NULL);
++  snprintf(name, sizeof name, "%s", c != NULL ? c : "file_fff");
++  if (c != NULL)
++    (*env)->ReleaseStringUTFChars(env, jname, c);
++  box[0] = x0;
++  box[1] = y0;
++  box[2] = x1;
++  box[3] = y1;
++  r.r[0] = 0x85;                      /* centred in the box, drop shadow */
++  r.r[1] = 1;                         /* the Wimp's pool */
++  r.r[2] = (int)name;
++  r.r[3] = (int)box;
++  drag_sprite = _kernel_swi(DragASprite_Start, &r, &r) == NULL;
++  if (drag_sprite)
++    return;
++  d[0] = 0;
++  d[1] = 5;                           /* a fixed size box, dragged */
++  d[2] = x0;
++  d[3] = y0;
++  d[4] = x1;
++  d[5] = y1;
++  d[6] = -0x4000;
++  d[7] = -0x4000;
++  d[8] = 0x7FFF;
++  d[9] = 0x7FFF;
++  r.r[1] = (int)d;
++  _kernel_swi(Wimp_DragBox, &r, &r);
++}
++
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_dragStop(JNIEnv *env, jclass cls)
++{
++  _kernel_swi_regs r;
++  if (drag_sprite)
++    _kernel_swi(DragASprite_Stop, &r, &r);
++  drag_sprite = 0;
++}
+-- 
+2.43.0
+

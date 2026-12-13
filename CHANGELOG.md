@@ -23,7 +23,21 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
 - Tested on the Pi with AwtDemo. Every component worked, including typing
   and Return in a TextField. So did the MenuBar's submenus, its
   CheckboxMenuItem and Quit, and the PopupMenu.
-- Not done yet: `ScrollPane` and `FileDialog`.
+- **0039:**
+  - **`ScrollPane`:** its scroll bars are in the RISC OS look, and its child
+    scrolls and is clipped to the view.
+  - **`FileDialog`:**
+    - Saving uses a RISC OS save box: you drag the file's icon to a Filer
+      window, or type a full name.
+    - Opening uses a box you drop a file onto, or type its name into.
+    - Java gets Unix paths, as on other systems.
+    - The drag uses the Wimp's DataSave protocol from Java (`RSaveDrag`).
+  - **Painting fix:** a container no longer paints over the AWT components
+    inside it.
+  - **Tested on the Pi with FileScrollDemo:**
+    - scrolling with the arrows and in the tracks;
+    - saving by dragging to a Filer window;
+    - opening by dropping the saved file.
 
 ### Running Java applications
 - **RiscJAR 0.02**: a "Command line program" option in the Save box, for
