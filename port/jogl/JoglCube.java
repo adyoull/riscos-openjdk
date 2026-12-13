@@ -94,6 +94,7 @@ public class JoglCube implements GLEventListener {
 
     @Override public void reshape(GLAutoDrawable d, int x, int y, int w, int h) {
         d.getGL().glViewport(0, 0, w, h);
+        System.out.println("reshape " + w + "x" + h);
     }
 
     @Override public void dispose(GLAutoDrawable d) {}

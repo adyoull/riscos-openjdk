@@ -161,10 +161,38 @@ index b30a901..879d92f 100644
          {
              final List<String> libsGL = new ArrayList<String>();
 diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLSurface.java b/src/jogl/classes/jogamp/opengl/egl/EGLSurface.java
-index 885be59..0fcc22b 100644
+index 885be59..1c4b6b9 100644
 --- a/src/jogl/classes/jogamp/opengl/egl/EGLSurface.java
 +++ b/src/jogl/classes/jogamp/opengl/egl/EGLSurface.java
-@@ -157,6 +157,17 @@ public class EGLSurface extends WrappedSurface {
+@@ -52,6 +52,27 @@ import jogamp.opengl.GLDrawableImpl;
+  * </pre>
+  */
+ public class EGLSurface extends WrappedSurface {
++    /**
++     * RISC OS: a GL view in a Wimp window's work area has a fixed place and
++     * size (riscos-mesa's EGL_WORK_AREA_*_RISCOS). On each outermost lock
++     * (each frame) ask the view whether its component moved or resized:
++     * if so, report the surface changed, so that GLDrawableImpl remakes the
++     * EGL surface before the context is made current on it. (This surface's
++     * lock never reaches the AWT window's own, which JOGL locks only rarely.)
++     */
++    @Override
++    public int lockSurface() throws com.jogamp.nativewindow.NativeWindowException, RuntimeException {
++        int res = super.lockSurface();
++        if( LOCK_SUCCESS == res && getLock().getHoldCount() == 1 ) {
++            final NativeSurface up = getUpstreamSurface();
++            if( up instanceof jogamp.nativewindow.riscos.WimpSurface &&
++                ((jogamp.nativewindow.riscos.WimpSurface) up).viewChanged() ) {
++                res = LOCK_SURFACE_CHANGED;
++            }
++        }
++        return res;
++    }
++
+     static boolean DEBUG = EGLDrawable.DEBUG || ProxySurface.DEBUG;
+ 
+     public static EGLSurface get(final NativeSurface surface) {
+@@ -157,6 +178,17 @@ public class EGLSurface extends WrappedSurface {
          if( isPBuffer ) {
              return EGLDrawableFactory.createPBufferSurfaceImpl(config, getSurfaceWidth(), getSurfaceHeight(), false);
          } else {
@@ -322,10 +350,10 @@ index 86de6e3..c9c5ab1 100644
          isQueueFlusherThread = null;
 diff --git a/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java b/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java
 new file mode 100644
-index 0000000..f7a1f7c
+index 0000000..9bb3dd4
 --- /dev/null
 +++ b/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,174 @@
 +/*
 + * RISC OS (OpenJDK's RISC OS port): JOGL's GLCanvas on a RISC OS AWT
 + * component. There is no native JAWT: OpenJDK's RISC OS toolkit gives what
@@ -432,6 +460,27 @@ index 0000000..f7a1f7c
 +    }
 +
 +    @Override
++    public boolean viewChanged() {
++        final Function<Object[], Object> h = hook();
++        if (h == null || view == null) {
++            return false;
++        }
++        final int[] v = (int[]) h.apply(new Object[] { "view", component });
++        if (v == null) {
++            return false;
++        }
++        v[3] = Math.max(1, v[3]);
++        v[4] = Math.max(1, v[4]);
++        if (Arrays.equals(v, view)) {
++            return false;
++        }
++        view = v;
++        generation++;
++        drawable = ((long) generation << 32) | (v[0] & 0xFFFFFFFFL);
++        return true;
++    }
++
++    @Override
 +    public void swapBegin() {
 +        final Function<Object[], Object> h = hook();
 +        if (h != null) {
@@ -481,10 +530,10 @@ index 0000000..f7a1f7c
 +}
 diff --git a/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java b/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java
 new file mode 100644
-index 0000000..eab731c
+index 0000000..a46de00
 --- /dev/null
 +++ b/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,30 @@
 +/*
 + * RISC OS (OpenJDK's RISC OS port): a native surface that is a GL view in a
 + * Wimp window, for riscos-mesa's eglCreateWindowSurface. No AWT here, so
@@ -509,4 +558,9 @@ index 0000000..eab731c
 +        redraws, and so the whole desktop) */
 +    void swapBegin();
 +    void swapEnd();
++
++    /** Has the view moved or resized since the EGL surface was made? If so
++        the view takes the new place (getEGLWindowAttribs), and the EGL
++        surface must be made again. Called each frame. */
++    boolean viewChanged();
 +}

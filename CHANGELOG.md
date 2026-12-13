@@ -44,6 +44,12 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
   | GLCanvas | 23 fps | 42 fps |
 
   Any animating Java program on RISC OS gets the same benefit.
+- **GLCanvas follows moves and resizes:** a new EGL surface is made each
+  time the canvas moves or resizes. Tested by dragging the window half off
+  the screen and back, and toggling it to full screen and back.
+- **Fix (0043), for every AWT/Swing program:** a window resized by the Wimp
+  (the size icon, toggle size) is now laid out again. Before, its contents
+  kept their old size.
 
 ## 12 Dec 2026 — M5: windows, Swing and JAR applications
 

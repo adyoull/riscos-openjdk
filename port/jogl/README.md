@@ -23,8 +23,10 @@ riscos-mesa's EGL. RISC3D decides where the GL calls go: the GPU
   the canvas's place (riscos-mesa's EGL_WORK_AREA_*_RISCOS). There is no
   native JAWT: the toolkit's "riscos.glview" desktop property gives the
   window, the place, a window lock (held around each eglSwapBuffers) and
-  plots the surface in its redraws (eglPlotSurfaceRISCOS). Moving or
-  resizing the canvas makes a new surface.
+  plots the surface in its redraws (eglPlotSurfaceRISCOS). Each frame JOGL's
+  EGL surface asks the view whether the canvas moved or resized, and a new
+  EGL surface is made at the new place (tested: window dragged half off the
+  screen and back, toggled to full screen 1918x1179 and back).
 
 Running it (the jars from the host Ant build, the natives in JOGL2):
 
@@ -36,4 +38,5 @@ Mesa 26.1.6 (GLES 3.1 too), all in hardware through RISC3D. JoglCube at
 320x240, asked for 60 fps: GLJPanel 49 fps, GLCanvas 42 fps (with the
 toolkit's adaptive polling, 0042; before it 33 and 23). Known: a crash in
 libEGL at exit, after the program has finished (handed to MESA); NEWT
-isn't done; a GLCanvas in a scrolled ScrollPane isn't placed right.
+isn't done; a GLCanvas in a scrolled ScrollPane isn't placed right
+(untested).

@@ -1,0 +1,30 @@
+From b6bbbbca69b83af7e77c8a0e4aa1f9495ee998fd Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 18:38:23 +0000
+Subject: [PATCH] RISC OS AWT: lay a window out again when the Wimp resizes it
+ (size icon, toggle size)
+
+---
+ .../unix/classes/sun/awt/riscos/RWindowPeer.java            | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+index a19f7fd30..0ca639cc7 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -250,6 +250,12 @@ void wimpMoved(int nx, int ny, int nw, int nh) {
+             RWimp.resize(handle, nw, nh);
+             AWTAccessor.getComponentAccessor().setSize(target, nw, nh);
+             post(new ComponentEvent(target, ComponentEvent.COMPONENT_RESIZED));
++            // The Wimp resized it (the size icon, toggle size): lay out the
++            // contents again at the new size, as Window.setSize would
++            SunToolkit.executeOnEventHandlerThread(target, () -> {
++                target.invalidate();
++                target.validate();
++            });
+             postPaint(0, 0, nw, nh);
+         }
+         if (moved) {
+-- 
+2.43.0
+
