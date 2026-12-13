@@ -23,6 +23,28 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
 - Known: libEGL crashes at exit, after the program has finished. Handed to
   MESA.
 
+### GLCanvas and frame rate (0040–0042)
+
+- JOGL's GLCanvas now draws straight into the Wimp window: an EGL surface in
+  the window's work area, at the canvas's position.
+- The AWT toolkit has a new `riscos.glview` desktop property for OpenGL
+  libraries. It gives:
+  - the canvas's place in the window;
+  - the window lock, held around each swap;
+  - plotting of GL surfaces in the toolkit's redraws and updates.
+- **Adaptive polling:** for 10 cs after any drawing, the Wimp thread polls
+  without an idle wait. While the Wimp thread waits, the whole task (every
+  Java thread with it) is paged out, so animations ran only between polls.
+  Idle programs keep the 2 cs wait. `-Driscos.awt.pollcs` sets that wait.
+- JoglCube on the Pi 4, at 320x240 and asked for 60 fps:
+
+  | | Before | After |
+  |---|---|---|
+  | GLJPanel | 33 fps | 49 fps |
+  | GLCanvas | 23 fps | 42 fps |
+
+  Any animating Java program on RISC OS gets the same benefit.
+
 ## 12 Dec 2026 — M5: windows, Swing and JAR applications
 
 ### The Java commands

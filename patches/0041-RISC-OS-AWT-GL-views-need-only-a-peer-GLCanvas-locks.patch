@@ -1,0 +1,58 @@
+From 52222bf3cb77c2ce7bbfcd6a76e67af477784264 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 12:22:56 +0000
+Subject: [PATCH 41/42] RISC OS AWT: GL views need only a peer (GLCanvas locks
+ in addNotify); riscos.awt.pollcs
+
+---
+ .../unix/classes/sun/awt/riscos/RToolkit.java       | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 92dc28d21..2ed0c6b6b 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -167,6 +167,13 @@ static String taskName() {
+     private static int lastX = -1, lastY = -1;
+     private static volatile RWindowPeer pointerPeer;
+ 
++    /** Wimp_PollIdle's time between null events, centiseconds
++        (-Driscos.awt.pollcs, 0 to 10; default 2). While the Wimp thread
++        waits in it the whole task is paged out, Java's other threads too,
++        so a shorter time gives an animation (an OpenGL view) more turns. */
++    private static final int POLL_CS = Math.max(0, Math.min(10,
++            Integer.getInteger("riscos.awt.pollcs", 2)));
++
+     /** Called on the Wimp thread (riscos_wimp.c), for the life of the program. */
+     static void wimpThreadRun() {
+         task = RWimp.init(taskName());
+@@ -184,7 +191,7 @@ static void wimpThreadRun() {
+         int[] b = new int[64];
+         long polls = 0;
+         for (;;) {
+-            int reason = RWimp.poll(b, 2);
++            int reason = RWimp.poll(b, POLL_CS);
+             if (TRACE != null && (++polls % 500 == 0 || reason != RWimp.NULL_REASON)) {
+                 trace("poll " + polls + " reason " + reason);
+             }
+@@ -942,7 +949,7 @@ protected boolean syncNativeQueue(long timeout) {
+      * <ul>
+      * <li>{"view", Component}: int[] { window handle, work area x, work
+      *     area y (OS units, for EGL_WORK_AREA_X/Y_RISCOS), width, height
+-     *     (pixels) }, or null if it isn't showing in one of our windows;
++     *     (pixels) }, or null if it has no peer in one of our windows;
+      * <li>{"lock"}, {"unlock"}: the window lock, held across a frame, as
+      *     eglSwapBuffers plots into the window (re-entrant);
+      * <li>{"surface", Integer handle, Long display, Long surface, Boolean
+@@ -956,7 +963,7 @@ protected boolean syncNativeQueue(long timeout) {
+                 Component c = (Component) a[1];
+                 Window w = c instanceof Window ? (Window) c : javax.swing.SwingUtilities.getWindowAncestor(c);
+                 Object wp = w != null ? sun.awt.AWTAccessor.getComponentAccessor().getPeer(w) : null;
+-                if (!(wp instanceof RWindowPeer) || !c.isShowing()) {
++                if (!(wp instanceof RWindowPeer) || !c.isDisplayable()) {
+                     return null;
+                 }
+                 int x = 0, y = 0;
+-- 
+2.43.0
+

@@ -47,6 +47,12 @@ public class JoglCube implements GLEventListener {
         anim.stop();
         SwingUtilities.invokeAndWait(() -> frame[0].dispose());
         System.out.println("disposed");
+        Object hook = java.awt.Toolkit.getDefaultToolkit().getDesktopProperty("riscos.glview");
+        if (hook instanceof java.util.function.Function) {
+            @SuppressWarnings("unchecked")
+            int[] st = (int[]) ((java.util.function.Function<Object[], Object>) hook).apply(new Object[] { "stats" });
+            System.out.println("polls " + st[0] + ", without waiting " + st[1] + ", flushes " + st[2] + ", GL frames " + st[3]);
+        }
         System.exit(0);
     }
 

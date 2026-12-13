@@ -14,7 +14,7 @@ index 4644163..886eac7 100644
      return null;
    }
 diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java b/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java
-index ef3c96a..369a725 100644
+index ef3c96a..de42b25 100644
 --- a/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java
 +++ b/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java
 @@ -37,6 +37,7 @@
@@ -36,6 +36,29 @@ index ef3c96a..369a725 100644
                  EGL.eglDestroySurface(eglDevice.getHandle(), eglSurfHandle);
                  eglSurf.setSurfaceHandle(EGL.EGL_NO_SURFACE);
              }
+@@ -113,7 +118,21 @@ public class EGLDrawable extends GLDrawableImpl {
+         if(doubleBuffered) {
+             final EGLGraphicsDevice eglDevice = (EGLGraphicsDevice) surface.getGraphicsConfiguration().getScreen().getDevice();
+             // single-buffer is already filtered out @ GLDrawableImpl#swapBuffers()
+-            if(!EGL.eglSwapBuffers(eglDevice.getHandle(), surface.getSurfaceHandle())) {
++            final NativeSurface up = ((EGLSurface) surface).getUpstreamSurface();
++            final jogamp.nativewindow.riscos.WimpSurface ws =
++                up instanceof jogamp.nativewindow.riscos.WimpSurface ? (jogamp.nativewindow.riscos.WimpSurface) up : null;
++            if( null != ws ) {
++                ws.swapBegin(); // RISC OS: the swap plots into the window: the toolkit's window lock
++            }
++            final boolean ok;
++            try {
++                ok = EGL.eglSwapBuffers(eglDevice.getHandle(), surface.getSurfaceHandle());
++            } finally {
++                if( null != ws ) {
++                    ws.swapEnd();
++                }
++            }
++            if(!ok) {
+                 throw new GLException("Error swapping buffers, eglError "+toHexString(EGL.eglGetError())+", "+this);
+             }
+         }
 diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java b/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java
 index 4c6da35..806fca6 100644
 --- a/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java
@@ -299,18 +322,18 @@ index 86de6e3..c9c5ab1 100644
          isQueueFlusherThread = null;
 diff --git a/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java b/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java
 new file mode 100644
-index 0000000..80ab26b
+index 0000000..f7a1f7c
 --- /dev/null
 +++ b/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,153 @@
 +/*
 + * RISC OS (OpenJDK's RISC OS port): JOGL's GLCanvas on a RISC OS AWT
 + * component. There is no native JAWT: OpenJDK's RISC OS toolkit gives what
 + * JAWT would, through its "riscos.glview" desktop property (public API:
 + * a Function<Object[], Object>):
 + *   {"view", Component} -> int[] { window, work area x, y (OS units), w, h }
-+ *   {"lock"} / {"unlock"} -> the window lock, held while the surface is
-+ *                            locked (eglSwapBuffers plots into the window)
++ *   {"lock"} / {"unlock"} -> the window lock, held around eglSwapBuffers
++ *                            (it plots into the window); also marks a frame
 + *   {"surface", Integer window, Long dpy, Long surf, Boolean add}
 + * The surface handle is the Wimp window handle with a generation number in
 + * its top 32 bits, which changes when the view moves or resizes: JOGL then
@@ -386,11 +409,13 @@ index 0000000..80ab26b
 +            return LOCK_SURFACE_NOT_READY;
 +        }
 +        final int[] v = (int[]) h.apply(new Object[] { "view", component });
-+        if (v == null || v[3] <= 0 || v[4] <= 0) {
++        if (v == null) {
 +            return LOCK_SURFACE_NOT_READY;
 +        }
-+        h.apply(LOCK);
-+        locked = true;
++        // Not laid out yet (GLCanvas locks in addNotify): 1x1 for now; the
++        // real size is a new generation, and so a new EGL surface
++        v[3] = Math.max(1, v[3]);
++        v[4] = Math.max(1, v[4]);
 +        if (!Arrays.equals(v, view)) {
 +            view = v;
 +            generation++;
@@ -404,6 +429,19 @@ index 0000000..80ab26b
 +
 +    @Override
 +    protected void unlockSurfaceImpl() throws NativeWindowException {
++    }
++
++    @Override
++    public void swapBegin() {
++        final Function<Object[], Object> h = hook();
++        if (h != null) {
++            h.apply(LOCK);
++            locked = true;
++        }
++    }
++
++    @Override
++    public void swapEnd() {
 +        if (locked) {
 +            locked = false;
 +            hook.apply(UNLOCK);
@@ -443,10 +481,10 @@ index 0000000..80ab26b
 +}
 diff --git a/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java b/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java
 new file mode 100644
-index 0000000..e161d19
+index 0000000..eab731c
 --- /dev/null
 +++ b/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,25 @@
 +/*
 + * RISC OS (OpenJDK's RISC OS port): a native surface that is a GL view in a
 + * Wimp window, for riscos-mesa's eglCreateWindowSurface. No AWT here, so
@@ -464,4 +502,11 @@ index 0000000..e161d19
 +    /** EGL made (add) or destroyed (!add) a surface on this view: the
 +        window's redraws plot it (eglPlotSurfaceRISCOS) while it lives */
 +    void eglSurfaceChanged(long eglDisplay, long eglSurface, boolean add);
++
++    /** Around eglSwapBuffers, which plots into the window: the toolkit's
++        window lock (not held across a whole frame: JOGL can keep a surface
++        locked from frame to frame, and a held lock would stop the toolkit's
++        redraws, and so the whole desktop) */
++    void swapBegin();
++    void swapEnd();
 +}

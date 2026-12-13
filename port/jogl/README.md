@@ -15,7 +15,16 @@ riscos-mesa's EGL. RISC3D decides where the GL calls go: the GPU
 - `javagl-link.sh`: links `bin.javagl`. crossdev's mixed `dlopen` can only
   open libraries loaded at start-up, so this launcher is linked with JOGL's
   libraries and Mesa's. Plain `java` doesn't load Mesa.
-- `JoglCube.java`: a test (a spinning cube in a GLJPanel).
+- `JoglCube.java`: a test, a spinning cube: `JoglCube secs [fps] [canvas]`
+  (a GLJPanel, or with `canvas` a GLCanvas). It prints the toolkit's
+  pacing counts at the end.
+- **GLCanvas** (patches 0040–0042 in OpenJDK, `RISCOSJAWTWindow` here):
+  drawn straight into the Wimp window, as an EGL surface in the work area at
+  the canvas's place (riscos-mesa's EGL_WORK_AREA_*_RISCOS). There is no
+  native JAWT: the toolkit's "riscos.glview" desktop property gives the
+  window, the place, a window lock (held around each eglSwapBuffers) and
+  plots the surface in its redraws (eglPlotSurfaceRISCOS). Moving or
+  resizing the canvas makes a new surface.
 
 Running it (the jars from the host Ant build, the natives in JOGL2):
 
@@ -23,7 +32,8 @@ Running it (the jars from the host Ant build, the natives in JOGL2):
     <OpenJDK$Dir>.bin.javagl -Djava.library.path=/<JOGL natives dir> -cp gluegen-rt.jar;jogl-all.jar;app.jar App
 
 Tested on the Pi 4 (13 Dec 2026): GL_RENDERER V3D 4.2.14.0, GL 2.1
-Mesa 26.1.6 (GLES 3.1 too), all in hardware through RISC3D. JoglCube spins
-at about 33 fps in a 320x240 GLJPanel. Known: a crash in libEGL at exit,
-after the program has finished (handed to MESA); GLCanvas (heavyweight)
-and NEWT aren't done.
+Mesa 26.1.6 (GLES 3.1 too), all in hardware through RISC3D. JoglCube at
+320x240, asked for 60 fps: GLJPanel 49 fps, GLCanvas 42 fps (with the
+toolkit's adaptive polling, 0042; before it 33 and 23). Known: a crash in
+libEGL at exit, after the program has finished (handed to MESA); NEWT
+isn't done; a GLCanvas in a scrolled ScrollPane isn't placed right.
