@@ -13,6 +13,8 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
   - They aren't set if another Java has been seen (`Java$Dir`), and a Java
     seen later replaces them.
   - The names have been sent to Packages for allocation.
+  - Tested on the Pi in a TaskWindow: `java -version`, `javac -version`,
+    `jar --version`, `keytool -help` and `serialver` all worked.
 
 ### AWT's own components and menus (0038)
 - Programs that use AWT's own components now run. These are `Canvas`,
