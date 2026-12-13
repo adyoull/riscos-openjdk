@@ -37,6 +37,18 @@ mkdir -p "$D/bin" "$D/lib/server"
 cp $M/bin/java "$D/bin/java,e1f"
 for f in $M/lib/*.so; do cp $f "$D/lib/$(basename $f),e1f"; done
 cp $M/lib/server/libjvm.so "$D/lib/server/libjvm.so,e1f"
+# OpenGL (JOGL): bin.javagl (jogl/javagl-link.sh) is java linked with JOGL's
+# natives and riscos-mesa's libraries; the natives go in lib, beside the
+# JDK's (JOGL looks there), and JOGL's jars in lib.jogl. Mesa comes from
+# !MesaLibs at run time.
+if [ -f $M/bin/javagl ]; then
+  cp $M/bin/javagl "$D/bin/javagl,e1f"
+  for f in $M/jogl/*.so; do cp $f "$D/lib/$(basename $f),e1f"; done
+  G=${JOGAMP:-${OPENJDK_WORK:-$HOME/openjdk-work}/jogamp}
+  mkdir -p "$D/lib/jogl"
+  cp $(find $G/gluegen/build -name gluegen-rt.jar | head -1) "$D/lib/jogl/gluegen-rt.jar,ffd"
+  cp $G/jogl/build/jar/jogl-all.jar "$D/lib/jogl/jogl-all.jar,ffd"
+fi
 # The image: lib (modules, jvm.cfg, tzdb.dat, ct.sym, security, ...),
 # conf, legal, release. Text files are Text (fff), the rest Data (ffd).
 ( cd $I && find . -type f ) | while read -r f; do
@@ -48,6 +60,6 @@ cp $M/lib/server/libjvm.so "$D/lib/server/libjvm.so,e1f"
   cp "$I/$f" "$D/$f,$t"
 done
 # RiscJAR, the JAR-to-application utility, goes beside it
-if [ -d $J/port/riscos/'!RiscJAR' ]; then cp -r $J/port/riscos/'!RiscJAR' $J/dist/; fi
+if [ -d "$P"/riscos/'!RiscJAR' ]; then cp -r "$P"/riscos/'!RiscJAR' $J/dist/; fi
 ( cd $J/dist && rm -f OpenJDK-riscos.zip && zip -qr OpenJDK-riscos.zip '!OpenJDK' $( [ -d '!RiscJAR' ] && echo '!RiscJAR' ) )
 du -sh "$D"; find "$D" -type f | wc -l; ls -la $J/dist/OpenJDK-riscos.zip

@@ -6,6 +6,8 @@ If "<OpenJDK$Dir>" = "" Then Set OpenJDK$Dir <Obey$Dir>
 | through OpenJDK: (lib for most, lib.server for the VM, libjvm)
 Set OpenJDK$Path <OpenJDK$Dir>.lib.,<OpenJDK$Dir>.lib.server.
 Set java$LD$Env "LD_LIBRARY_PATH=/OpenJDK:"
+| bin.javagl, java for OpenGL programs (JOGL): riscos-mesa's libraries too
+Set javagl$LD$Env "LD_LIBRARY_PATH=/OpenJDK:;/MesaLibs:"
 IfThere <OpenJDK$Dir>.!Sprites Then IconSprites <OpenJDK$Dir>.!Sprites
 | The usual Java commands (java, javac, jar, keytool...), unless another
 | Java has been seen: see Commands
