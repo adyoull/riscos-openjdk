@@ -1,0 +1,16 @@
+diff --git a/src/java/jogamp/common/os/PlatformPropsImpl.java b/src/java/jogamp/common/os/PlatformPropsImpl.java
+index aedf288..5f90dd3 100644
+--- a/src/java/jogamp/common/os/PlatformPropsImpl.java
++++ b/src/java/jogamp/common/os/PlatformPropsImpl.java
+@@ -520,6 +520,11 @@ public abstract class PlatformPropsImpl {
+         if ( osLower.startsWith("linux") ) {
+             return OSType.LINUX;
+         }
++        if ( osLower.startsWith("risc os") ) {
++            // RISC OS (OpenJDK's RISC OS port): an ELF system with UnixLib's
++            // POSIX layer, dlopen and ld-riscos; treated as Linux
++            return OSType.LINUX;
++        }
+         if ( osLower.startsWith("freebsd") ) {
+             return OSType.FREEBSD;
+         }

@@ -1,0 +1,88 @@
+diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLDynamicLibraryBundleInfo.java b/src/jogl/classes/jogamp/opengl/egl/EGLDynamicLibraryBundleInfo.java
+index 8d993ab..1fa9704 100644
+--- a/src/jogl/classes/jogamp/opengl/egl/EGLDynamicLibraryBundleInfo.java
++++ b/src/jogl/classes/jogamp/opengl/egl/EGLDynamicLibraryBundleInfo.java
+@@ -47,6 +47,25 @@ import com.jogamp.opengl.egl.EGL;
+  * Currently two implementations exist, one for ES1 and one for ES3 and ES2.
+  */
+ public abstract class EGLDynamicLibraryBundleInfo extends GLDynamicLibraryBundleInfo {
++    /** RISC OS (OpenJDK's port): GL and GLES are riscos-mesa's libOSMesa, after its GPU
++        library (loaded first and globally, so a native Pi 4 can draw on the GPU); RISC3D,
++        inside riscos-mesa's EGL, decides where each context's calls go. */
++    static boolean isRISCOS() {
++        return com.jogamp.common.os.Platform.getOSName().toLowerCase().startsWith("risc os");
++    }
++
++    static List<List<String>> riscosLibs(final List<String> egl) {
++        final List<List<String>> l = new ArrayList<List<String>>();
++        final List<String> gpu = new ArrayList<String>();
++        gpu.add("libMesaGPU.so.1");
++        l.add(gpu);
++        final List<String> gl = new ArrayList<String>();
++        gl.add("libOSMesa.so.8");
++        l.add(gl);
++        l.add(egl);
++        return l;
++    }
++
+     private static final List<String> glueLibNames;
+     static {
+         glueLibNames = new ArrayList<String>();
+diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLES1DynamicLibraryBundleInfo.java b/src/jogl/classes/jogamp/opengl/egl/EGLES1DynamicLibraryBundleInfo.java
+index 3c7ee41..cd8f9a1 100644
+--- a/src/jogl/classes/jogamp/opengl/egl/EGLES1DynamicLibraryBundleInfo.java
++++ b/src/jogl/classes/jogamp/opengl/egl/EGLES1DynamicLibraryBundleInfo.java
+@@ -38,6 +38,9 @@ public final class EGLES1DynamicLibraryBundleInfo extends EGLDynamicLibraryBundl
+ 
+     @Override
+     public final List<List<String>> getToolLibNames() {
++        if( isRISCOS() ) {
++            return riscosLibs(getEGLLibNamesList());
++        }
+         final List<List<String>> libsList = new ArrayList<List<String>>();
+         {
+             final List<String> libsGL = new ArrayList<String>();
+diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLES2DynamicLibraryBundleInfo.java b/src/jogl/classes/jogamp/opengl/egl/EGLES2DynamicLibraryBundleInfo.java
+index 401b3b6..e98391e 100644
+--- a/src/jogl/classes/jogamp/opengl/egl/EGLES2DynamicLibraryBundleInfo.java
++++ b/src/jogl/classes/jogamp/opengl/egl/EGLES2DynamicLibraryBundleInfo.java
+@@ -46,6 +46,9 @@ public final class EGLES2DynamicLibraryBundleInfo extends EGLDynamicLibraryBundl
+ 
+     @Override
+     public final List<List<String>> getToolLibNames() {
++        if( isRISCOS() ) {
++            return riscosLibs(getEGLLibNamesList());
++        }
+ 
+         final List<List<String>> libsList = new ArrayList<List<String>>();
+         {
+diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLGLnDynamicLibraryBundleInfo.java b/src/jogl/classes/jogamp/opengl/egl/EGLGLnDynamicLibraryBundleInfo.java
+index b30a901..879d92f 100644
+--- a/src/jogl/classes/jogamp/opengl/egl/EGLGLnDynamicLibraryBundleInfo.java
++++ b/src/jogl/classes/jogamp/opengl/egl/EGLGLnDynamicLibraryBundleInfo.java
+@@ -51,6 +51,9 @@ public final class EGLGLnDynamicLibraryBundleInfo extends EGLDynamicLibraryBundl
+ 
+     @Override
+     public final List<List<String>> getToolLibNames() {
++        if( isRISCOS() ) {
++            return riscosLibs(getEGLLibNamesList());
++        }
+         final List<List<String>> libsList = new ArrayList<List<String>>();
+         {
+             final List<String> libsGL = new ArrayList<String>();
+diff --git a/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java b/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java
+index a7a022c..6257666 100644
+--- a/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java
++++ b/src/nativewindow/classes/com/jogamp/nativewindow/NativeWindowFactory.java
+@@ -155,6 +155,11 @@ public abstract class NativeWindowFactory {
+             case SUNOS:
+             case HPUX:
+             default:
++              if( PlatformPropsImpl.OS_lower.startsWith("risc os") ) {
++                  // RISC OS: no X11; everything through EGL (riscos-mesa's
++                  // libEGL, where RISC3D picks the GPU or software)
++                  return TYPE_EGL;
++              }
+               if( debug ) {
+                   guessX(true);
+                   guessWayland(true);
