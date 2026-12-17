@@ -164,3 +164,31 @@ Screenshots are in `OpenJDK/screenshots/` on HIKVISION.
 
 - **Status:** fixed (0049): JMenuBar → Wimp menu on Menu, as riscos-gtk does.
   Screenshot `logisim-wimp-menu`.
+
+## RA-15 NASA WorldWind Java hangs while opening its window (17 Dec)
+
+- **Status:** fixed in JOGL (jogl-riscos.patch, `JAWTUtil.<clinit>`).
+- **Cause:** the main thread holds the AWT tree lock in `pack()` when JOGL's
+  `JAWTUtil` loads, and its static initializer did `invokeAndWait` on the
+  event thread, which was waiting for the same lock.
+- **Now:** WorldWind opens: layer panel, status bar and "Downloading" all update.
+- **Still open:** the globe area stays black (RA-17).
+
+## RA-16 Every JOGL program crashes at exit (pc=0 in a native thread) (17 Dec)
+
+- **Status:** handed to MESA
+  (`MESA/handoffs/2026-12-17-openjdk-libegl-thread-key-destructor-glflush-null.md`).
+- **Seen:** `SIGSEGV at pc=0x00000000`, "Current thread is native thread", after
+  JoglCube prints "disposed"; also when WorldWind quits.
+- **Cause:** libEGL's per-thread `pthread_key` destructor (0x158b8 in
+  30test1) calls `glFlush` for a context JOGL has already destroyed, through
+  a dispatch entry that is 0.
+- **History:** in every javagl run since 13 Dec 11:28. It was missed because
+  the tests only looked at the fps line. Not caused by any OpenJDK change
+  (bisected: launcher, toolkit, CDS, fonts, JOGL all ruled out).
+
+## RA-17 WorldWind globe is black (17 Dec)
+
+- **Status:** open.
+- **Seen:** WorldWind logs "The operating system this program is running on is
+  not recognized." (`AbstractFileStore`, from `Configuration.isXxxOS()`).

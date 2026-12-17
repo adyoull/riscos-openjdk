@@ -365,7 +365,7 @@ index a4fcb1d..71c3df1 100644
                  } else if (TYPE_MACOSX == windowingType) {
                      windowClassName = "jogamp.nativewindow.jawt.macosx.MacOSXJAWTWindow";
 diff --git a/src/nativewindow/classes/jogamp/nativewindow/jawt/JAWTUtil.java b/src/nativewindow/classes/jogamp/nativewindow/jawt/JAWTUtil.java
-index 86de6e3..c9c5ab1 100644
+index 86de6e3..40650f1 100644
 --- a/src/nativewindow/classes/jogamp/nativewindow/jawt/JAWTUtil.java
 +++ b/src/nativewindow/classes/jogamp/nativewindow/jawt/JAWTUtil.java
 @@ -334,7 +334,9 @@ public class JAWTUtil {
@@ -379,6 +379,19 @@ index 86de6e3..c9c5ab1 100644
          // Headless case
          jawtLockObject = null;
          isQueueFlusherThread = null;
+@@ -467,7 +469,11 @@ public class JAWTUtil {
+     // trigger native AWT toolkit / properties initialization
+     Map<?,?> desktophints = null;
+     try {
+-        if(EventQueue.isDispatchThread()) {
++        // RISC OS: the toolkit's properties need no event thread, and the
++        // first GLCanvas.addNotify (here) can be under the AWT tree lock on
++        // another thread (NASA WorldWind packs its frame on main): waiting
++        // for the event thread there deadlocks.
++        if(EventQueue.isDispatchThread() || com.jogamp.common.os.Platform.getOSName().toLowerCase().startsWith("risc os")) {
+             desktophints = (Map<?,?>)(Toolkit.getDefaultToolkit().getDesktopProperty("awt.font.desktophints"));
+         } else {
+             final ArrayList<Map<?,?>> desktophintsBucket = new ArrayList<Map<?,?>>(1);
 diff --git a/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java b/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java
 new file mode 100644
 index 0000000..72a932d
