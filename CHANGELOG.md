@@ -58,6 +58,27 @@ The issues they showed are in `docs/real-app-issues.md` (RA-1 to RA-12).
   Checked on the Pi: a directory and a `file:` URI open Filer windows, and
   https://www.riscosopen.org/ opens in Iris (screenshot `desktop-browse-iris`).
 
+### Printing, dragging out, clipboard pictures (0052-0054)
+
+- **Printing** (`java.awt.print`, `javax.print`): Java prints on the printer
+  !Printers has chosen. Each page is drawn into a 150 dpi picture
+  (`-Driscos.print.dpi`) and printed through the printer driver as a sprite
+  filling the printable area, so any RISC OS printer driver takes it. The
+  paper is the driver's. While a page goes to the driver, the toolkit holds
+  its polling and redraws (the driver captures all of the task's drawing).
+  Checked on the Pi with the PDF (PostScript) printer: screenshot
+  `java-print-test-page`.
+- **Dragging out** (`java.awt.dnd`): the data's file icon follows the
+  pointer; files are offered with DataLoad, text and pictures with DataSave
+  then DataLoad (the PRM's protocol). A drop on Java's own window works too.
+  Checked on the Pi: text dragged to a Filer window saved as TextFile, and
+  into a text field in the same program (screenshots `drag-text-out-of-java`,
+  `drag-drop-within-java`).
+- **Clipboard pictures**: copying offers PNG, a sprite or JPEG, whichever
+  the receiver asks for first; pasting takes text, PNG, a sprite or JPEG
+  (`-Driscos.clipboard.types` changes the order). Checked on the Pi between
+  two Java programs, through PNG and through a sprite.
+
 ### OpenGL
 
 - A GLCanvas inside a ScrollPane is clipped to the viewport, in redraws and

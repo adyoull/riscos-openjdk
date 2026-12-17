@@ -15,7 +15,8 @@ ordinary Wimp windows (toolkit `sun.awt.riscos`, natives in
 `libriscoswimp`), with a RISC OS look and feel. They behave as RISC OS
 programs do: Swing menu bars become Wimp menus on Menu; the clipboard works both ways and files
 can be dropped onto windows; `Desktop.open`/`browse` hand files and links
-to the Filer and the browser; titles end in " *" when a
+to the Filer and the browser; programs print through !Printers' driver;
+dragging out and pictures on the clipboard work; titles end in " *" when a
 document is modified; PreQuit (desktop shutdown) asks about unsaved work;
 text is in the machine's alphabet; text is anti-aliased in the desktop's
 fonts (Homerton, Trinity, Corpus) with DejaVu and a bundled Noto Emoji as
@@ -196,8 +197,7 @@ cores.
   link-level entries (`tests/ifconf.c` shows what it lists).
 - Virtual threads doing socket I/O would use the epoll poller, which isn't
   there.
-- Desktop: no colour emoji (FreeType in JDK 25 draws them monochrome); no
-  printing yet; no JavaFX or LWJGL; JNA has no RISC OS build. OpenGL is 2.1
+- Desktop: no colour emoji (FreeType in JDK 25 draws them monochrome); no JavaFX or LWJGL; JNA has no RISC OS build. OpenGL is 2.1
   (compatibility). See `docs/real-app-issues.md`.
 
 ## Copyright and licence

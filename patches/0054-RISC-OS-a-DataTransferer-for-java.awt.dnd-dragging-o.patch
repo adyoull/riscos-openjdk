@@ -1,0 +1,146 @@
+From 37f79c220347d20f566a69216135e2e5c2e14f5d Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 20:44:30 +0000
+Subject: [PATCH] RISC OS: a DataTransferer for java.awt.dnd (dragging out)
+
+---
+ .../sun/awt/riscos/RDataTransferer.java       | 110 ++++++++++++++++++
+ .../unix/classes/sun/awt/riscos/RToolkit.java |   5 +
+ 2 files changed, 115 insertions(+)
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RDataTransferer.java
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RDataTransferer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RDataTransferer.java
+new file mode 100644
+index 000000000..4c1d2c9df
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RDataTransferer.java
+@@ -0,0 +1,110 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.awt.riscos;
++
++import java.awt.Image;
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.HashMap;
++import java.util.Map;
++
++import sun.awt.datatransfer.DataTransferer;
++import sun.awt.datatransfer.ToolkitThreadBlockedHandler;
++
++/**
++ * The toolkit's DataTransferer, which java.awt.dnd's drag source needs. Our
++ * drags and the clipboard move data by RISC OS filetype themselves
++ * (RDragOut, RClipboard), so no native formats are named here: each name
++ * is only given a number.
++ */
++final class RDataTransferer extends DataTransferer {
++
++    static final RDataTransferer INSTANCE = new RDataTransferer();
++
++    private final Map<String, Long> ids = new HashMap<>();
++    private final Map<Long, String> names = new HashMap<>();
++
++    private RDataTransferer() {}
++
++    @Override public String getDefaultUnicodeEncoding() { return "UTF-8"; }
++    @Override public boolean isLocaleDependentTextFormat(long format) { return false; }
++    @Override public boolean isFileFormat(long format) { return false; }
++    @Override public boolean isImageFormat(long format) { return false; }
++
++    @Override
++    protected synchronized Long getFormatForNativeAsLong(String str) {
++        Long id = ids.get(str);
++        if (id == null) {
++            id = (long) (ids.size() + 1);
++            ids.put(str, id);
++            names.put(id, str);
++        }
++        return id;
++    }
++
++    @Override
++    protected synchronized String getNativeForFormat(long format) {
++        return names.get(format);
++    }
++
++    @Override
++    protected ByteArrayOutputStream convertFileListToBytes(ArrayList<String> fileList) throws IOException {
++        ByteArrayOutputStream out = new ByteArrayOutputStream();
++        for (String f : fileList) {
++            out.write(f.getBytes(StandardCharsets.UTF_8));
++            out.write(0);
++        }
++        return out;
++    }
++
++    @Override
++    protected String[] dragQueryFile(byte[] bytes) {
++        return null;
++    }
++
++    @Override
++    protected Image platformImageBytesToImage(byte[] bytes, long format) throws IOException {
++        throw new IOException("no native image formats");
++    }
++
++    @Override
++    protected byte[] imageToPlatformBytes(Image image, long format) throws IOException {
++        throw new IOException("no native image formats");
++    }
++
++    private final ToolkitThreadBlockedHandler blocked = new ToolkitThreadBlockedHandler() {
++        @Override public void lock() {}
++        @Override public void unlock() {}
++        @Override public void enter() {}
++        @Override public void exit() {}
++    };
++
++    @Override
++    public ToolkitThreadBlockedHandler getToolkitThreadBlockedHandler() {
++        return blocked;
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 6ac49b99b..1bf298566 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -1071,6 +1071,11 @@ protected boolean syncNativeQueue(long timeout) {
+     @Override public void ungrab(Window w) {}
+     @Override public boolean isDesktopSupported() { return true; }
+ 
++    @Override
++    public sun.awt.datatransfer.DataTransferer getDataTransferer() {
++        return RDataTransferer.INSTANCE;
++    }
++
+     /** Dragging out of Java: the Wimp's drag, then the data transfer protocol (RDragOut). */
+     @Override
+     public java.awt.dnd.peer.DragSourceContextPeer createDragSourceContextPeer(java.awt.dnd.DragGestureEvent dge) {
+-- 
+2.43.0
+
