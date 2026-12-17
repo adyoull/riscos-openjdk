@@ -1,12 +1,20 @@
-REM >!RunImage  RiscJAR: makes a RISC OS application from a Java JAR file
+REM >!RunImage  RiscJAR: makes a RISC OS application from a Java program
 REM Copyright (c) 2026, Andrew Youll. GPLv2 + Classpath Exception, as OpenJDK.
-REM Drop a JAR on the iconbar icon; drag the application icon from the Save box to
-REM a directory display (or type a full path and click Save). The new !Name holds
-REM the JAR and a !Run that runs it with !OpenJDK.
-version$ = "0.04 (17 Dec 2026)"
-DIM b% 1024, msgs% 32, nameb% 256, memb% 16, nval% 32, mval% 32, sval% 16, savet% 8, mb% 128, cl% 32, clv% 16
-DIM area% 20000
-jar$ = "" : dsref% = 0 : quit% = FALSE
+REM Drop a JAR, or a directory holding a Java application, on the icon bar
+REM icon. In the window: more JARs, a Sprite file or a picture for the icon,
+REM the main class, Java options, arguments, OpenGL. Drag the application
+REM icon to a directory display (or type a full path and click Save).
+version$ = "0.10 (17 Dec 2026)"
+DIM b% 1024, msgs% 32, vb% 256
+DIM nameb% 256, memb% 16, mainb% 128, optb% 256, argb% 256, infob% 128
+DIM nval% 32, mval% 32, sval% 16, savet% 8, mb% 32, mainl% 32, optl% 32, argl% 32
+DIM cl% 32, clv% 16, gll% 32, glv% 16, tval% 8
+DIM area% 200000
+DIM extra$(32)
+q$ = CHR$34
+src$ = "" : srcdir% = FALSE : nextra% = 0 : icon$ = "" : icondesc$ = "RiscJAR's"
+cpdir$ = "" : helpwait% = FALSE : helpkind$ = "" : helptime% = 0 : helpsrc$ = ""
+dsref% = 0 : quit% = FALSE
 msgs%!0 = 1 : msgs%!4 = 2 : msgs%!8 = 3 : msgs%!12 = 0
 SYS "Wimp_Initialise", 380, &4B534154, "RiscJAR", msgs% TO , task%
 PROCiconbar
@@ -14,8 +22,14 @@ PROCsavebox
 PROCmenu
 ON ERROR PROCerror
 REPEAT
-  SYS "Wimp_Poll", &1831, b% TO reason%
+  IF helpwait% THEN
+    SYS "OS_ReadMonotonicTime" TO t%
+    SYS "Wimp_PollIdle", &1830, b%, t% + 50 TO reason%
+  ELSE
+    SYS "Wimp_Poll", &1831, b% TO reason%
+  ENDIF
   CASE reason% OF
+    WHEN 0 : PROCcheckhelp
     WHEN 2 : SYS "Wimp_OpenWindow", , b%
     WHEN 3 : SYS "Wimp_CloseWindow", , b%
     WHEN 6 : PROCclick
@@ -33,6 +47,7 @@ LOCAL e%
 e% = b% + 512
 !e% = ERR
 $(e% + 4) = REPORT$ + " (line " + STR$ERL + ")" + CHR$0
+SYS "Hourglass_Smash"
 SYS "Wimp_ReportError", e%, 3, "RiscJAR" TO , r%
 IF r% = 2 THEN SYS "Wimp_CloseDown", task%, &4B534154 : END
 ENDPROC
@@ -45,6 +60,27 @@ $(e% + 4) = t$ + CHR$0
 SYS "Wimp_ReportError", e%, 1, "RiscJAR"
 ENDPROC
 
+DEF FNvar(v$)
+LOCAL l%, f%
+SYS "XOS_ReadVarVal", v$, vb%, 255, 0, 3 TO , , l% ; f%
+IF (f% AND 1) <> 0 THEN =""
+vb%?l% = 13
+=$vb%
+
+DEF FNleaf(p$)
+LOCAL i%
+i% = INSTR(p$, ".")
+WHILE i% : p$ = MID$(p$, i% + 1) : i% = INSTR(p$, ".") : ENDWHILE
+=p$
+
+DEF FNtype(p$)
+LOCAL o%, t%, f%
+SYS "XOS_File", 23, p$ TO o%, , , , , , t% ; f%
+IF (f% AND 1) <> 0 OR o% = 0 THEN =-1
+IF o% = 2 THEN =&1000
+IF o% = 3 THEN =&2000
+=t%
+
 DEF PROCiconbar
 LOCAL i%
 i% = b% + 256
@@ -55,39 +91,62 @@ $(i% + 24) = "!riscjar"
 SYS "Wimp_CreateIcon", , i% TO ibar%
 ENDPROC
 
-REM The Save box: application icon (drag it), name, Save, Java memory, and
-REM "Command line program" (no windows: run it in a TaskWindow)
+REM The window. Icons: 0 application (drag it), 1 name, 2 Save, 3/4 memory,
+REM 5/6 main class, 7/8 Java options, 9/10 arguments, 11 command line program,
+REM 12 OpenGL, 13 what it's made from
 DEF PROCsavebox
 LOCAL w%, ic%
 w% = b%
-w%!0 = 0 : w%!4 = 0 : w%!8 = 400 : w%!12 = 300
+w%!0 = 0 : w%!4 = 0 : w%!8 = 600 : w%!12 = 540
 w%!16 = 0 : w%!20 = 0 : w%!24 = -1
 w%!28 = &86000012
 w%?32 = 7 : w%?33 = 2 : w%?34 = 7 : w%?35 = 1 : w%?36 = 3 : w%?37 = 1 : w%?38 = 12 : w%?39 = 0
-w%!40 = 0 : w%!44 = -300 : w%!48 = 400 : w%!52 = 0
+w%!40 = 0 : w%!44 = -540 : w%!48 = 600 : w%!52 = 0
 w%!56 = &1700003D
 w%!60 = 0
 w%!64 = 1
 w%!68 = 0
-$(w% + 72) = "Save as"
-w%!84 = 6
-$nameb% = "!App" : $memb% = "128"
+$(w% + 72) = "RiscJAR"
+w%!84 = 14
+$nameb% = "!App" : $memb% = "128" : $mainb% = "" : $optb% = "" : $argb% = ""
 $nval% = "Pptr_write;A~ " : $mval% = "Pptr_write;A0-9" : $sval% = "R6,3" : $savet% = "Save"
+$tval% = "Pptr_write"
+$infob% = "Drop a JAR, or a Java application's directory, on RiscJAR."
 ic% = w% + 88
-PROCicon(ic%, 164, -96, 236, -24, &1700601A) : $(ic% + 20) = "application"
+PROCicon(ic%, 264, -96, 336, -24, &1700601A) : $(ic% + 20) = "application"
 ic% += 32
-PROCicon(ic%, 16, -156, 264, -104, &0700F135) : ic%!20 = nameb% : ic%!24 = nval% : ic%!28 = 200
+PROCicon(ic%, 16, -156, 464, -104, &0700F135) : ic%!20 = nameb% : ic%!24 = nval% : ic%!28 = 200
 ic% += 32
-PROCicon(ic%, 276, -160, 384, -100, &1700313D) : ic%!20 = savet% : ic%!24 = sval% : ic%!28 = 5
+PROCicon(ic%, 476, -160, 584, -100, &1700313D) : ic%!20 = savet% : ic%!24 = sval% : ic%!28 = 5
 ic% += 32
-PROCicon(ic%, 16, -224, 264, -176, &17000111) : ic%!20 = mb% : ic%!24 = -1 : ic%!28 = 32
+PROCicon(ic%, 16, -220, 200, -172, &17000111) : ic%!20 = mb% : ic%!24 = -1 : ic%!28 = 32
 $mb% = "Memory (MB)"
 ic% += 32
-PROCicon(ic%, 276, -224, 384, -176, &0700F135) : ic%!20 = memb% : ic%!24 = mval% : ic%!28 = 8
+PROCicon(ic%, 208, -220, 320, -172, &0700F135) : ic%!20 = memb% : ic%!24 = mval% : ic%!28 = 8
+ic% += 32
+PROCicon(ic%, 16, -280, 200, -232, &17000111) : ic%!20 = mainl% : ic%!24 = -1 : ic%!28 = 32
+$mainl% = "Main class"
+ic% += 32
+PROCicon(ic%, 208, -280, 584, -232, &0700F135) : ic%!20 = mainb% : ic%!24 = tval% : ic%!28 = 128
+ic% += 32
+PROCicon(ic%, 16, -340, 200, -292, &17000111) : ic%!20 = optl% : ic%!24 = -1 : ic%!28 = 32
+$optl% = "Java options"
+ic% += 32
+PROCicon(ic%, 208, -340, 584, -292, &0700F135) : ic%!20 = optb% : ic%!24 = tval% : ic%!28 = 256
+ic% += 32
+PROCicon(ic%, 16, -400, 200, -352, &17000111) : ic%!20 = argl% : ic%!24 = -1 : ic%!28 = 32
+$argl% = "Arguments"
+ic% += 32
+PROCicon(ic%, 208, -400, 584, -352, &0700F135) : ic%!20 = argb% : ic%!24 = tval% : ic%!28 = 256
 ic% += 32
 REM an option icon: the box (optoff/opton) at the left, its label after it; a click toggles it (bit 21)
-PROCicon(ic%, 16, -284, 384, -236, &07003113) : ic%!20 = cl% : ic%!24 = clv% : ic%!28 = 32
+PROCicon(ic%, 16, -460, 296, -412, &07003113) : ic%!20 = cl% : ic%!24 = clv% : ic%!28 = 32
 $cl% = "Command line program" : $clv% = "Soptoff,opton"
+ic% += 32
+PROCicon(ic%, 304, -460, 584, -412, &07003113) : ic%!20 = gll% : ic%!24 = glv% : ic%!28 = 32
+$gll% = "OpenGL (JOGL)" : $glv% = "Soptoff,opton"
+ic% += 32
+PROCicon(ic%, 16, -524, 584, -476, &17000135) : ic%!20 = infob% : ic%!24 = -1 : ic%!28 = 128
 SYS "Wimp_CreateWindow", , w% TO savew%
 ENDPROC
 
@@ -109,46 +168,102 @@ LOCAL x%, y%, but%, win%, icon%
 x% = b%!0 : y% = b%!4 : but% = b%!8 : win% = b%!12 : icon% = b%!16
 IF win% = -2 THEN
   IF but% = 2 THEN SYS "Wimp_CreateMenu", , menu%, x% - 64, 96 + 44 * 2 : ENDPROC
-  IF jar$ = "" THEN PROCreport("Drag a Java JAR file onto RiscJAR's icon to make an application from it.") ELSE PROCopensave
+  PROCopensave
   ENDPROC
 ENDIF
 IF win% = savew% THEN
   IF icon% = 0 AND (but% AND &50) <> 0 THEN PROCdragstart
   IF icon% = 2 AND (but% AND 5) <> 0 THEN PROCsaveok
-  IF icon% = 5 AND (but% AND 5) <> 0 THEN b%!256 = savew% : b%!260 = 5 : b%!264 = 1 << 21 : b%!268 = 0 : SYS "Wimp_SetIconState", , b% + 256
+  IF (icon% = 11 OR icon% = 12) AND (but% AND 5) <> 0 THEN PROCtoggle(icon%)
 ENDIF
 ENDPROC
 
-DEF PROCkey
-IF b%!0 = savew% AND b%!24 = 13 THEN PROCsaveok : ENDPROC
-SYS "Wimp_ProcessKey", b%!24
+DEF PROCtoggle(i%)
+b%!256 = savew% : b%!260 = i% : b%!264 = 1 << 21 : b%!268 = 0
+SYS "Wimp_SetIconState", , b% + 256
 ENDPROC
+
+DEF FNison(i%)
+b%!256 = savew% : b%!260 = i%
+SYS "Wimp_GetIconState", , b% + 256
+=(b%!(256 + 24) AND (1 << 21)) <> 0
+
+DEF PROCseton(i%, on%)
+IF FNison(i%) <> on% THEN PROCtoggle(i%)
+ENDPROC
+
+REM Return saves; Tab, Down and Up move between the writable fields
+DEF PROCkey
+LOCAL k%, i%, n%, j%
+k% = b%!24 : i% = b%!4
+IF b%!0 = savew% THEN
+  IF k% = 13 THEN PROCsaveok : ENDPROC
+  IF k% = &18A OR k% = &18E OR k% = &18F THEN
+    REM the writable fields in order: 1 4 6 8 10
+    j% = 0
+    IF i% = 4 THEN j% = 1
+    IF i% = 6 THEN j% = 2
+    IF i% = 8 THEN j% = 3
+    IF i% = 10 THEN j% = 4
+    IF k% = &18F THEN j% = (j% + 4) MOD 5 ELSE j% = (j% + 1) MOD 5
+    n% = 1
+    IF j% = 1 THEN n% = 4
+    IF j% = 2 THEN n% = 6
+    IF j% = 3 THEN n% = 8
+    IF j% = 4 THEN n% = 10
+    SYS "Wimp_SetCaretPosition", savew%, n%, -1, -1, -1, FNfieldlen(n%)
+    ENDPROC
+  ENDIF
+ENDIF
+SYS "Wimp_ProcessKey", k%
+ENDPROC
+
+DEF FNfieldlen(i%)
+LOCAL l%
+l% = LEN($argb%)
+IF i% = 1 THEN l% = LEN($nameb%)
+IF i% = 4 THEN l% = LEN($memb%)
+IF i% = 6 THEN l% = LEN($mainb%)
+IF i% = 8 THEN l% = LEN($optb%)
+=l%
 
 DEF PROCmenusel
 CASE b%!0 OF
-  WHEN 0 : PROCreport("RiscJAR " + version$ + ": makes a RISC OS application from a Java JAR. The application needs !OpenJDK. (c) 2026 Andrew Youll.")
+  WHEN 0 : PROCreport("RiscJAR " + version$ + ": makes a RISC OS application from a Java program. The application needs !OpenJDK. (c) 2026 Andrew Youll.")
   WHEN 1 : quit% = TRUE
 ENDCASE
 ENDPROC
 
+REM Loads: on the icon bar a new program; on the window a new program (a
+REM directory), another JAR, a Sprite file or a picture for the icon
 DEF PROCmessage
-LOCAL act%, f$, t%
+LOCAL act%, f$, t%, w%
 act% = b%!16
 CASE act% OF
   WHEN 0 : quit% = TRUE
   WHEN 2 : IF b%!12 = dsref% AND dsref% <> 0 THEN dsref% = 0 : PROCbuild(FNstr(b% + 44))
   WHEN 3
-    IF b%!20 = -2 OR b%!20 = savew% THEN
+    w% = b%!20
+    IF w% = -2 OR w% = savew% THEN
       f$ = FNstr(b% + 44) : t% = b%!40
-      IF FNisjar(f$, t%) THEN
-        b%!12 = b%!8 : b%!16 = 4
-        SYS "Wimp_SendMessage", 17, b%, b%!4
-        jar$ = f$
-        PROCdefaultname
-        PROCopensave
-      ELSE
-        PROCreport("That isn't a JAR file (" + f$ + ").")
-      ENDIF
+      b%!12 = b%!8 : b%!16 = 4
+      SYS "Wimp_SendMessage", 17, b%, b%!4
+      CASE TRUE OF
+        WHEN t% = &1000 OR t% = &2000 : PROCnewsource(f$, TRUE)
+        WHEN t% = &FF9 AND w% = savew% : icon$ = f$ : icondesc$ = "your sprites" : PROCshowinfo
+        WHEN (t% = &B60 OR t% = &C85 OR t% = &695 OR t% = &69C) AND w% = savew%
+          PROChelper("icon", f$)
+        WHEN FNisjar(f$, t%)
+          IF w% = savew% AND src$ <> "" THEN
+            IF nextra% < 32 THEN extra$(nextra%) = f$ : nextra% += 1
+            PROCshowinfo
+          ELSE
+            PROCnewsource(f$, FALSE)
+          ENDIF
+        OTHERWISE
+          PROCreport("RiscJAR takes JAR files, a directory holding a Java application, and (on its window) a Sprite file or a picture for the icon.")
+      ENDCASE
+      PROCopensave
     ENDIF
 ENDCASE
 ENDPROC
@@ -161,20 +276,113 @@ WHILE ?p% >= 32 AND LEN(s$) < 250 : s$ += CHR$?p% : p% += 1 : ENDWHILE
 REM A JAR: named .../jar, or a zip (PK) file
 DEF FNisjar(f$, t%)
 LOCAL h%, a%, c%
-IF t% >= &1000 THEN =FALSE
+IF t% >= &1000 OR t% < 0 THEN =FALSE
 IF RIGHT$(f$, 4) = "/jar" OR RIGHT$(f$, 4) = "/JAR" THEN =TRUE
 h% = OPENIN(f$)
 IF h% = 0 THEN =FALSE
 a% = BGET#h% : c% = BGET#h% : CLOSE#h%
 =(a% = &50 AND c% = &4B)
 
+DEF PROCnewsource(f$, dir%)
+src$ = f$ : srcdir% = dir% : nextra% = 0 : cpdir$ = ""
+icon$ = "" : icondesc$ = "RiscJAR's"
+$mainb% = ""
+PROCseton(12, FALSE)
+PROCdefaultname
+PROChelper("info", f$)
+ENDPROC
+
+REM The helper (a Java program in !RiscJAR, run in a TaskWindow with
+REM !OpenJDK) reads the JAR or directory: main class, JARs, OpenGL, an icon;
+REM or makes the icon from a picture. Its answer: <Wimp$ScrapDir>.OpenJDK.RiscJAR.Info
+DEF PROChelper(kind$, f$)
+LOCAL jdk$, me$, scr$, o%
+jdk$ = FNvar("OpenJDK$Dir") : me$ = FNvar("RiscJAR$Dir") : scr$ = FNvar("Wimp$ScrapDir")
+IF jdk$ = "" OR scr$ = "" THEN
+  IF kind$ = "icon" THEN PROCreport("To use a picture as the icon, RiscJAR needs !OpenJDK: open the directory that holds it, then drop the picture again.")
+  PROCshowinfo
+  ENDPROC
+ENDIF
+scr$ += ".OpenJDK"
+OSCLI("CDir " + scr$)
+scr$ += ".RiscJAR"
+OSCLI("CDir " + scr$)
+SYS "XOS_File", 6, scr$ + ".Info"
+o% = OPENOUT(scr$ + ".Run")
+BPUT#o%, "| RiscJAR's helper"
+BPUT#o%, jdk$ + ".bin.java -Djava.awt.headless=true -cp " + me$ + ".Helper/jar RiscJARHelper " + kind$ + " " + f$ + " " + scr$
+CLOSE#o%
+SYS "OS_File", 18, scr$ + ".Run", &FEB
+SYS "XWimp_StartTask", "TaskWindow " + q$ + "Obey " + scr$ + ".Run" + q$ + " -wimpslot 4000K -name " + q$ + "RiscJAR: reading" + q$ + " -quit"
+helpwait% = TRUE : helpkind$ = kind$ : helpsrc$ = f$
+SYS "OS_ReadMonotonicTime" TO helptime%
+PROCshowinfo
+ENDPROC
+
+DEF PROCcheckhelp
+LOCAL scr$, f%, l$, k$, v$, i%, t%, err$, ok%
+scr$ = FNvar("Wimp$ScrapDir") + ".OpenJDK.RiscJAR"
+IF FNtype(scr$ + ".Info") < 0 THEN
+  SYS "OS_ReadMonotonicTime" TO t%
+  IF t% - helptime% > 9000 THEN helpwait% = FALSE : PROCshowinfo : PROCreport("RiscJAR's helper didn't answer in 90 seconds. Type the main class yourself.")
+  ENDPROC
+ENDIF
+helpwait% = FALSE
+f% = OPENIN(scr$ + ".Info")
+IF f% = 0 THEN PROCshowinfo : ENDPROC
+WHILE NOT EOF#f%
+  l$ = GET$#f%
+  i% = INSTR(l$, "=")
+  IF i% THEN
+    k$ = LEFT$(l$, i% - 1) : v$ = MID$(l$, i% + 1)
+    CASE k$ OF
+      WHEN "main" : IF $mainb% = "" AND helpkind$ = "info" THEN $mainb% = LEFT$(v$, 127)
+      WHEN "cp" : cpdir$ = v$
+      WHEN "gl" : IF v$ = "yes" THEN PROCseton(12, TRUE)
+      WHEN "icon" : ok% = (v$ = "yes")
+      WHEN "error" : err$ = v$
+    ENDCASE
+  ENDIF
+ENDWHILE
+CLOSE#f%
+IF ok% THEN
+  REM keep this icon: a later run of the helper writes Sprites again
+  SYS "OS_FSControl", 26, scr$ + ".Sprites", scr$ + ".Icon", 2
+  icon$ = scr$ + ".Icon"
+  IF helpkind$ = "icon" THEN icondesc$ = "your picture" ELSE icondesc$ = "the program's"
+ENDIF
+IF helpkind$ = "icon" AND NOT ok% THEN PROCreport("RiscJAR couldn't read that picture" + FNbracket(err$) + ".")
+IF helpkind$ = "info" AND err$ <> "" THEN PROCreport("RiscJAR couldn't read " + FNleaf(helpsrc$) + FNbracket(err$) + ".")
+b%!256 = savew% : b%!260 = 6 : b%!264 = 0 : b%!268 = 0 : SYS "Wimp_SetIconState", , b% + 256
+PROCshowinfo
+ENDPROC
+
+DEF FNbracket(e$)
+IF e$ = "" THEN =""
+=" (" + LEFT$(e$, 120) + ")"
+
+DEF PROCshowinfo
+LOCAL s$
+IF src$ = "" THEN s$ = "Drop a JAR, or a Java application's directory, on RiscJAR." ELSE s$ = FNleaf(src$)
+IF src$ <> "" AND srcdir% THEN s$ += " (directory)"
+IF nextra% = 1 THEN s$ += " + 1 JAR"
+IF nextra% > 1 THEN s$ += " + " + STR$nextra% + " JARs"
+IF src$ <> "" THEN
+  IF helpwait% THEN s$ += ": reading..." ELSE s$ += "; icon: " + icondesc$
+  IF NOT helpwait% AND FNvar("OpenJDK$Dir") = "" THEN s$ += " (open !OpenJDK's directory to read the program)"
+ENDIF
+$infob% = LEFT$(s$, 127)
+b%!256 = savew% : b%!260 = 13 : b%!264 = 0 : b%!268 = 0 : SYS "Wimp_SetIconState", , b% + 256
+ENDPROC
+
 DEF PROCdefaultname
 LOCAL l$, i%
-l$ = jar$
-i% = INSTR(l$, ".")
-WHILE i% : l$ = MID$(l$, i% + 1) : i% = INSTR(l$, ".") : ENDWHILE
+l$ = FNleaf(src$)
 IF RIGHT$(l$, 4) = "/jar" OR RIGHT$(l$, 4) = "/JAR" THEN l$ = LEFT$(l$, LEN(l$) - 4)
+IF LEFT$(l$, 1) = "!" THEN l$ = MID$(l$, 2)
 i% = INSTR(l$, "-")
+IF i% > 1 THEN l$ = LEFT$(l$, i% - 1)
+i% = INSTR(l$, "/")
 IF i% > 1 THEN l$ = LEFT$(l$, i% - 1)
 IF l$ = "" THEN l$ = "App"
 l$ = FNupper(LEFT$(l$, 1)) + MID$(l$, 2)
@@ -187,22 +395,21 @@ IF c$ >= "a" AND c$ <= "z" THEN =CHR$(ASC(c$) - 32)
 
 DEF PROCopensave
 LOCAL x%, y%
-SYS "Wimp_GetPointerInfo", , b%
-x% = b%!0 - 200 : y% = b%!4 + 120
-IF y% < 400 THEN y% = 400 : REM keep the box above the icon bar
-IF x% < 0 THEN x% = 0
 !b% = savew%
 SYS "Wimp_GetWindowState", , b%
-b%!4 = x% : b%!8 = y% - 300 : b%!12 = x% + 400 : b%!16 = y%
+IF (b%!32 AND (1 << 16)) = 0 THEN
+  REM not open: open it near the pointer, above the icon bar
+  SYS "Wimp_GetPointerInfo", , b% + 512
+  x% = b%!512 - 300 : y% = b%!516 + 200
+  IF y% < 640 THEN y% = 640
+  IF x% < 0 THEN x% = 0
+  b%!4 = x% : b%!8 = y% - 540 : b%!12 = x% + 600 : b%!16 = y%
+ENDIF
 b%!28 = -1
 SYS "Wimp_OpenWindow", , b%
-SYS "Wimp_SetIconState", , FNiconstate(1)
+PROCshowinfo
 SYS "Wimp_SetCaretPosition", savew%, 1, -1, -1, -1, LEN($nameb%)
 ENDPROC
-
-DEF FNiconstate(i%)
-b%!256 = savew% : b%!260 = i% : b%!264 = 0 : b%!268 = 0
-=b% + 256
 
 DEF PROCdragstart
 LOCAL ox%, oy%
@@ -210,19 +417,17 @@ LOCAL ox%, oy%
 SYS "Wimp_GetWindowState", , b%
 ox% = b%!4 - b%!20 : oy% = b%!16 - b%!24
 b%!0 = savew% : b%!4 = 5
-b%!8 = 164 + ox% : b%!12 = -96 + oy% : b%!16 = 236 + ox% : b%!20 = -24 + oy%
+b%!8 = 264 + ox% : b%!12 = -96 + oy% : b%!16 = 336 + ox% : b%!20 = -24 + oy%
 b%!24 = &80000000 : b%!28 = &80000000 : b%!32 = &7FFFFFFF : b%!36 = &7FFFFFFF
 SYS "Wimp_DragBox", , b%
 ENDPROC
 
 REM The drag ended: offer the application to whatever is under the pointer
 DEF PROCdragend
-LOCAL n$, l$, i%
+LOCAL n$, l$
 SYS "Wimp_GetPointerInfo", , b%
 IF b%!12 = savew% THEN ENDPROC
-n$ = $nameb%
-l$ = n$ : i% = INSTR(l$, ".")
-WHILE i% : l$ = MID$(l$, i% + 1) : i% = INSTR(l$, ".") : ENDWHILE
+l$ = FNleaf($nameb%)
 IF LEFT$(l$, 1) <> "!" THEN l$ = "!" + l$
 b%!256 = b%!12 : b%!260 = b%!16 : b%!264 = b%!0 : b%!268 = b%!4
 b%!20 = b%!256 : b%!24 = b%!260 : b%!28 = b%!264 : b%!32 = b%!268
@@ -235,18 +440,16 @@ dsref% = b%!8
 ENDPROC
 
 DEF PROCsaveok
-LOCAL n$
-n$ = $nameb%
-IF INSTR(n$, ".") = 0 THEN PROCreport("To save, drag the icon to a directory display.") : ENDPROC
-PROCbuild(n$)
+IF INSTR($nameb%, ".") = 0 THEN PROCreport("To save, drag the icon to a directory display.") : ENDPROC
+PROCbuild($nameb%)
 ENDPROC
 
 REM Make the application at dest$ (a full path)
 DEF PROCbuild(dest$)
-LOCAL leaf$, app$, var$, low$, i%, t%, mem%, f%, run$, tw%
-IF jar$ = "" THEN PROCreport("Drop a JAR file on RiscJAR first.") : ENDPROC
-leaf$ = dest$ : i% = INSTR(leaf$, ".")
-WHILE i% : leaf$ = MID$(leaf$, i% + 1) : i% = INSTR(leaf$, ".") : ENDWHILE
+LOCAL leaf$, app$, var$, low$, i%, t%, mem%, f%, tw%, gl%, main$, cp$, usejar%, java$, l$, e$, c$, cds$
+IF src$ = "" THEN PROCreport("Drop a JAR, or a Java application's directory, on RiscJAR first.") : ENDPROC
+IF helpwait% THEN PROCreport("RiscJAR is still reading the program; try again in a moment.") : ENDPROC
+leaf$ = FNleaf(dest$)
 IF LEFT$(leaf$, 1) <> "!" THEN dest$ = LEFT$(dest$, LEN(dest$) - LEN(leaf$)) + "!" + leaf$ : leaf$ = "!" + leaf$
 app$ = MID$(leaf$, 2)
 IF app$ = "" THEN PROCreport("The application needs a name after the !.") : ENDPROC
@@ -260,39 +463,84 @@ IF var$ = "" THEN var$ = "JavaApp"
 SYS "OS_File", 17, dest$ TO t%
 IF t% <> 0 THEN PROCreport(dest$ + " already exists.") : ENDPROC
 mem% = VAL($memb%) : IF mem% < 16 THEN mem% = 128
-b%!256 = savew% : b%!260 = 5 : SYS "Wimp_GetIconState", , b% + 256
-tw% = (b%!(256 + 24) AND (1 << 21)) <> 0
+tw% = FNison(11) : gl% = FNison(12)
+main$ = $mainb%
+WHILE LEFT$(main$, 1) = " " : main$ = MID$(main$, 2) : ENDWHILE
+REM -jar only for one JAR with nothing added; otherwise a class path and the main class
+usejar% = NOT srcdir% AND nextra% = 0 AND NOT gl% AND main$ = ""
+IF NOT usejar% AND main$ = "" THEN PROCreport("Type the main class: the program doesn't name one, and with more than one JAR or OpenGL RiscJAR needs it.") : ENDPROC
+IF srcdir% AND cpdir$ = "" THEN PROCreport("RiscJAR found no JARs in " + FNleaf(src$) + " (it reads the directory with !OpenJDK: open the directory that holds !OpenJDK, then drop it again).") : ENDPROC
 SYS "Hourglass_On"
 SYS "OS_File", 8, dest$
-SYS "OS_FSControl", 26, jar$, dest$ + "." + var$ + "/jar", 2
+IF srcdir% THEN
+  OSCLI("Copy " + src$ + " " + dest$ + ".Files RF~C~V~P")
+ELSE
+  SYS "OS_FSControl", 26, src$, dest$ + "." + var$ + "/jar", 2
+ENDIF
+IF nextra% THEN
+  SYS "OS_File", 8, dest$ + ".Lib"
+  FOR i% = 0 TO nextra% - 1
+    SYS "OS_FSControl", 26, extra$(i%), dest$ + ".Lib." + FNleaf(extra$(i%)), 2
+  NEXT
+ENDIF
+REM the class path: our JOGL first (made for RISC OS), then the program's JARs
+cp$ = ""
+IF gl% THEN cp$ = "<OpenJDK$Dir>.lib.jogl.jogl-all/jar;<OpenJDK$Dir>.lib.jogl.gluegen-rt/jar"
+IF srcdir% THEN
+  l$ = cpdir$
+  WHILE l$ <> ""
+    i% = INSTR(l$, ";")
+    IF i% THEN e$ = LEFT$(l$, i% - 1) : l$ = MID$(l$, i% + 1) ELSE e$ = l$ : l$ = ""
+    IF e$ <> "" THEN cp$ = FNjoin(cp$, "<" + var$ + "$Dir>.Files." + e$)
+  ENDWHILE
+ELSE
+  cp$ = FNjoin(cp$, "<" + var$ + "$Dir>." + var$ + "/jar")
+ENDIF
+FOR i% = 0 TO nextra% - 1
+  cp$ = FNjoin(cp$, "<" + var$ + "$Dir>.Lib." + FNleaf(extra$(i%)))
+NEXT
+REM Args: Java's own argument file (java @file), so a long class path fits;
+REM the launcher reads the <...$Dir> paths in it
+cds$ = "-XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=<Choices$Write>.OpenJDK.CDS." + var$ + "/jsa"
+f% = OPENOUT(dest$ + ".Args")
+BPUT#f%, "-Xmx" + STR$mem% + "m"
+BPUT#f%, cds$
+IF NOT tw% THEN BPUT#f%, "-Driscos.taskname=" + app$ : BPUT#f%, "-Driscos.sprite=" + LEFT$(low$, 7)
+IF $optb% <> "" THEN BPUT#f%, $optb%
+IF usejar% THEN
+  BPUT#f%, "-jar" : BPUT#f%, "<" + var$ + "$Dir>." + var$ + "/jar"
+ELSE
+  BPUT#f%, "-cp" : BPUT#f%, cp$ : BPUT#f%, main$
+ENDIF
+IF $argb% <> "" THEN BPUT#f%, $argb%
+CLOSE#f%
+SYS "OS_File", 18, dest$ + ".Args", &FFF
+IF gl% THEN java$ = "<OpenJDK$Dir>.bin.javagl" ELSE java$ = "<OpenJDK$Dir>.bin.java"
 REM !Run
 f% = OPENOUT(dest$ + ".!Run")
 BPUT#f%, "| !Run for " + app$ + ", made by RiscJAR " + version$
-BPUT#f%, "| from " + jar$
+BPUT#f%, "| from " + src$
+BPUT#f%, "| Java's options, the class path, the main class and the program's arguments are in Args."
 BPUT#f%, "Set " + var$ + "$Dir <Obey$Dir>"
 BPUT#f%, "IconSprites <" + var$ + "$Dir>.!Sprites"
-BPUT#f%, "If " + CHR$34 + "<OpenJDK$Dir>" + CHR$34 + "=" + CHR$34 + CHR$34 + " Then Error 0 " + app$ + " needs OpenJDK: open the directory that holds !OpenJDK, then try again"
+BPUT#f%, "If " + q$ + "<OpenJDK$Dir>" + q$ + "=" + q$ + q$ + " Then Error 0 " + app$ + " needs OpenJDK: open the directory that holds !OpenJDK, then try again"
+IF gl% THEN BPUT#f%, "If " + q$ + "<MesaLibs$Path>" + q$ + "=" + q$ + q$ + " Then Error 0 " + app$ + " needs MesaLibs for OpenGL: install it with PackMan"
 REM class data sharing (faster start-up): OpenJDK's own archive, made once
 REM in a TaskWindow of its own, and one for this program, made as it ends
-BPUT#f%, "IfThere <OpenJDK$Dir>.lib.server.classes/jsa Then Else TaskWindow " + CHR$34 + "<OpenJDK$Dir>.bin.java -Xshare:dump" + CHR$34 + " -wimpslot 4000K -name " + CHR$34 + "OpenJDK: preparing" + CHR$34 + " -quit"
+BPUT#f%, "IfThere <OpenJDK$Dir>.lib.server.classes/jsa Then Else TaskWindow " + q$ + "<OpenJDK$Dir>.bin.java -Xshare:dump" + q$ + " -wimpslot 4000K -name " + q$ + "OpenJDK: preparing" + q$ + " -quit"
 BPUT#f%, "CDir <Choices$Write>.OpenJDK"
 BPUT#f%, "CDir <Choices$Write>.OpenJDK.CDS"
-cds$ = " -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=<Choices$Write>.OpenJDK.CDS." + var$ + "/jsa"
 IF tw% THEN
   REM a command line program: in a TaskWindow of its own, named for the
   REM application (its entry in the Task Manager); its output shows there,
   REM and stays after the program ends (-quit ends the task with it)
-  run$ = "TaskWindow " + CHR$34 + "<OpenJDK$Dir>.bin.java -Xmx" + STR$mem% + "m" + cds$ + " -jar <" + var$ + "$Dir>." + var$ + "/jar" + CHR$34
-  run$ += " -wimpslot 4000K -name " + CHR$34 + app$ + CHR$34 + " -display -quit"
+  BPUT#f%, "TaskWindow " + q$ + java$ + " @<" + var$ + "$Dir>.Args" + q$ + " -wimpslot 4000K -name " + q$ + app$ + q$ + " -display -quit"
 ELSE
   BPUT#f%, "WimpSlot -min 4000K -max 4000K"
   REM what it prints goes to OpenJDK's own directory in !Scrap
   BPUT#f%, "CDir <Wimp$ScrapDir>.OpenJDK"
-  run$ = "<OpenJDK$Dir>.bin.java -Xmx" + STR$mem% + "m" + cds$ + " -Driscos.taskname=" + app$ + " -Driscos.sprite=" + LEFT$(low$, 7)
-  run$ += " -jar <" + var$ + "$Dir>." + var$ + "/jar"
-  run$ += " ><Wimp$ScrapDir>.OpenJDK." + var$ + "_out 2><Wimp$ScrapDir>.OpenJDK." + var$ + "_err"
+  BPUT#f%, java$ + " @<" + var$ + "$Dir>.Args ><Wimp$ScrapDir>.OpenJDK." + var$ + "_out 2><Wimp$ScrapDir>.OpenJDK." + var$ + "_err"
 ENDIF
-BPUT#f%, run$
 CLOSE#f%
 SYS "OS_File", 18, dest$ + ".!Run", &FEB
 REM !Boot
@@ -306,8 +554,12 @@ REM !Help
 f% = OPENOUT(dest$ + ".!Help")
 BPUT#f%, app$ + ": a Java application, made into a RISC OS application by RiscJAR " + version$ + "."
 BPUT#f%, ""
-BPUT#f%, "It runs " + var$ + "/jar (copied from " + jar$ + ") with !OpenJDK, which"
-BPUT#f%, "must have been seen by the Filer first. Java memory: " + STR$mem% + " MB (edit -Xmx in !Run)."
+IF srcdir% THEN BPUT#f%, "It runs the Java program in Files (copied from " + src$ + ")" ELSE BPUT#f%, "It runs " + var$ + "/jar (copied from " + src$ + ")"
+BPUT#f%, "with !OpenJDK, which must have been seen by the Filer first."
+IF gl% THEN BPUT#f%, "It draws with OpenGL, through !OpenJDK's JOGL and MesaLibs."
+BPUT#f%, ""
+BPUT#f%, "Args holds what Java is given, one item a line: its memory (-Xmx" + STR$mem% + "m), other"
+BPUT#f%, "options, the class path, the main class and the program's arguments. Edit it to change them."
 IF tw% THEN
   BPUT#f%, "It is a command line program: it runs in a TaskWindow called " + app$ + ", which shows"
   BPUT#f%, "what it prints and takes what you type. The task ends when the program does;"
@@ -317,17 +569,46 @@ ELSE
 ENDIF
 CLOSE#f%
 SYS "OS_File", 18, dest$ + ".!Help", &FFF
-REM !Sprites: RiscJAR's Java application picture, named for the application
-!area% = 20000 : area%!8 = 16
-SYS "OS_SpriteOp", &109, area%
-SYS "OS_SpriteOp", &10A, area%, "<RiscJAR$Dir>.AppSprites"
-SYS "OS_SpriteOp", &11A, area%, "!app", "!" + LEFT$(low$, 11)
-SYS "OS_SpriteOp", &11A, area%, "sm!app", "sm!" + LEFT$(low$, 9)
-SYS "OS_SpriteOp", &11A, area%, "ic_app", "ic_" + LEFT$(low$, 7)
-SYS "OS_SpriteOp", &10C, area%, dest$ + ".!Sprites"
+PROCsprites(dest$ + ".!Sprites", low$)
 SYS "Hourglass_Off"
 SYS "Wimp_CloseWindow", , FNwin
 ENDPROC
+
+DEF FNjoin(a$, b$)
+IF a$ = "" THEN =b$
+=a$ + ";" + b$
+
+REM !Sprites: !name, sm!name and ic_name, from the icon found or given, else
+REM RiscJAR's Java application picture
+DEF PROCsprites(to$, low$)
+LOCAL f$, n%, l%, first$, small$
+f$ = "<RiscJAR$Dir>.AppSprites"
+IF icon$ <> "" THEN
+  SYS "XOS_File", 17, icon$ TO n%, , , , l%
+  IF n% = 1 AND l% < 190000 THEN f$ = icon$
+ENDIF
+!area% = 200000 : area%!8 = 16
+SYS "OS_SpriteOp", &109, area%
+SYS "OS_SpriteOp", &10A, area%, f$
+IF f$ = icon$ AND icondesc$ = "your sprites" THEN
+  REM a Sprite file of the user's: its first sprite, and sm<that> if there is one
+  SYS "OS_SpriteOp", &10D, area%, vb%, 13, 1
+  first$ = FNstr(vb%)
+  IF FNhassprite("sm" + first$) THEN small$ = "sm" + first$ ELSE small$ = ""
+  SYS "OS_SpriteOp", &11B, area%, first$, "ic_app"
+  IF small$ <> "" THEN SYS "OS_SpriteOp", &11A, area%, small$, "sm!app" ELSE SYS "OS_SpriteOp", &11B, area%, first$, "sm!app"
+  SYS "OS_SpriteOp", &11A, area%, first$, "!app"
+ENDIF
+SYS "OS_SpriteOp", &11A, area%, "!app", "!" + LEFT$(low$, 11)
+SYS "OS_SpriteOp", &11A, area%, "sm!app", "sm!" + LEFT$(low$, 9)
+SYS "OS_SpriteOp", &11A, area%, "ic_app", "ic_" + LEFT$(low$, 7)
+SYS "OS_SpriteOp", &10C, area%, to$
+ENDPROC
+
+DEF FNhassprite(n$)
+LOCAL f%
+SYS "XOS_SpriteOp", &118, area%, n$ TO ; f%
+=(f% AND 1) = 0
 
 DEF FNwin
 !b% = savew%

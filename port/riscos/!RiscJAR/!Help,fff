@@ -1,17 +1,37 @@
-RiscJAR 0.04 (17 Dec 2026)
-Makes a RISC OS application from a Java JAR file.
+RiscJAR 0.10 (17 Dec 2026)
+Makes a RISC OS application from a Java program: one JAR, or a whole Java
+application directory (the program's JARs, in lib and so on).
 
-1. Double-click !RiscJAR: its icon appears on the icon bar.
-2. Drag a JAR file (a .jar from the web is usually a Zip or Data file)
-   onto RiscJAR's icon. The Save box opens, named after the JAR.
-3. Change the name if you like (it must start with !), and the Java
-   memory (in MB) if the program needs more than 128. If the program has
-   no windows (it prints and reads text), tick "Command line program".
-4. Drag the application icon from the Save box to a directory display.
+1. Double-click !RiscJAR: its icon appears on the icon bar. Open the
+   directory that holds !OpenJDK too: RiscJAR uses Java to read the program.
+2. Drag the JAR file (a .jar from the web is usually a Zip or Data file),
+   or the program's directory, onto RiscJAR's icon. Its window opens and,
+   after a few seconds, shows what it found: the main class, whether the
+   program uses OpenGL, and its icon, if it has one.
+3. In the window, if you like:
+   - drop more JAR files the program needs (they go in its Lib);
+   - drop a Sprite file to use its first sprite as the icon (and a sprite
+     called sm<name> as the small one), or a PNG, JPEG, GIF or BMP picture,
+     which RiscJAR makes into the icons;
+   - change the name (it must start with !) and the Java memory (MB);
+   - type the main class, if RiscJAR didn't find it (a JAR's manifest
+     names it as Main-Class; for a directory, its documentation or start
+     script does);
+   - type Java options (for example -Dsun.java2d.uiScale=2) and the
+     program's arguments;
+   - tick "Command line program" if the program has no windows (it
+     prints and reads text): it then runs in a TaskWindow of its own;
+   - tick "OpenGL (JOGL)" if it draws with OpenGL (RiscJAR ticks it when
+     it sees JOGL in the program). It then runs with !OpenJDK's JOGL,
+     made for RISC OS, in place of any JOGL the program brings, and needs
+     MesaLibs.
+4. Drag the application icon from the window to a directory display.
 
-The new application holds a copy of the JAR. Double-click it to run the
-program. It needs !OpenJDK: open the directory that holds !OpenJDK first,
-so the Filer has seen it.
+The new application holds a copy of the program. Double-click it to run
+it. It needs !OpenJDK: open the directory that holds !OpenJDK first, so
+the Filer has seen it. Its Args file holds what Java is given, one item a
+line (memory, options, class path, main class, arguments): edit it to
+change them.
 
 A program with windows is a task of its own, with an icon on the icon
 bar; what it prints goes to files in <Wimp$ScrapDir>.OpenJDK named after
@@ -21,5 +41,9 @@ TaskWindow of its own, named after the application: it shows what the
 program prints and takes what you type. Either way, the Task Manager
 lists it by name, so one program can be quit without the others.
 
+The application's icons: !name and sm!name for the Filer, and ic_name for
+its windows when they are iconised.
+
 Copyright (c) 2026, Andrew Youll. GPLv2 with the Classpath Exception,
-as OpenJDK.
+as OpenJDK. The helper's source is riscjar-helper/RiscJARHelper.java in
+the RISC OS OpenJDK port.

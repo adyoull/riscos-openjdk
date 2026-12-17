@@ -31,6 +31,23 @@ every poll. `Perf overhead`, busy loop with a quiet window: 250-320 to
 Java threads on the workers don't depend on the Wimp thread polling, so the
 idle problem never affected MWC runs.
 
+### RiscJAR 0.10: whole applications
+
+- Takes a JAR or a Java application's directory (its JARs anywhere in it);
+  more JARs can be dropped on its window (they go in the new
+  application's Lib).
+- A helper (`port/riscos/riscjar-helper`, `!RiscJAR.Helper/jar`, run with
+  !OpenJDK in a TaskWindow) reads the main class from the manifest, finds
+  the main JAR in a directory, notices JOGL, and finds the program's icon
+  (a picture named icon/logo, in the directory or the JAR).
+- Icons: the program's own, or a Sprite file or a PNG/JPEG/GIF/BMP dropped
+  on the window, made into `!name` (34x34), `sm!name` (18x18) and
+  `ic_name` (iconised windows), 32 bpp with a mask.
+- Fields for the main class, Java options and arguments; an OpenGL option
+  (javagl, !OpenJDK's JOGL first on the class path, a MesaLibs check).
+- What Java is given goes in the new application's `Args` (java @Args),
+  one item a line, so long class paths fit and can be edited.
+
 ### Logs in `<Wimp$ScrapDir>.OpenJDK`; RiscJAR in the package (0057)
 
 - Crash reports (hs_err_pid) go to `<Wimp$ScrapDir>.OpenJDK` (UnixLib's
