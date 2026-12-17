@@ -31,6 +31,15 @@ every poll. `Perf overhead`, busy loop with a quiet window: 250-320 to
 Java threads on the workers don't depend on the Wimp thread polling, so the
 idle problem never affected MWC runs.
 
+### Older JNA versions (port/jna)
+
+One libjnidispatch now serves JNA 5.0 to 5.13 (native 6.x) as well as 5.14
+and later (7.x): when the asking jna.jar expects native 6.x, it is given the
+version it expects. The JNI interface is the same apart from the varargs
+fixed-argument count, which 7.x reads correctly from 6.x's flags. Tested on
+the Pi with JNA 5.0.0, 5.13.0 and 5.15.0; the old library stopped 5.0.0
+with "incompatible JNA native library".
+
 ### Window updates copy and plot only what changed (0056)
 
 The copy from Java's image into the screen sprite compares as it copies,

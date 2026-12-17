@@ -1,0 +1,39 @@
+--- a/native/dispatch.c	2026-12-17 22:00:34.074674085 +0000
++++ b/native/dispatch.c	2026-12-17 22:00:34.102747779 +0000
+@@ -3331,10 +3331,35 @@
+ }
+ 
+ JNIEXPORT jstring JNICALL
+-Java_com_sun_jna_Native_getNativeVersion(JNIEnv *env, jclass UNUSED(classp)) {
++Java_com_sun_jna_Native_getNativeVersion(JNIEnv *env, jclass classp) {
+ #ifndef JNA_JNI_VERSION
+ #define JNA_JNI_VERSION "undefined"
+ #endif
++#ifdef __riscos__
++  /* RISC OS: one libjnidispatch serves JNA 5.0 to 5.15 and later 7.x.
++     A mixed program can only open the libraries it was linked with, so
++     only one copy can be present. The JNI interface of native 6.0.0 to
++     6.1.6 (JNA 5.0 to 5.13) is this one's, with one difference: those
++     versions put a varargs call's fixed-argument count in 2 bits at bit 7
++     (0x180), where 7.x keeps 8 bits there (0xFF << 7). Nothing else is
++     put above bit 8, so 7.x reads their flags correctly. So when the
++     asking jna.jar expects native major 6, give it the version it
++     expects. */
++  {
++    jfieldID fid = (*env)->GetStaticFieldID(env, classp, "VERSION_NATIVE", "Ljava/lang/String;");
++    if (fid == NULL) {
++      (*env)->ExceptionClear(env);
++    } else {
++      jstring want = (jstring)(*env)->GetStaticObjectField(env, classp, fid);
++      if (want != NULL) {
++        const char *w = (*env)->GetStringUTFChars(env, want, NULL);
++        int major6 = w != NULL && w[0] == '6' && w[1] == '.';
++        if (w != NULL) (*env)->ReleaseStringUTFChars(env, want, w);
++        if (major6) return want;
++      }
++    }
++  }
++#endif
+   return newJavaString(env, JNA_JNI_VERSION, CHARSET_UTF8);
+ }
+ 
