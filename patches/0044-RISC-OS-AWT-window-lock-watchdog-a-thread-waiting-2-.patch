@@ -1,0 +1,95 @@
+From 9a4e934e81cf068b03283626854a41ed8ed57c46 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 13:50:47 +0000
+Subject: [PATCH] RISC OS AWT: window-lock watchdog (a thread waiting 2 s says
+ on stderr who holds the lock and where it was taken)
+
+---
+ .../unix/native/libriscoswimp/riscos_wimp.c   | 49 ++++++++++++++++---
+ 1 file changed, 43 insertions(+), 6 deletions(-)
+
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index 4035f33ce..004ae02d8 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -115,27 +115,62 @@ static Win wins[MAX_WINDOWS];
+    Java's threads (create, resize, update...) are all core-0 threads that
+    UnixLib switches between at any point. */
+ static pthread_mutex_t wlock = PTHREAD_MUTEX_INITIALIZER;
+-/* Re-entrant: a GL program (JOGL) holds it across a frame (glLock), and
+-   the same thread may flush Java's drawing meanwhile. */
++/* Re-entrant: a GL program (JOGL) holds it around eglSwapBuffers
++   (glLock), and the same thread may flush Java's drawing meanwhile.
++   Watchdog: a thread that waits 2 s for it says on stderr who holds it
++   and where it was taken (then every 10 s), as a stuck Wimp thread stops
++   the whole desktop. */
+ static pthread_t lock_owner;
+ static int lock_depth;
+-static void wlock_acquire(void)
++static const char *lock_where;
++static pthread_t wimp_tid;
++static int wimp_tid_set;
++static int mono_cs(void)
++{
++  _kernel_swi_regs t;
++  _kernel_swi(0x42 /* OS_ReadMonotonicTime */, &t, &t);
++  return t.r[0];
++}
++static void wlock_acquire(const char *where)
+ {
+   if (lock_depth > 0 && pthread_equal(lock_owner, pthread_self()))
+     {
+       lock_depth++;
+       return;
+     }
+-  pthread_mutex_lock(&wlock);
++  if (pthread_mutex_trylock(&wlock) != 0)
++    {
++      int start = mono_cs(), next = 200;
++      for (;;)
++        {
++          sched_yield();
++          if (pthread_mutex_trylock(&wlock) == 0)
++            break;
++          if (mono_cs() - start >= next)
++            {
++              const char *held = lock_where;
++              fprintf(stderr, "riscos_wimp: %s (%s thread) waiting %d s for the window lock, held by %s (%s thread, depth %d)\n",
++                      where, wimp_tid_set && pthread_equal(pthread_self(), wimp_tid) ? "the Wimp" : "a Java",
++                      next / 100, held ? held : "?",
++                      wimp_tid_set && pthread_equal(lock_owner, wimp_tid) ? "the Wimp" : "a Java", lock_depth);
++              fflush(stderr);
++              next += 1000;
++            }
++        }
++    }
+   lock_owner = pthread_self();
+   lock_depth = 1;
++  lock_where = where;
+ }
+ static void wlock_release(void)
+ {
+   if (--lock_depth == 0)
+-    pthread_mutex_unlock(&wlock);
++    {
++      lock_where = NULL;
++      pthread_mutex_unlock(&wlock);
++    }
+ }
+-#define LOCK() wlock_acquire()
++#define LOCK() wlock_acquire(__func__)
+ #define UNLOCK() wlock_release()
+ static int task;              /* our task handle, 0 before init */
+ static JavaVM *jvm;
+@@ -896,6 +931,8 @@ static jmethodID tk_run;
+ 
+ static void *wimp_thread(void *arg)
+ {
++  wimp_tid = pthread_self();
++  wimp_tid_set = 1;
+   JNIEnv *env;
+   JavaVMAttachArgs a = { JNI_VERSION_1_8, "AWT-RISCOS", NULL };
+   if ((*jvm)->AttachCurrentThreadAsDaemon(jvm, (void **)&env, &a) != JNI_OK)
+-- 
+2.43.0
+
