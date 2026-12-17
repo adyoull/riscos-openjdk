@@ -70,14 +70,16 @@ riscos-mesa linked in, and lib.jogl has JOGL's jars. It needs !MesaLibs
 GPU on a Raspberry Pi 4, in software elsewhere. Start JOGL programs from
 an Obey file, as above, with bin.javagl and the jars on the class path:
 
-  WimpSlot -min 4000K -max 4000K
+  WimpSlot -min 8000K -max 8000K
   <OpenJDK$Dir>.bin.javagl -cp /<OpenJDK$Dir>/lib/jogl/gluegen-rt.jar;/<OpenJDK$Dir>/lib/jogl/jogl-all.jar;/ADFS::HardDisc4/$/MyJava/app.jar App
 
 Both of JOGL's Swing/AWT views work: GLCanvas draws straight into the
 window, GLJPanel draws off screen and is copied in (a little faster for
 small views). OpenGL 2.1 and OpenGL ES 3.1 on the Pi 4. (NEWT, JOGL's own
-windows, isn't included.) Programs end with a crash report at exit for
-now, after their work is done; it does no harm.
+windows, isn't included.) javagl needs the bigger WimpSlot shown: each
+program keeps its own copy of Mesa's data there. With !MesaLibs 20.3.5-28
+programs end with a crash report at exit, after their work is done (it
+does no harm); 20.3.5-29 or later fixes that.
 
 After updating
 --------------
