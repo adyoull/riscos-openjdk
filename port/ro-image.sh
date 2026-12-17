@@ -36,7 +36,7 @@ J=${OPENJDK_WORK:-$HOME/openjdk-work}/jdk; B=$J/src/build/riscos; S=$J/src/src; 
 JDK=/usr/lib/jvm/java-25-openjdk-amd64/bin
 DEFAULT="java.base java.logging java.xml java.net.http java.naming java.sql
  java.transaction.xa java.scripting java.compiler jdk.compiler jdk.internal.opt
- jdk.zipfs jdk.charsets jdk.unsupported jdk.httpserver jdk.jartool
+ jdk.zipfs jdk.charsets jdk.unsupported jdk.httpserver jdk.jartool jdk.net
  java.security.sasl jdk.naming.dns
  java.prefs java.management jdk.management java.rmi java.management.rmi
  java.datatransfer java.desktop
@@ -55,6 +55,10 @@ for m in $MODS; do
     l=$R/libs/java.base; mkdir -p $l
     # All three are needed at run time (time zones, cacerts/default.policy); fail if missing.
     cp $B/jdk/lib/jvm.cfg $B/jdk/lib/tzdb.dat $l/
+    # CDS: the class list for -Xshare:dump on the machine (a cross build
+    # can't run the target VM to make one; JDK 25's own list is the same).
+    if [ -f $B/jdk/lib/classlist ]; then cp $B/jdk/lib/classlist $l/
+    else cp $(dirname $JDK)/lib/classlist $l/; fi
     cp -RL $B/jdk/lib/security $l/
     args+=(--libs $l --config $B/support/modules_conf/java.base)
   else

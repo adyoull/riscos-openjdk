@@ -1,0 +1,100 @@
+From a2171a52051e0575084c57fe87124dfb8cc25828 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 16:09:52 +0000
+Subject: [PATCH 46/49] RISC OS: jdk.net builds (no SO_PEERCRED or
+ IP_MTU_DISCOVER in UnixLib: reported as unsupported)
+
+---
+ .../classes/jdk/net/LinuxSocketOptions.java   |  7 +++++--
+ .../native/libextnet/LinuxSocketOptions.c     | 19 +++++++++++++++++++
+ 2 files changed, 24 insertions(+), 2 deletions(-)
+
+diff --git a/src/jdk.net/linux/classes/jdk/net/LinuxSocketOptions.java b/src/jdk.net/linux/classes/jdk/net/LinuxSocketOptions.java
+index bffe094ea..fcde772b3 100644
+--- a/src/jdk.net/linux/classes/jdk/net/LinuxSocketOptions.java
++++ b/src/jdk.net/linux/classes/jdk/net/LinuxSocketOptions.java
+@@ -58,13 +58,16 @@ boolean keepAliveOptionsSupported() {
+ 
+     @Override
+     boolean ipDontFragmentSupported() {
+-        return true;
++        return !RISCOS;
+     }
+ 
+     boolean peerCredentialsSupported() {
+-        return true;
++        return !RISCOS;
+     }
+ 
++    /* RISC OS port: UnixLib has neither SO_PEERCRED nor IP_MTU_DISCOVER. */
++    private static final boolean RISCOS = "RISC OS".equals(System.getProperty("os.name"));
++
+     @Override
+     void setTcpKeepAliveProbes(int fd, final int value) throws SocketException {
+         setTcpKeepAliveProbes0(fd, value);
+diff --git a/src/jdk.net/linux/native/libextnet/LinuxSocketOptions.c b/src/jdk.net/linux/native/libextnet/LinuxSocketOptions.c
+index a18c65827..5cd3c00c1 100644
+--- a/src/jdk.net/linux/native/libextnet/LinuxSocketOptions.c
++++ b/src/jdk.net/linux/native/libextnet/LinuxSocketOptions.c
+@@ -125,6 +125,7 @@ JNIEXPORT jboolean JNICALL Java_jdk_net_LinuxSocketOptions_quickAckSupported0
+ JNIEXPORT jlong JNICALL Java_jdk_net_LinuxSocketOptions_getSoPeerCred0
+   (JNIEnv *env, jclass clazz, jint fd) {
+ 
++#ifdef SO_PEERCRED
+     int rv;
+     struct ucred cred;
+     socklen_t len = sizeof(cred);
+@@ -138,6 +139,12 @@ JNIEXPORT jlong JNICALL Java_jdk_net_LinuxSocketOptions_getSoPeerCred0
+         }
+     }
+     return (((jlong)cred.uid) << 32) | (cred.gid & 0xffffffffL);
++#else
++    /* RISC OS (UnixLib): no peer credentials on Unix domain sockets. */
++    errno = ENOPROTOOPT;
++    handleError(env, -1, "get SO_PEERCRED failed");
++    return -1;
++#endif
+ }
+ 
+ /*
+@@ -257,6 +264,11 @@ JNIEXPORT jint JNICALL Java_jdk_net_LinuxSocketOptions_getIncomingNapiId0
+  */
+ JNIEXPORT void JNICALL Java_jdk_net_LinuxSocketOptions_setIpDontFragment0
+ (JNIEnv *env, jobject unused, jint fd, jboolean optval, jboolean isIPv6) {
++#ifndef IP_MTU_DISCOVER
++    /* RISC OS (UnixLib): no path MTU discovery control. */
++    errno = ENOPROTOOPT;
++    handleError(env, -1, "set option IP_DONTFRAGMENT failed");
++#else
+     jint rv, optsetting;
+ 
+     optsetting = optval ? IP_PMTUDISC_DO : IP_PMTUDISC_DONT;
+@@ -267,6 +279,7 @@ JNIEXPORT void JNICALL Java_jdk_net_LinuxSocketOptions_setIpDontFragment0
+         rv = setsockopt(fd, IPPROTO_IPV6, IPV6_MTU_DISCOVER, &optsetting, sizeof (optsetting));
+     }
+     handleError(env, rv, "set option IP_DONTFRAGMENT failed");
++#endif
+ }
+ 
+ /*
+@@ -276,6 +289,11 @@ JNIEXPORT void JNICALL Java_jdk_net_LinuxSocketOptions_setIpDontFragment0
+  */
+ JNIEXPORT jboolean JNICALL Java_jdk_net_LinuxSocketOptions_getIpDontFragment0
+ (JNIEnv *env, jobject unused, jint fd, jboolean isIPv6) {
++#ifndef IP_MTU_DISCOVER
++    errno = ENOPROTOOPT;
++    handleError(env, -1, "get option IP_DONTFRAGMENT failed");
++    return JNI_FALSE;
++#else
+     jint optlevel, optname, optval, rv;
+ 
+     if (!isIPv6) {
+@@ -289,4 +307,5 @@ JNIEXPORT jboolean JNICALL Java_jdk_net_LinuxSocketOptions_getIpDontFragment0
+     rv = getsockopt(fd, optlevel, optname, &optval, &sz);
+     handleError(env, rv, "get option IP_DONTFRAGMENT failed");
+     return optval == IP_PMTUDISC_DO ? JNI_TRUE : JNI_FALSE;
++#endif
+ }
+-- 
+2.43.0
+

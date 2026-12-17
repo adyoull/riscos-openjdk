@@ -1,0 +1,56 @@
+From 004f192d05cacdf90742712befe0555f72959926 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 16:09:53 +0000
+Subject: [PATCH 47/49] RISC OS: class data sharing: map archive regions as
+ anonymous memory read from the file (no file mappings at a fixed place)
+
+---
+ src/hotspot/os/posix/os_posix.cpp | 27 +++++++++++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/src/hotspot/os/posix/os_posix.cpp b/src/hotspot/os/posix/os_posix.cpp
+index 521817f57..ad682c8e2 100644
+--- a/src/hotspot/os/posix/os_posix.cpp
++++ b/src/hotspot/os/posix/os_posix.cpp
+@@ -2172,11 +2172,38 @@ char* os::pd_map_memory(int fd, const char* unused,
+     flags |= MAP_FIXED;
+   }
+ 
++#ifdef __riscos__
++  // RISC OS (UnixLib): no file-backed mappings at a fixed place, so map
++  // anonymous memory there and read the file in (as CDS does on Windows).
++  // A private mapping's later writes never reach the file either way.
++  char* mapped_address = (char*)mmap(addr, (size_t)bytes, PROT_READ | PROT_WRITE | (allow_exec ? PROT_EXEC : 0),
++                                     MAP_PRIVATE | MAP_ANONYMOUS | (addr != nullptr ? MAP_FIXED : 0), -1, 0);
++  if (mapped_address == MAP_FAILED) {
++    return nullptr;
++  }
++  {
++    size_t done = 0;
++    while (done < bytes) {
++      ssize_t n = ::pread(fd, mapped_address + done, bytes - done, (off_t)(file_offset + done));
++      if (n < 0 && errno == EINTR) {
++        continue;
++      }
++      if (n <= 0) {
++        break;              // past the end of the file: the rest stays zero
++      }
++      done += (size_t)n;
++    }
++  }
++  if (read_only) {
++    ::mprotect(mapped_address, bytes, PROT_READ | (allow_exec ? PROT_EXEC : 0));
++  }
++#else
+   char* mapped_address = (char*)mmap(addr, (size_t)bytes, prot, flags,
+                                      fd, file_offset);
+   if (mapped_address == MAP_FAILED) {
+     return nullptr;
+   }
++#endif
+ 
+   // If we did specify an address, and the mapping succeeded, it should
+   // have returned that address since we specify MAP_FIXED
+-- 
+2.43.0
+

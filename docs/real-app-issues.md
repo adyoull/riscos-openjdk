@@ -10,11 +10,11 @@ plus the g93/g95 test files):
 | Jython | 2.7.4 | GitHub release jar | Script run OK (about 9 s, correct output). |
 | JOGL demo (javagl) | 2.5 port | ours | Runs about 38 fps with MesaLibs 20.3.5-29; clean exit. |
 
-Status: **open**, **fixed (uncommitted)**, **fixed** (in a released bundle), **note**.
+Status: **open**, **fixed** (with the patch that fixed it), **note**. All found on 17 Dec were worked on the same day; see below.
 
 ## RA-1 Missing JDK native libraries: librmi, libattach, libjdwp, libdt_socket
 
-- **Status:** fixed (uncommitted). Built by `make CONF=riscos-mixed <module>-libs`, linked as
+- **Status:** fixed (17 Dec; link scripts, bundle -41). Was: fixed (uncommitted). Built by `make CONF=riscos-mixed <module>-libs`, linked as
   NEEDED into `bin.java`. They are on the Pi in `Test.OpenJDK` only, not in bundle -40.
 - **Seen in:** ImageJ. It starts an RMI registry for single-instance mode, and got
   `UnsatisfiedLinkError: no rmi`.
@@ -26,7 +26,7 @@ Status: **open**, **fixed (uncommitted)**, **fixed** (in a released bundle), **n
 
 ## RA-2 A Java program run from Obey holds the whole desktop until its first Wimp_Initialise
 
-- **Status:** open.
+- **Status:** fixed (17 Dec, 0048). Tested with `Stop.jar`: error box "Stop stopped: java.lang.IllegalStateException...", then a background task "Stop" that Message_Quit ends (screenshot `error-box-before-window`).
 - **Seen in:** ImageJ.
   1. The exception in RA-1 happened before any window opened.
   2. Non-daemon RMI threads kept the JVM alive.
@@ -40,7 +40,7 @@ Status: **open**, **fixed (uncommitted)**, **fixed** (in a released bundle), **n
 
 ## RA-3 JDK 25 text shaping uses FFM (`sun.font.HBShaper`), which the ARM32 port doesn't support
 
-- **Status:** fixed (uncommitted, patch 0045 to come). Verified with Logisim on 17 Dec (g95 `fontpatch.jar`).
+- **Status:** fixed (0045). Verified with Logisim on 17 Dec (g95 `fontpatch.jar`).
 - **Seen in:** Logisim. `ExceptionInInitializerError` in `HBShaper` ("Platform does not support
   native linker"). Every `TextLayout`/complex-text path failed, so only the canvas painted.
 - **Fix:** `SunLayoutEngine` checks `Linker.nativeLinker()` once and falls back to the JNI
@@ -50,11 +50,11 @@ Status: **open**, **fixed (uncommitted)**, **fixed** (in a released bundle), **n
 
 ## RA-4 Window titles and Wimp strings passed as UTF-8
 
-- **Status:** fixed (uncommitted, patch 0046 to come). Verified: the Logisim title now shows "·".
+- **Status:** fixed (0049). Verified: the Logisim title now shows "·".
 - **Before:** "main of Untitled Â· Logisim-evolution".
 - **Fix:** `riscos_latin1.h`, used at all 11 `GetStringUTFChars` sites in `riscos_wimp.c`,
   `riscos_iconbar.c` and `riscos_xfer.c`.
-- **Left over (open):** characters above U+00FF become `?`. Logisim's unsaved-file marker
+- **Left over (fixed 17 Dec, 0049):** characters above U+00FF became `?`. Logisim's unsaved-file marker
   shows as `??` at the start of the title.
 - **Better:**
   - map to the current RISC OS alphabet (`OS_Byte 71`/Territory) and fold common symbols
@@ -63,7 +63,7 @@ Status: **open**, **fixed (uncommitted)**, **fixed** (in a released bundle), **n
 
 ## RA-5 Message_Quit / icon-bar Quit lose unsaved work; Message_PreQuit is not handled
 
-- **Status:** open.
+- **Status:** fixed (0049). Tested: PreQuit (as Task Manager sends it) to Logisim with a modified circuit: objected, Logisim asked "What should happen to your unsaved changes", Cancel kept it running, Discard quit it. ImageJ quit from its icon bar menu. (Restarting a whole desktop shut-down wasn't tried: it would shut the Pi down.)
 - **Seen in:** Logisim with an unsaved, modified circuit. It quit at once with no "Save
   changes?" prompt. stderr was empty, so the exit itself was clean.
 - **Code:** `RToolkit` (Message_Quit) calls `Runtime.exit(0)` on a new thread. `RIconBar` Quit does the same.
@@ -78,7 +78,7 @@ Status: **open**, **fixed (uncommitted)**, **fixed** (in a released bundle), **n
 
 ## RA-6 ImageJ: main-window menu bar never opens
 
-- **Status:** open.
+- **Status:** fixed (0049). Cause: ImageJ's menu tree has more than 512 items and 64 menus, the old limits of the Wimp layer, which then opened nothing. Limits now 8192 and 1024 (screenshot `imagej-wimp-menu`). The first trace's missing click was a menu being closed by it.
 - **Seen in:** ImageJ 1.54u. Clicks on File/Edit/… in the main window's MenuBar do nothing.
   The Results and image pop-up menus do work as Wimp menus.
 - **Evidence:** the `-Driscos.awt.trace` (trIJ3) log shows no mouse press logged for those
@@ -91,22 +91,22 @@ Status: **open**, **fixed (uncommitted)**, **fixed** (in a released bundle), **n
 
 ## RA-7 `jdk.net` doesn't build (no SO_PEERCRED)
 
-- **Status:** open (low).
-- **Detail:** `make CONF=riscos-mixed jdk.net-libs` fails, because UnixLib has no
+- **Status:** fixed (0046); jdk.net is in the image and loads (Net.jar: NET OK).
+- **Detail:** `make CONF=riscos-mixed jdk.net-libs` failed, because UnixLib has no
   `SO_PEERCRED`/`getsockopt` peer credentials.
 - **Fix:** guard with `#ifdef SO_PEERCRED` and throw `UnsupportedOperationException`, as on
   other platforms without it.
 
 ## RA-8 `libj2gss.so` excluded from the java link
 
-- **Status:** note.
+- **Status:** done: documented in `!Help` ("Not yet").
 - **Detail:** it builds, but `dlopen`s the system GSS library at run time, which RISC OS
   doesn't have. It is now excluded in `ro-mixed-link.sh` and `javagl-link.sh`.
 - **Kerberos/GSS:** unsupported. Say so in `!Help`.
 
 ## RA-9 Slow start-up of large apps
 
-- **Status:** open (performance).
+- **Status:** improved (0047, RiscJAR 0.03): HotSpot built with CDS. Titles (small Swing program): 5.2 s → 4.5 s with the base archive, 3.2–3.4 s with its own dynamic archive. Larger apps still take long (Logisim ~2 min); more to do (font set-up, class loading from SD).
 - **Timings:**
   - ImageJ takes about 70 s to its first window;
   - Logisim about 2 min (screenshot taken at 140 s, fully up);
@@ -126,7 +126,7 @@ Status: **open**, **fixed (uncommitted)**, **fixed** (in a released bundle), **n
 
 ## RA-11 GLCanvas inside a ScrollPane isn't clipped
 
-- **Status:** open (known).
+- **Status:** fixed (0049 + JOGL patch): the toolkit plots only the visible part in redraws, and JOGL swaps with EGL_KHR_swap_buffers_with_damage (screenshot `jogl-glcanvas-in-scrollpane`).
 - **Detail:** the GL surface is a work-area surface of the whole window, so it draws over
   scroll bars and neighbours.
 
@@ -146,3 +146,21 @@ Give each new issue a number (RA-n) and record:
 - the status.
 
 Screenshots are in `OpenJDK/screenshots/` on HIKVISION.
+
+## RA-13 Swing text not anti-aliased; Homerton lost to DejaVu; no emoji (17 Dec, owner: "Fonts look poor")
+
+- **Status:** fixed (0049, riscos_fcglue.c).
+- **Causes:** the toolkit gave Swing no desktop text hints, so text was
+  drawn without anti-aliasing; Java asks fontconfig for `sans`, which only
+  had a rule as `sans-serif`; Java kept its record of fontconfig's answers
+  (`~/.java/fonts/.../fcinfo-*`) because FileCore doesn't re-date folders.
+- **Now:** anti-aliased text; Homerton/Trinity/Corpus first; DejaVu
+  (UnixFont) and Noto Emoji (bundled, monochrome) as fallbacks; the record
+  is renewed when the fonts change. Screenshot `text-fonts-emoji`.
+- **Not done:** colour emoji. JDK 25's FreeType scaler has no colour glyphs
+  (no FT_LOAD_COLOR, bundled FreeType without PNG).
+
+## RA-14 Swing menu bars drawn in the window (17 Dec, owner: "as native to RISC OS as possible")
+
+- **Status:** fixed (0049): JMenuBar → Wimp menu on Menu, as riscos-gtk does.
+  Screenshot `logisim-wimp-menu`.

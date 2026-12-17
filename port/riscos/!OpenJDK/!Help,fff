@@ -3,7 +3,7 @@ OpenJDK for RISC OS
 
 OpenJDK 25 (25.0.5), the Java platform, for RISC OS 5 on ARMv7 and later
 (Raspberry Pi 2 to 4 and similar). HotSpot with the C1 compiler, the Serial
-garbage collector, and 33 modules: java.base, java.desktop, java.net.http, java.sql, java.xml, java.logging,
+garbage collector, and 34 modules: java.base, java.desktop, java.net.http, java.sql, java.xml, java.logging,
 java.management, java.rmi, java.prefs, java.scripting, javac
 (jdk.compiler) and more, with AWT and Swing windows on the desktop.
 
@@ -60,7 +60,27 @@ from an Obey file, not in a TaskWindow, for example
 
 Each Java window is a Wimp window (Swing draws everything inside it); the
 Menu button is the popup menu button. -Driscos.taskname=Name names the
-task in the Task Manager.
+task in the Task Manager. Java programs behave as RISC OS programs do:
+
+  - A window without a title gets the program's name; a document with
+    unsaved changes has " *" after its title.
+  - An AWT menu bar isn't drawn: Menu over the window opens it as a Wimp
+    menu.
+  - The icon bar's Quit, Task Manager's Quit and a desktop shut-down
+    close each window as its close icon would, so the program can ask
+    about unsaved work. Cancel there stops the quit (or the shut-down);
+    otherwise the program quits and the shut-down carries on.
+  - Text (titles, menus, the clipboard, file names, typing) is in the
+    machine's alphabet (*Alphabet): Latin1, with Acorn's curly quotes,
+    dashes, bullet and so on, or UTF8.
+  - If a program stops with an error before it opens a window, the error
+    is shown in an error box. If it keeps running without a window, it
+    becomes a task in the background, so the desktop isn't held up: Task
+    Manager can quit it.
+
+Emoji show in Java's own text (labels, text fields, editors) in Noto
+Emoji, which is included (black and white). Window titles and Wimp menus
+can't show them: there they are left out.
 
 OpenGL (JOGL)
 -------------
@@ -80,6 +100,20 @@ windows, isn't included.) javagl needs the bigger WimpSlot shown: each
 program keeps its own copy of Mesa's data there. With !MesaLibs 20.3.5-28
 programs end with a crash report at exit, after their work is done (it
 does no harm); 20.3.5-29 or later fixes that.
+
+Faster start-up
+---------------
+Java can keep the classes it has loaded, ready to use, in an archive
+(class data sharing). Double-click !OpenJDK once after installing or
+updating it: it makes the archive of OpenJDK's own classes in a TaskWindow
+(lib.server.classes, a few seconds). A program can have its own archive
+too, made when it ends and used from its next run on:
+
+  <OpenJDK$Dir>.bin.java -XX:+AutoCreateSharedArchive
+    -XX:SharedArchiveFile=<Choices$Write>.OpenJDK.CDS.MyApp/jsa -jar ...
+
+Applications made by RiscJAR do both themselves. On a Raspberry Pi 4 a
+small Swing program opens its window in 3.4 seconds instead of 5.2.
 
 After updating
 --------------
@@ -113,12 +147,17 @@ Debugging
 
 Not yet
 -------
-Not yet: the clipboard, drag and drop, the pointer shape. No IPv6, no MIDI input or audio capture.
+Not yet: dragging out of Java, IPv6, MIDI input, audio capture. Kerberos
+(GSS-API, java.security.jgss) isn't supported: RISC OS has no GSS
+library. Unix domain sockets have no peer credentials (jdk.net's
+SO_PEERCRED) and there's no path MTU control (IP_DONTFRAGMENT).
 
 Licence
 -------
 OpenJDK is licensed under the GNU General Public License version 2 with
 the Classpath Exception; the RISC OS port likewise. See the files in
 legal. The RISC OS port: Copyright (c) 2026, Andrew Youll.
+Noto Emoji (lib.fonts) is licensed under the SIL Open Font License 1.1
+(lib.fonts.NotoEmoji-OFL).
 Java and OpenJDK are trademarks or registered trademarks of Oracle and/or
 its affiliates.

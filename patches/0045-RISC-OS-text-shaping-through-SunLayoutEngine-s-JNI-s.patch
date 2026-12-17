@@ -1,0 +1,42 @@
+From 11ab80d6dd304c6300008bee2f03b5715d75f6ab Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 16:09:51 +0000
+Subject: [PATCH 45/49] RISC OS: text shaping through SunLayoutEngine's JNI
+ shaper when the FFM native linker isn't there (JDK 25's HBShaper needs it;
+ Logisim drew nothing but its canvas)
+
+---
+ .../share/classes/sun/font/SunLayoutEngine.java | 17 ++++++++++++++---
+ 1 file changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/src/java.desktop/share/classes/sun/font/SunLayoutEngine.java b/src/java.desktop/share/classes/sun/font/SunLayoutEngine.java
+index f1d6de7d4..d29ef463e 100644
+--- a/src/java.desktop/share/classes/sun/font/SunLayoutEngine.java
++++ b/src/java.desktop/share/classes/sun/font/SunLayoutEngine.java
+@@ -165,9 +165,20 @@ private long getFacePtr(Font2D font2D) {
+ 
+     static boolean useFFM = true;
+     static {
+-        String prop = System.getProperty("sun.font.layout.ffm", "true");
+-        useFFM = "true".equals(prop);
+-
++        String prop = System.getProperty("sun.font.layout.ffm");
++        if (prop != null) {
++            useFFM = "true".equals(prop);
++        } else {
++            // Platforms without a native linker for the FFM API (RISC OS on
++            // ARM32, or any port built without the fallback linker) shape
++            // through the JNI entry point instead of HBShaper.
++            try {
++                java.lang.foreign.Linker.nativeLinker();
++                useFFM = true;
++            } catch (UnsupportedOperationException e) {
++                useFFM = false;
++            }
++        }
+     }
+ 
+     public void layout(FontStrikeDesc desc, float[] mat, float ptSize, int gmask,
+-- 
+2.43.0
+

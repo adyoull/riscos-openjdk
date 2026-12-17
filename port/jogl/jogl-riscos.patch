@@ -14,7 +14,7 @@ index 4644163..886eac7 100644
      return null;
    }
 diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java b/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java
-index ef3c96a..de42b25 100644
+index ef3c96a..91db689 100644
 --- a/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java
 +++ b/src/jogl/classes/jogamp/opengl/egl/EGLDrawable.java
 @@ -37,6 +37,7 @@
@@ -36,7 +36,7 @@ index ef3c96a..de42b25 100644
                  EGL.eglDestroySurface(eglDevice.getHandle(), eglSurfHandle);
                  eglSurf.setSurfaceHandle(EGL.EGL_NO_SURFACE);
              }
-@@ -113,7 +118,21 @@ public class EGLDrawable extends GLDrawableImpl {
+@@ -113,12 +118,52 @@ public class EGLDrawable extends GLDrawableImpl {
          if(doubleBuffered) {
              final EGLGraphicsDevice eglDevice = (EGLGraphicsDevice) surface.getGraphicsConfiguration().getScreen().getDevice();
              // single-buffer is already filtered out @ GLDrawableImpl#swapBuffers()
@@ -47,9 +47,16 @@ index ef3c96a..de42b25 100644
 +            if( null != ws ) {
 +                ws.swapBegin(); // RISC OS: the swap plots into the window: the toolkit's window lock
 +            }
-+            final boolean ok;
++            boolean ok;
 +            try {
-+                ok = EGL.eglSwapBuffers(eglDevice.getHandle(), surface.getSurfaceHandle());
++                // RISC OS: only the part of the view that shows (not under a
++                // ScrollPane's edges and the rest of the window)
++                final int[] vis = null != ws ? ws.visible(surface.getSurfaceHandle()) : null;
++                if( null != vis ) {
++                    ok = swapVisible(eglDevice.getHandle(), vis);
++                } else {
++                    ok = EGL.eglSwapBuffers(eglDevice.getHandle(), surface.getSurfaceHandle());
++                }
 +            } finally {
 +                if( null != ws ) {
 +                    ws.swapEnd();
@@ -59,6 +66,30 @@ index ef3c96a..de42b25 100644
                  throw new GLException("Error swapping buffers, eglError "+toHexString(EGL.eglGetError())+", "+this);
              }
          }
+     }
+ 
++    /** RISC OS: swap, showing only vis { x, y, w, h } (from the top left) */
++    private boolean swapVisible(final long dpy, final int[] vis) {
++        if( vis[2] <= 0 || vis[3] <= 0 ) {
++            return true;    // hidden: nothing to show (the next swap that shows draws a new frame)
++        }
++        final GLContext ctx = GLContext.getCurrent();
++        if( ctx instanceof EGLContext ) {
++            try {
++                final int h = surface.getSurfaceHeight();
++                final java.nio.IntBuffer r = com.jogamp.common.nio.Buffers.newDirectIntBuffer(
++                        new int[] { vis[0], h - vis[1] - vis[3], vis[2], vis[3] });
++                return ((EGLContext) ctx).getEGLExt().eglSwapBuffersWithDamageKHR(dpy, surface.getSurfaceHandle(), r, 1);
++            } catch (final RuntimeException e) {
++                // no EGL_KHR_swap_buffers_with_damage: the whole view
++            }
++        }
++        return EGL.eglSwapBuffers(dpy, surface.getSurfaceHandle());
++    }
++
+     @Override
+     public String toString() {
+         return getClass().getName()+"[realized "+isRealized()+
 diff --git a/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java b/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java
 index 4c6da35..806fca6 100644
 --- a/src/jogl/classes/jogamp/opengl/egl/EGLDrawableFactory.java
@@ -350,10 +381,10 @@ index 86de6e3..c9c5ab1 100644
          isQueueFlusherThread = null;
 diff --git a/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java b/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java
 new file mode 100644
-index 0000000..9bb3dd4
+index 0000000..72a932d
 --- /dev/null
 +++ b/src/nativewindow/classes/jogamp/nativewindow/jawt/riscos/RISCOSJAWTWindow.java
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,187 @@
 +/*
 + * RISC OS (OpenJDK's RISC OS port): JOGL's GLCanvas on a RISC OS AWT
 + * component. There is no native JAWT: OpenJDK's RISC OS toolkit gives what
@@ -520,6 +551,19 @@ index 0000000..9bb3dd4
 +    }
 +
 +    @Override
++    public int[] visible(final long eglSurface) {
++        final Function<Object[], Object> h = hook();
++        if (h == null) {
++            return null;
++        }
++        try {
++            return (int[]) h.apply(new Object[] { "visible", component, Long.valueOf(eglSurface) });
++        } catch (final IllegalArgumentException e) {
++            return null;            // an older toolkit
++        }
++    }
++
++    @Override
 +    public void eglSurfaceChanged(final long eglDisplay, final long eglSurface, final boolean add) {
 +        final Function<Object[], Object> h = hook();
 +        if (h != null) {
@@ -530,10 +574,10 @@ index 0000000..9bb3dd4
 +}
 diff --git a/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java b/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java
 new file mode 100644
-index 0000000..a46de00
+index 0000000..7f42770
 --- /dev/null
 +++ b/src/nativewindow/classes/jogamp/nativewindow/riscos/WimpSurface.java
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,37 @@
 +/*
 + * RISC OS (OpenJDK's RISC OS port): a native surface that is a GL view in a
 + * Wimp window, for riscos-mesa's eglCreateWindowSurface. No AWT here, so
@@ -563,4 +607,11 @@ index 0000000..a46de00
 +        the view takes the new place (getEGLWindowAttribs), and the EGL
 +        surface must be made again. Called each frame. */
 +    boolean viewChanged();
++
++    /** The part of the view its ancestors don't hide (a ScrollPane's
++        viewport): { x, y, w, h } in the view's pixels from the top left, or
++        null if all of it shows. The toolkit's redraws plot only that part of
++        eglSurface; a swap should too (EGL_KHR_swap_buffers_with_damage).
++        Called each frame, before the swap. */
++    int[] visible(long eglSurface);
 +}

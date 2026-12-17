@@ -22,7 +22,7 @@ for f in libjava libjli libverify libzip libjimage libnet libnio libsyslookup; d
   LIBS="$LIBS $M/java.base/$f.so"
 done
 for f in $(find $M -mindepth 2 -maxdepth 2 -name '*.so' ! -path '*/java.base/*' \
-           ! -name libjawt.so ! -name libjsig.so | sort); do
+           ! -name libjawt.so ! -name libjsig.so ! -name libj2gss.so | sort); do
   LIBS="$LIBS $f"
 done
 # The Wimp layer as packaged (the repo's port/awt build), not a stale copy.

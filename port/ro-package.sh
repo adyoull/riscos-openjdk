@@ -59,6 +59,14 @@ fi
   mkdir -p "$D/$(dirname "$f")"
   cp "$I/$f" "$D/$f,$t"
 done
+# Java's own fonts (lib/fonts): Noto Emoji (monochrome, SIL OFL 1.1; a
+# static Regular instance of google/fonts' NotoEmoji[wght]), the fallback for
+# emoji in Java's text (riscos_fcglue.c)
+if [ -d "$P"/riscos/fonts ]; then
+  mkdir -p "$D/lib/fonts"
+  cp "$P"/riscos/fonts/NotoEmoji-Regular.ttf "$D/lib/fonts/NotoEmoji-Regular.ttf,ffd"
+  cp "$P"/riscos/fonts/NotoEmoji-OFL.txt "$D/lib/fonts/NotoEmoji-OFL.txt,fff"
+fi
 # RiscJAR, the JAR-to-application utility, goes beside it
 if [ -d "$P"/riscos/'!RiscJAR' ]; then cp -r "$P"/riscos/'!RiscJAR' $J/dist/; fi
 ( cd $J/dist && rm -f OpenJDK-riscos.zip && zip -qr OpenJDK-riscos.zip '!OpenJDK' $( [ -d '!RiscJAR' ] && echo '!RiscJAR' ) )

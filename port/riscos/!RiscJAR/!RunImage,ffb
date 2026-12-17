@@ -3,7 +3,7 @@ REM Copyright (c) 2026, Andrew Youll. GPLv2 + Classpath Exception, as OpenJDK.
 REM Drop a JAR on the iconbar icon; drag the application icon from the Save box to
 REM a directory display (or type a full path and click Save). The new !Name holds
 REM the JAR and a !Run that runs it with !OpenJDK.
-version$ = "0.02 (12 Dec 2026)"
+version$ = "0.03 (17 Dec 2026)"
 DIM b% 1024, msgs% 32, nameb% 256, memb% 16, nval% 32, mval% 32, sval% 16, savet% 8, mb% 128, cl% 32, clv% 16
 DIM area% 20000
 jar$ = "" : dsref% = 0 : quit% = FALSE
@@ -272,15 +272,21 @@ BPUT#f%, "| from " + jar$
 BPUT#f%, "Set " + var$ + "$Dir <Obey$Dir>"
 BPUT#f%, "IconSprites <" + var$ + "$Dir>.!Sprites"
 BPUT#f%, "If " + CHR$34 + "<OpenJDK$Dir>" + CHR$34 + "=" + CHR$34 + CHR$34 + " Then Error 0 " + app$ + " needs OpenJDK: open the directory that holds !OpenJDK, then try again"
+REM class data sharing (faster start-up): OpenJDK's own archive, made once
+REM in a TaskWindow of its own, and one for this program, made as it ends
+BPUT#f%, "IfThere <OpenJDK$Dir>.lib.server.classes/jsa Then Else TaskWindow " + CHR$34 + "<OpenJDK$Dir>.bin.java -Xshare:dump" + CHR$34 + " -wimpslot 4000K -name " + CHR$34 + "OpenJDK: preparing" + CHR$34 + " -quit"
+BPUT#f%, "CDir <Choices$Write>.OpenJDK"
+BPUT#f%, "CDir <Choices$Write>.OpenJDK.CDS"
+cds$ = " -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=<Choices$Write>.OpenJDK.CDS." + var$ + "/jsa"
 IF tw% THEN
   REM a command line program: in a TaskWindow of its own, named for the
   REM application (its entry in the Task Manager); its output shows there,
   REM and stays after the program ends (-quit ends the task with it)
-  run$ = "TaskWindow " + CHR$34 + "<OpenJDK$Dir>.bin.java -Xmx" + STR$mem% + "m -jar <" + var$ + "$Dir>." + var$ + "/jar" + CHR$34
+  run$ = "TaskWindow " + CHR$34 + "<OpenJDK$Dir>.bin.java -Xmx" + STR$mem% + "m" + cds$ + " -jar <" + var$ + "$Dir>." + var$ + "/jar" + CHR$34
   run$ += " -wimpslot 4000K -name " + CHR$34 + app$ + CHR$34 + " -display -quit"
 ELSE
   BPUT#f%, "WimpSlot -min 4000K -max 4000K"
-  run$ = "<OpenJDK$Dir>.bin.java -Xmx" + STR$mem% + "m -Driscos.taskname=" + app$ + " -Driscos.sprite=" + LEFT$(low$, 7)
+  run$ = "<OpenJDK$Dir>.bin.java -Xmx" + STR$mem% + "m" + cds$ + " -Driscos.taskname=" + app$ + " -Driscos.sprite=" + LEFT$(low$, 7)
   run$ += " -jar <" + var$ + "$Dir>." + var$ + "/jar"
   run$ += " ><Wimp$ScrapDir>." + var$ + "_out 2><Wimp$ScrapDir>." + var$ + "_err"
 ENDIF

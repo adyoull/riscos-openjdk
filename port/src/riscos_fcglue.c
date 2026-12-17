@@ -55,6 +55,7 @@
 #include <dirent.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <utime.h>
 
 /* FreeType's BDF module isn't in the JDK's FreeType; fontconfig asks it
    only for BDF/PCF bitmap fonts, which RISC OS doesn't have. */
@@ -67,9 +68,20 @@ int FT_Get_BDF_Property(void *face, const char *prop_name, BDF_Property apropert
 
 static const char prefer_rules[] =
   "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n"
-  " <alias><family>sans-serif</family><prefer><family>Homerton</family></prefer></alias>\n"
-  " <alias><family>serif</family><prefer><family>Trinity</family></prefer></alias>\n"
-  " <alias><family>monospace</family><prefer><family>Corpus</family></prefer></alias>\n"
+  " <alias binding=\"strong\"><family>sans-serif</family><prefer><family>Homerton</family></prefer></alias>\n"
+  " <alias binding=\"strong\"><family>sans</family><prefer><family>Homerton</family></prefer></alias>\n"
+  " <alias binding=\"strong\"><family>serif</family><prefer><family>Trinity</family></prefer></alias>\n"
+  " <alias binding=\"strong\"><family>monospace</family><prefer><family>Corpus</family></prefer></alias>\n"
+  "</fontconfig>\n";
+
+/* Emoji (Noto Emoji, in <java.home>/lib/fonts) after the desktop's fonts,
+   for every generic family: the characters those don't have */
+static const char emoji_rules[] =
+  "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n"
+  " <alias><family>sans-serif</family><default><family>Noto Emoji</family></default></alias>\n"
+  " <alias><family>sans</family><default><family>Noto Emoji</family></default></alias>\n"
+  " <alias><family>serif</family><default><family>Noto Emoji</family></default></alias>\n"
+  " <alias><family>monospace</family><default><family>Noto Emoji</family></default></alias>\n"
   "</fontconfig>\n";
 
 /* A RISC OS variable holding a RISC OS path, as a Unix path in OUT. */
@@ -120,6 +132,99 @@ static int font_stamp(const char *dir, char *out, size_t len)
   closedir(d);
   snprintf(out, len, "fonts %ld newest %lld bytes %llu\n", n, newest, size);
   return 1;
+}
+
+/* Every font file under DIR (two levels: UnixFont's truetype.dejavu) into
+   a running count, total size and newest date */
+static void tree_stamp(const char *dir, int depth, long *n, unsigned long long *size, long long *newest)
+{
+  DIR *d = opendir(dir);
+  struct dirent *e;
+  struct stat st;
+  char path[1280];
+  if (d == NULL)
+    return;
+  while ((e = readdir(d)) != NULL)
+    {
+      if (e->d_name[0] == '.')
+        continue;
+      snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+      if (stat(path, &st) != 0)
+        continue;
+      if (S_ISDIR(st.st_mode))
+        {
+          if (depth > 0)
+            tree_stamp(path, depth - 1, n, size, newest);
+          continue;
+        }
+      (*n)++;
+      *size += (unsigned long long)st.st_size;
+      if ((long long)st.st_mtime > *newest)
+        *newest = (long long)st.st_mtime;
+    }
+  closedir(d);
+}
+
+/* Java keeps what it last asked fontconfig (~/.java/fonts/.../fcinfo-*)
+   until fontconfig's cache directory is newer than that. When the fonts
+   Java can use change (a font added to lib.fonts or UnixFont, the desktop
+   fonts converted again), the cache directory is dated now, so Java asks
+   again: FileCore doesn't change a directory's date when files change. */
+static void note_font_set(const char *cachedir, const char *dirs[], int ndirs)
+{
+  char now[256], old[256] = "", file[1100];
+  long n = 0;
+  unsigned long long size = 0;
+  long long newest = 0;
+  FILE *f;
+  for (int i = 0; i < ndirs; i++)
+    if (dirs[i] != NULL)
+      tree_stamp(dirs[i], 1, &n, &size, &newest);
+  /* "rules": bumped when the rules below change what Java should be told */
+  snprintf(now, sizeof now, "fonts %ld newest %lld bytes %llu rules 3\n", n, newest, size);
+  snprintf(file, sizeof file, "%s/fontset", cachedir);
+  if ((f = fopen(file, "r")) != NULL)
+    {
+      if (fgets(old, sizeof old, f) == NULL)
+        old[0] = '\0';
+      fclose(f);
+    }
+  if (strcmp(old, now) == 0)
+    return;
+  if ((f = fopen(file, "w")) != NULL)
+    {
+      fputs(now, f);
+      fclose(f);
+    }
+  utime(cachedir, NULL);
+  /* and, in case the directory's date can't be set, Java's own record */
+  {
+    const char *home = getenv("HOME");
+    char top[1100], sub[1300], f2[1600];
+    DIR *d, *e;
+    struct dirent *de, *fe;
+    if (home == NULL || *home == '\0')
+      return;
+    snprintf(top, sizeof top, "%s/.java/fonts", home);
+    if ((d = opendir(top)) == NULL)
+      return;
+    while ((de = readdir(d)) != NULL)
+      {
+        if (de->d_name[0] == '.')
+          continue;
+        snprintf(sub, sizeof sub, "%s/%s", top, de->d_name);
+        if ((e = opendir(sub)) == NULL)
+          continue;
+        while ((fe = readdir(e)) != NULL)
+          if (strncmp(fe->d_name, "fcinfo", 6) == 0)
+            {
+              snprintf(f2, sizeof f2, "%s/%s", sub, fe->d_name);
+              unlink(f2);
+            }
+        closedir(e);
+      }
+    closedir(d);
+  }
 }
 
 /* Put DIR's fonts in CONFIG as application fonts. With CACHE (a Unix
@@ -213,7 +318,8 @@ static int fontconfig_setup(void *unused)
   const char *setup = "an empty set-up (PackMan's FontConfig isn't installed)";
   FcConfig *config = NULL;
   FcFontSet *sys, *app;
-  int n = 0, cached = 0;
+  int n = 0, cached = 0, system = 0;
+  char mine[1024] = "", jfonts[1100] = "", ufonts[1100] = "";
 
   (void)unused;
   cache[0] = '\0';
@@ -229,6 +335,7 @@ static int fontconfig_setup(void *unused)
           setenv("FONTCONFIG_PATH", path, 1);
           config = FcInitLoadConfigAndFonts();
           setup = config ? "the system's (UnixFC)" : "an empty set-up (UnixFC's didn't load)";
+          system = config != NULL;
         }
     }
   if (config == NULL)
@@ -240,7 +347,6 @@ static int fontconfig_setup(void *unused)
     }
   if (desktop)
     {
-      char mine[1024];
       const char *fc = NULL;
       /* fontconfig's cache of them: Choices:OpenJDK.FontCache */
       if (unix_path_of("Choices$Write", ".OpenJDK", mine, sizeof mine))
@@ -255,6 +361,30 @@ static int fontconfig_setup(void *unused)
         n = add_desktop_fonts(config, cache, fc, &cached);
       if (!FcConfigParseAndLoadFromMemory(config, (const FcChar8 *)prefer_rules, FcFalse))
         fprintf(stderr, "java: fonts: the desktop font preferences didn't load\n");
+    }
+  {
+    /* Java's own fonts (<java.home>/lib/fonts: Noto Emoji), and, without
+       PackMan's FontConfig, UnixFont's TrueType fonts (DejaVu) */
+    const char *jh = getenv("JAVA_HOME");
+    if (jh != NULL && *jh != '\0')
+      {
+        snprintf(jfonts, sizeof jfonts, "%s/lib/fonts", jh);
+        if (access(jfonts, R_OK) == 0)
+          FcConfigAppFontAddDir(config, (const FcChar8 *)jfonts);
+        else
+          jfonts[0] = '\0';
+      }
+    if (!system && unix_path_of("UnixFont$Dir", ".truetype", ufonts, sizeof ufonts) && access(ufonts, R_OK) == 0)
+      FcConfigAppFontAddDir(config, (const FcChar8 *)ufonts);
+    else
+      ufonts[0] = '\0';
+    if (!FcConfigParseAndLoadFromMemory(config, (const FcChar8 *)emoji_rules, FcFalse))
+      fprintf(stderr, "java: fonts: the emoji fallback didn't load\n");
+  }
+  if (mine[0] != '\0')
+    {
+      const char *dirs[3] = { desktop ? cache : NULL, jfonts[0] ? jfonts : NULL, ufonts[0] ? ufonts : NULL };
+      note_font_set(mine, dirs, 3);
     }
   FcConfigSetCurrent(config);
   if (debug)

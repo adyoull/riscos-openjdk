@@ -3,6 +3,63 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 17 Dec 2026 — real applications, and behaving as RISC OS programs do
+
+Tested with ImageJ 1.54u, Logisim-evolution 3.9.0 and Jython 2.7.4 on the Pi 4.
+The issues they showed are in `docs/real-app-issues.md` (RA-1 to RA-12).
+
+### Applications start and draw (0045, link scripts)
+
+- librmi, libattach, libjdwp and libdt_socket are built and linked in. ImageJ
+  starts an RMI registry, and hung (holding the desktop) without librmi.
+- JDK 25 shapes text with `sun.font.HBShaper`, which needs the FFM native
+  linker that this ARM32 port lacks. `SunLayoutEngine` now falls back to its
+  JNI shaper (`-Dsun.font.layout.ffm` overrides). Logisim drew only its canvas.
+- jdk.net is in the image (0046): SO_PEERCRED and IP_DONTFRAGMENT are reported
+  as unsupported. libj2gss is left out (RISC OS has no GSS-API).
+
+### As a RISC OS program (0048, 0049)
+
+- Text for the Wimp (titles, menus, the clipboard, drops, file names, typing)
+  is in the machine's alphabet: Latin1 with Acorn's extras in &80-&9F
+  (quotes, dashes, bullet, ellipsis...), or UTF8. Emoji are left out of titles.
+- Titles: a window without one gets the program's name; a modified document
+  (Swing's `Window.documentModified`, or Logisim's floppy disc) ends " *".
+- Message_PreQuit (desktop shut-down, Task Manager's Quit) and the icon bar's
+  Quit close each window as its close icon would, so programs ask about
+  unsaved work. Cancel stops the quit or the shut-down; otherwise the
+  shut-down carries on (Ctrl-Shift-F12 to the sender). Message_Quit still
+  quits at once.
+- Swing menu bars are Wimp menus, opened with Menu over the window (as
+  riscos-gtk does for GTK). Shortcuts show as RISC OS shows them (^S, ⇧^S).
+  `-Driscos.menubar=window` keeps Swing's own bar. AWT menu bars of any size
+  (ImageJ's has hundreds of items) open.
+- Swing's text is anti-aliased, as the Font Manager's is.
+- The launcher: an error that ends `main` before any window opens is shown in
+  an error box; a program still running a second later without a window
+  becomes a background Wimp task, so the desktop isn't held (Task Manager
+  can quit it). The toolkit takes the task over if a window opens later.
+
+### Fonts
+
+- Without PackMan's FontConfig, UnixFont's TrueType fonts (DejaVu) are used
+  too. Noto Emoji (monochrome, SIL OFL) is included in `lib/fonts` and is
+  the fallback for emoji in Java's text. Homerton, Trinity and Corpus stay
+  first for Java's logical fonts (fontconfig's `sans` as well as
+  `sans-serif`). Java's record of the fonts is renewed when they change.
+
+### OpenGL
+
+- A GLCanvas inside a ScrollPane is clipped to the viewport, in redraws and
+  in swaps (EGL_KHR_swap_buffers_with_damage).
+
+### Start-up: class data sharing (0047)
+
+- HotSpot is built with CDS. Double-clicking !OpenJDK makes the archive of
+  OpenJDK's classes; RiscJAR 0.03 apps make their own archive in
+  `<Choices$Write>.OpenJDK.CDS`. A small Swing program opens its window in
+  3.2 s instead of 5.4 s on the Pi 4.
+
 ## 13 Dec 2026 — OpenGL: JOGL
 
 ### JOGL 2.5.0 (`port/jogl`)

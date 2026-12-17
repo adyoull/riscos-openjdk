@@ -1,0 +1,1449 @@
+From e2beb834598f68193291c3789def7eba9f4a7730 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 16:09:53 +0000
+Subject: [PATCH 49/49] RISC OS AWT: behave as RISC OS programs do: text in the
+ machine's alphabet (Acorn Latin1 extras, UTF8), titles with the program's
+ name and ' *' when modified, PreQuit and the icon bar's Quit close windows as
+ their close icons would (Cancel stops a shut-down), Swing menu bars as Wimp
+ menus on Menu, big menu trees, anti-aliased text, GL views clipped to their
+ ScrollPane
+
+---
+ .../classes/sun/awt/riscos/RClipboard.java    |   4 +-
+ .../classes/sun/awt/riscos/RDialogPeer.java   |   3 +-
+ .../unix/classes/sun/awt/riscos/RDrop.java    |   2 +-
+ .../classes/sun/awt/riscos/RFramePeer.java    |   3 +-
+ .../unix/classes/sun/awt/riscos/RIconBar.java |   7 +-
+ .../unix/classes/sun/awt/riscos/RMenus.java   | 114 +++++++-
+ .../unix/classes/sun/awt/riscos/RMsg.java     |  22 +-
+ .../unix/classes/sun/awt/riscos/RText.java    | 202 +++++++++++++++
+ .../unix/classes/sun/awt/riscos/RToolkit.java | 244 ++++++++++++++++--
+ .../unix/classes/sun/awt/riscos/RWimp.java    |   6 +
+ .../classes/sun/awt/riscos/RWindowPeer.java   |  57 +++-
+ .../native/libriscoswimp/riscos_iconbar.c     |  19 +-
+ .../unix/native/libriscoswimp/riscos_latin1.h | 146 +++++++++++
+ .../unix/native/libriscoswimp/riscos_wimp.c   | 129 ++++++++-
+ .../unix/native/libriscoswimp/riscos_xfer.c   |  17 +-
+ 15 files changed, 902 insertions(+), 73 deletions(-)
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RText.java
+ create mode 100644 src/java.desktop/unix/native/libriscoswimp/riscos_latin1.h
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java b/src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java
+index 11f41db7c..cdde57a8e 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java
+@@ -158,7 +158,7 @@ boolean handle(int reason, int[] b) {
+                 if (s == null) {
+                     return true;
+                 }
+-                saveData = s.getBytes(StandardCharsets.ISO_8859_1);
++                saveData = RText.encode(s);
+                 int[] r = RMsg.block();
+                 r[3] = b[2];
+                 r[4] = RMsg.SAVE;
+@@ -215,7 +215,7 @@ boolean handle(int reason, int[] b) {
+                 RWimp.sendMessage(RWimp.MESSAGE, r, b[1], 0);
+                 CompletableFuture<String> f = pending;
+                 if (f != null) {
+-                    f.complete(data == null ? null : new String(data, StandardCharsets.ISO_8859_1));
++                    f.complete(data == null ? null : RText.decode(data));
+                 }
+                 return true;
+             }
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
+index a32484fdc..68f151c28 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RDialogPeer.java
+@@ -38,8 +38,7 @@ class RDialogPeer extends RWindowPeer implements DialogPeer {
+ 
+     @Override
+     public void setTitle(String title) {
+-        this.title = title;
+-        RWimp.setTitle(handle, title);
++        titleChanged(title);
+     }
+ 
+     @Override public void setResizable(boolean resizeable) {}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java b/src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java
+index 70068b95b..cfdd6598c 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java
+@@ -101,7 +101,7 @@ static boolean handle(int reason, int[] b) {
+                 byte[] data = RWimp.loadFile(path);
+                 RWimp.deleteFile(path);
+                 t = data == null || type != RMsg.TEXT ? null
+-                    : new Text(new String(data, StandardCharsets.ISO_8859_1));
++                    : new Text(RText.decode(data));
+             } else {
+                 String unix = RWimp.unixPath(path);
+                 t = new Files(new File(unix != null ? unix : path), path);
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java
+index aef2948b4..02be00863 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RFramePeer.java
+@@ -38,8 +38,7 @@ final class RFramePeer extends RWindowPeer implements FramePeer {
+ 
+     @Override
+     public void setTitle(String title) {
+-        this.title = title;
+-        RWimp.setTitle(handle, title);
++        titleChanged(title);
+     }
+ 
+     @Override public void setMenuBar(MenuBar mb) {}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java b/src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java
+index 33fd024d6..5539885ab 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java
+@@ -189,11 +189,10 @@ private static void info() {
+             javax.swing.JOptionPane.INFORMATION_MESSAGE);
+     }
+ 
+-    /** Quit from the icon bar: as Message_Quit, exits on a thread of its own. */
++    /** Quit from the icon bar: each window is closed as by its close icon
++        (so the program can ask about unsaved work), then the program quits. */
+     static void quit() {
+-        Thread q = new Thread(() -> Runtime.getRuntime().exit(0), "RISC OS quit");
+-        q.setDaemon(true);
+-        q.start();
++        RToolkit.quitFromIconBar();
+     }
+ 
+     /** A Wimp menu over the icon bar at x (OS units); acts[i] runs when item i is chosen. */
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RMenus.java b/src/java.desktop/unix/classes/sun/awt/riscos/RMenus.java
+index 28e1bed6b..46631eeec 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RMenus.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RMenus.java
+@@ -93,7 +93,7 @@ static void show(Node root, int x, int y) {
+                 items.add(e.label == null ? "" : e.label);
+                 flags.add(e.flags);
+                 menuOf.add(m);
+-                if (e.sub != null && !e.sub.entries.isEmpty() && menus.size() < 64) {
++                if (e.sub != null && !e.sub.entries.isEmpty() && menus.size() < 1024) {
+                     sub.add(menus.size());
+                     menus.add(e.sub);
+                 } else {
+@@ -101,6 +101,9 @@ static void show(Node root, int x, int y) {
+                 }
+             }
+         }
++        if (items.size() > 8192) {
++            return;                 // more than the Wimp layer takes (riscos_iconbar.c)
++        }
+         String[] titles = new String[menus.size()];
+         for (int i = 0; i < titles.length; i++) {
+             titles[i] = menus.get(i).title;
+@@ -167,6 +170,115 @@ static Node fromMenu(String title, Menu m) {
+         return n;
+     }
+ 
++    /**
++     * A Swing JMenu as a tree, as riscos-gtk shows GTK's menu bars: each
++     * JMenu is told it's selected while it's read (so menus that fill
++     * themselves in then, Logisim's Window menu, do), check and radio items
++     * ticked, disabled ones greyed, separators as lines, and keyboard
++     * shortcuts after the text as RISC OS shows them (^ Ctrl, ⇧ Shift).
++     * Choosing an item clicks it, on the event thread.
++     */
++    static Node fromJMenu(String title, javax.swing.JMenu m) {
++        Node n = new Node(title);
++        m.setSelected(true);
++        try {
++            int count = m.getMenuComponentCount();
++            List<String> labels = new ArrayList<>();
++            int widest = 0;
++            for (int i = 0; i < count; i++) {
++                java.awt.Component c = m.getMenuComponent(i);
++                String l = c instanceof javax.swing.JMenuItem it ? (it.getText() == null ? "" : it.getText()) : null;
++                labels.add(l);
++                if (l != null && c.isVisible() && l.length() > widest) {
++                    widest = l.length();
++                }
++            }
++            for (int i = 0; i < count; i++) {
++                java.awt.Component c = m.getMenuComponent(i);
++                if (!c.isVisible()) {
++                    continue;
++                }
++                if (c instanceof javax.swing.JSeparator) {
++                    n.line();
++                    continue;
++                }
++                if (!(c instanceof javax.swing.JMenuItem it)) {
++                    continue;
++                }
++                String label = labels.get(i);
++                int f = it.isEnabled() ? 0 : 4;
++                if (it instanceof javax.swing.JMenu sub) {
++                    Entry e = n.add(label, f, null);
++                    e.sub = fromJMenu(label, sub);
++                    continue;
++                }
++                if ((it instanceof javax.swing.JCheckBoxMenuItem || it instanceof javax.swing.JRadioButtonMenuItem)
++                        && it.isSelected()) {
++                    f |= 1;
++                }
++                String key = shortcut(it.getAccelerator());
++                if (key != null) {
++                    StringBuilder sb = new StringBuilder(label);
++                    while (sb.length() < widest + 2) {
++                        sb.append(' ');
++                    }
++                    label = sb.append(key).toString();
++                }
++                n.add(label, f, () -> EventQueue.invokeLater(() -> {
++                    if (it.isEnabled()) {
++                        it.doClick(0);
++                    }
++                }));
++            }
++        } finally {
++            m.setSelected(false);
++        }
++        return n;
++    }
++
++    /** A keyboard shortcut as RISC OS menus show it: ^S, ⇧^Z, F3, ^F12. */
++    static String shortcut(javax.swing.KeyStroke k) {
++        if (k == null) {
++            return null;
++        }
++        int mods = k.getModifiers();
++        StringBuilder sb = new StringBuilder();
++        if ((mods & java.awt.event.InputEvent.SHIFT_DOWN_MASK) != 0) {
++            sb.append('\u21E7');
++        }
++        if ((mods & (java.awt.event.InputEvent.CTRL_DOWN_MASK | java.awt.event.InputEvent.META_DOWN_MASK)) != 0) {
++            sb.append('^');
++        }
++        if ((mods & java.awt.event.InputEvent.ALT_DOWN_MASK) != 0) {
++            sb.append("Alt-");
++        }
++        int code = k.getKeyCode();
++        String key;
++        if (code >= java.awt.event.KeyEvent.VK_F1 && code <= java.awt.event.KeyEvent.VK_F12) {
++            key = "F" + (code - java.awt.event.KeyEvent.VK_F1 + 1);
++        } else if (code == java.awt.event.KeyEvent.VK_DELETE) {
++            key = "Delete";
++        } else if (code == java.awt.event.KeyEvent.VK_BACK_SPACE) {
++            key = "Backspace";
++        } else if (code == java.awt.event.KeyEvent.VK_ENTER) {
++            key = "Return";
++        } else if (code == java.awt.event.KeyEvent.VK_ESCAPE) {
++            key = "Escape";
++        } else if (code == java.awt.event.KeyEvent.VK_TAB) {
++            key = "Tab";
++        } else if (code != java.awt.event.KeyEvent.VK_UNDEFINED) {
++            key = java.awt.event.KeyEvent.getKeyText(code);
++            if (key.length() > 8) {
++                return null;
++            }
++        } else if (k.getKeyChar() != java.awt.event.KeyEvent.CHAR_UNDEFINED) {
++            key = String.valueOf(k.getKeyChar());
++        } else {
++            return null;
++        }
++        return sb.append(key).toString();
++    }
++
+     /** A MenuItem chosen: its ActionEvent, or a CheckboxMenuItem's change and ItemEvent. */
+     static void choose(MenuItem it) {
+         if (!it.isEnabled()) {
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java b/src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java
+index 6ccc2b71e..818729309 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RMsg.java
+@@ -31,30 +31,38 @@
+  * start (+20 is the first data word).
+  */
+ final class RMsg {
+-    static final int SAVE = 1, SAVE_ACK = 2, LOAD = 3, LOAD_ACK = 4, CLAIM_ENTITY = 0xF,
++    static final int PRE_QUIT = 8, SAVE = 1, SAVE_ACK = 2, LOAD = 3, LOAD_ACK = 4, CLAIM_ENTITY = 0xF,
+         DATA_REQUEST = 0x10, HELP_REQUEST = 0x502, HELP_REPLY = 0x503, WINDOW_INFO = 0x400CC;
+     static final int TEXT = 0xFFF;
+     static final String SCRAP = "<Wimp$Scrap>";
+ 
+     private RMsg() {}
+ 
++    /** The control-terminated string at off, from the machine's alphabet. */
+     static String str(int[] b, int off) {
+-        StringBuilder sb = new StringBuilder();
++        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+         for (int i = off; i < b.length * 4; i++) {
+             int c = (b[i >> 2] >>> ((i & 3) * 8)) & 0xFF;
+             if (c < 32) {
+                 break;
+             }
+-            sb.append((char) c);
++            o.write(c);
+         }
+-        return sb.toString();
++        return RText.decode(o.toByteArray());
+     }
+ 
+-    /** Put s (NUL-terminated) at off; the block's size word is set to fit. */
++    /** Put s (NUL-terminated, in the machine's alphabet) at off; the
++        block's size word is set to fit. */
+     static void put(int[] b, int off, String s) {
+-        int n = Math.min(s.length(), b.length * 4 - off - 1);
++        byte[] t = RText.encode(s);
++        int n = Math.min(t.length, b.length * 4 - off - 1);
++        if (RText.utf8()) {
++            while (n > 0 && n < t.length && (t[n] & 0xC0) == 0x80) {
++                n--;                // don't cut a character in two
++            }
++        }
+         for (int i = 0; i <= n; i++) {
+-            int c = i < n ? (s.charAt(i) & 0xFF) : 0;
++            int c = i < n ? (t[i] & 0xFF) : 0;
+             int p = off + i;
+             b[p >> 2] = (b[p >> 2] & ~(0xFF << ((p & 3) * 8))) | (c << ((p & 3) * 8));
+         }
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RText.java b/src/java.desktop/unix/classes/sun/awt/riscos/RText.java
+new file mode 100644
+index 000000000..06f00a650
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RText.java
+@@ -0,0 +1,202 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ */
++package sun.awt.riscos;
++
++import java.io.ByteArrayOutputStream;
++import java.nio.charset.StandardCharsets;
++
++/**
++ * Text as RISC OS has it: in the machine's alphabet (*Alphabet), not in
++ * UTF-8. Latin1 (the default) is ISO 8859-1 plus Acorn's characters in
++ * &80-&9F (quotes, dashes, bullet, ellipsis, trade mark...); the UTF8
++ * alphabet takes UTF-8. Characters the alphabet doesn't have are folded to
++ * a look-alike where there is one, dropped if they are emoji or other
++ * characters outside the BMP, and '?' otherwise. The same table is in
++ * riscos_latin1.h for the native side.
++ */
++final class RText {
++    static final int LATIN1 = 101, UTF8 = 111;
++
++    /** Unicode for Latin1's &80-&9F (0: none). */
++    private static final char[] ACORN = {
++        '\u20AC', '\u0174', '\u0175', 0, 0, '\u0176', '\u0177', 0,
++        '\u21E6', '\u21E8', '\u21E9', '\u21E7', '\u2026', '\u2122', '\u2030', '\u2022',
++        '\u2018', '\u2019', '\u2039', '\u203A', '\u201C', '\u201D', '\u201E', '\u2013',
++        '\u2014', '\u2212', '\u0152', '\u0153', '\u2020', '\u2021', '\uFB01', '\uFB02',
++    };
++
++    private static int alphabet = -1;
++
++    private RText() {}
++
++    static int alphabet() {
++        if (alphabet < 0) {
++            int a;
++            try {
++                a = RWimp.alphabet();
++            } catch (Throwable t) {
++                a = LATIN1;
++            }
++            alphabet = a;
++        }
++        return alphabet;
++    }
++
++    static boolean utf8() {
++        return alphabet() == UTF8;
++    }
++
++    /** One UTF-16 unit as an 8-bit alphabet byte, or -1 if there is none. */
++    private static int byteFor(char c) {
++        if (c < 0x80 || (c >= 0xA0 && c < 0x100)) {
++            return c;
++        }
++        for (int i = 0; i < ACORN.length; i++) {
++            if (ACORN[i] == c) {
++                return 0x80 + i;
++            }
++        }
++        // Look-alikes for what Latin1 doesn't have.
++        return switch (c) {
++            case '\u2010', '\u2011', '\u2012' -> '-';
++            case '\u2015' -> 0x98;                       // em dash
++            case '\u201A' -> ',';
++            case '\u201B' -> 0x90;
++            case '\u201F' -> 0x94;
++            case '\u2032' -> '\'';
++            case '\u2033' -> '"';
++            case '\u2043', '\u2219', '\u25CF', '\u25E6', '\u2981' -> 0x8F;  // bullets
++            case '\u2190' -> 0x88;
++            case '\u2192' -> 0x89;
++            case '\u2193' -> 0x8A;
++            case '\u2191' -> 0x8B;
++            case '\u00A0', '\u2002', '\u2003', '\u2009', '\u200A', '\u202F' -> ' ';
++            case '\u200B', '\u200C', '\u200D', '\u2060', '\uFEFF', '\uFE0F', '\uFE0E' -> -2;  // drop
++            case '\u2715', '\u2716', '\u00D7' -> 0xD7;
++            default -> -1;
++        };
++    }
++
++    /** s in the machine's alphabet. */
++    static byte[] encode(String s) {
++        if (s == null) {
++            return new byte[0];
++        }
++        if (utf8()) {
++            return s.getBytes(StandardCharsets.UTF_8);
++        }
++        ByteArrayOutputStream o = new ByteArrayOutputStream(s.length());
++        for (int i = 0; i < s.length(); i++) {
++            char c = s.charAt(i);
++            if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
++                i++;                                  // emoji and the like: no 8-bit look-alike
++                continue;
++            }
++            int b = byteFor(c);
++            if (b == -2) {
++                continue;
++            }
++            o.write(b < 0 ? '?' : b);
++        }
++        return o.toByteArray();
++    }
++
++    /** n bytes at off in the machine's alphabet as a String. */
++    static String decode(byte[] b, int off, int n) {
++        if (utf8()) {
++            return new String(b, off, n, StandardCharsets.UTF_8);
++        }
++        StringBuilder sb = new StringBuilder(n);
++        for (int i = off; i < off + n; i++) {
++            sb.append(charFor(b[i] & 0xFF));
++        }
++        return sb.toString();
++    }
++
++    static String decode(byte[] b) {
++        return decode(b, 0, b.length);
++    }
++
++    /** One 8-bit alphabet code as a char. */
++    static char charFor(int c) {
++        if (c >= 0x80 && c < 0xA0 && alphabet() == LATIN1) {
++            char u = ACORN[c - 0x80];
++            return u == 0 ? '?' : u;
++        }
++        return (char) c;
++    }
++
++    /**
++     * A window title for the Wimp. Leading emoji used as state markers
++     * (Logisim's floppy disc for unsaved) are dropped; a modified
++     * document gets RISC OS's " *" at the end of its title.
++     */
++    static String title(String t, boolean modified) {
++        if (t == null) {
++            t = "";
++        }
++        boolean unsaved = t.indexOf("\uD83D\uDCBE") >= 0;  // U+1F4BE FLOPPY DISK
++        if (!utf8()) {
++            StringBuilder sb = new StringBuilder(t.length());
++            for (int i = 0; i < t.length(); i++) {
++                char c = t.charAt(i);
++                if (Character.isHighSurrogate(c) && i + 1 < t.length() && Character.isLowSurrogate(t.charAt(i + 1))) {
++                    i++;
++                    if (i + 1 < t.length() && t.charAt(i + 1) == ' ' && sb.length() == 0) {
++                        i++;                          // and the space after a leading marker
++                    }
++                    continue;
++                }
++                sb.append(c);
++            }
++            t = sb.toString().replaceAll(" {2,}", " ").strip();   // the gap a dropped marker leaves
++        }
++        if ((modified || unsaved) && !t.endsWith(" *")) {
++            t = t + " *";
++        }
++        return t;
++    }
++
++    /** Key_Pressed character codes, UTF-8 sequences joined up in the UTF8 alphabet. */
++    static final class KeyDecoder {
++        private int need, acc;
++
++        /** The char for code, or -1 while a UTF-8 sequence is unfinished. */
++        int next(int code) {
++            if (!utf8() || code < 0x80) {
++                need = 0;
++                return code < 0x80 ? code : charFor(code);
++            }
++            if (need > 0 && (code & 0xC0) == 0x80) {
++                acc = (acc << 6) | (code & 0x3F);
++                if (--need == 0) {
++                    return acc <= 0xFFFF ? acc : '?';
++                }
++                return -1;
++            }
++            if ((code & 0xE0) == 0xC0) { need = 1; acc = code & 0x1F; return -1; }
++            if ((code & 0xF0) == 0xE0) { need = 2; acc = code & 0x0F; return -1; }
++            if ((code & 0xF8) == 0xF0) { need = 3; acc = code & 0x07; return -1; }
++            need = 0;
++            return '?';
++        }
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index edb13cc81..7e7aed6dd 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -107,6 +107,89 @@ public static boolean desktopAvailable() {
+         return RWimp.desktopAvailable();
+     }
+ 
++    /**
++     * Exit on another thread: the Wimp thread must keep polling. Exiting on
++     * it blocked behind a hung System.exit and held core 0, which froze the
++     * whole desktop (12 Dec).
++     */
++    static void exitSoon() {
++        if (!quitting) {
++            quitting = true;
++            Thread q = new Thread(() -> Runtime.getRuntime().exit(0), "RISC OS quit");
++            q.setDaemon(true);
++            q.start();
++        }
++    }
++
++    private static volatile boolean closingAll;
++
++    /**
++     * Message_PreQuit (desktop shut-down, or Task Manager's Quit with bit 0
++     * of the flags): a RISC OS program with unsaved work objects (by
++     * acknowledging) and asks the user. Java programs ask when a window is
++     * closed, so: object, then close each of our windows as its close icon
++     * would. If they all go, the program quits and, for a shut-down, starts
++     * it again (Ctrl-Shift-F12 to the Task Manager, as the PRM says). If any
++     * stays open (the user chose Cancel), the shut-down stays stopped.
++     */
++    private static void preQuit(int[] b) {
++        boolean justUs = b[0] >= 24 && (b[5] & 1) != 0;
++        if (!anyWindowShowing()) {
++            return;                 // nothing to lose: let the Quit come
++        }
++        b[3] = b[2];                // your_ref = their my_ref
++        RWimp.sendMessage(RWimp.MESSAGE_ACK, b, b[1], 0);
++        closeAll(!justUs, b[1]);
++    }
++
++    /** The icon bar's Quit: as PreQuit for this task alone. */
++    static void quitFromIconBar() {
++        if (!anyWindowShowing()) {
++            exitSoon();
++            return;
++        }
++        closeAll(false, 0);
++    }
++
++    private static boolean anyWindowShowing() {
++        for (Frame f : Frame.getFrames()) {
++            if (f.isShowing()) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    private static void closeAll(boolean restart, int sender) {
++        if (closingAll) {
++            return;
++        }
++        closingAll = true;
++        RWimp.restartShutdown(restart ? sender : -1);
++        EventQueue.invokeLater(() -> {
++            try {
++                // In the order they were made: an application's main window
++                // first (closing it often closes the rest, ImageJ's does).
++                for (Frame f : Frame.getFrames()) {
++                    if (f.isShowing()) {
++                        f.dispatchEvent(new java.awt.event.WindowEvent(f, java.awt.event.WindowEvent.WINDOW_CLOSING));
++                    }
++                }
++            } finally {
++                // After the windows' own handlers and their Save/Discard
++                // dialogues (modal, so they've been answered by now).
++                EventQueue.invokeLater(() -> {
++                    closingAll = false;
++                    if (anyWindowShowing()) {
++                        RWimp.restartShutdown(-1);      // cancelled
++                    } else {
++                        exitSoon();
++                    }
++                });
++            }
++        });
++    }
++
+     /** -Driscos.awt.trace=FILE: each step appended to FILE (opened and
+         closed each time, so it can be read while the program runs). */
+     private static volatile boolean quitting;
+@@ -416,16 +499,10 @@ private static void dispatch(int reason, int[] b) {
+                 }
+             }
+             case RWimp.MESSAGE, RWimp.MESSAGE_RECORDED -> {
+-                if (b[4] == 0) {        // Message_Quit
+-                    // Exit on another thread: this one must keep polling the
+-                    // Wimp. Exiting here blocked behind a hung System.exit
+-                    // and held core 0, which froze the whole desktop (12 Dec).
+-                    if (!quitting) {
+-                        quitting = true;
+-                        Thread q = new Thread(() -> Runtime.getRuntime().exit(0), "RISC OS quit");
+-                        q.setDaemon(true);
+-                        q.start();
+-                    }
++                if (b[4] == 0) {        // Message_Quit: must quit, now (PRM 3-247)
++                    exitSoon();
++                } else if (b[4] == RMsg.PRE_QUIT) {
++                    preQuit(b);
+                 } else if (!RSaveDrag.handle(reason, b) && !CLIPBOARD.handle(reason, b) && !RDrop.handle(reason, b)) {
+                     if (b[4] == RMsg.WINDOW_INFO) {
+                         windowInfo(b);
+@@ -683,6 +760,8 @@ private static void pointerTick() {
+      * F10-F12, &1CD Insert; +&10 Shift, +&20 Ctrl; &19E/&19F Page Down/Up,
+      * &1E Home, &7F Delete, 8 Backspace, 13 Return, 27 Escape.
+      */
++    private static final RText.KeyDecoder KEYS = new RText.KeyDecoder();
++
+     private static void key(RWindowPeer p, int code) {
+         int mods = modifiers();
+         int vk;
+@@ -724,7 +803,11 @@ else if (code >= 1 && code <= 26) {
+             ch = (char) code;
+             mods |= InputEvent.CTRL_DOWN_MASK;
+         } else if (code >= 32 && code <= 0xFF) {
+-            ch = (char) code;
++            int u = KEYS.next(code);         // the machine's alphabet (UTF-8 joined up)
++            if (u < 0) {
++                return;
++            }
++            ch = (char) u;
+             vk = KeyEvent.getExtendedKeyCodeForChar(Character.toUpperCase(ch));
+             if (vk == KeyEvent.VK_UNDEFINED) {
+                 vk = KeyEvent.VK_UNDEFINED;
+@@ -883,27 +966,70 @@ public java.awt.peer.CheckboxMenuItemPeer createCheckboxMenuItem(java.awt.Checkb
+         return new RMenuItemPeer();
+     }
+ 
+-    /** Menu over a Frame with a MenuBar: the MenuBar as a Wimp menu, its menus as submenus. */
++    /**
++     * Swing menu bars as Wimp menus (riscos-gtk does the same for GTK's):
++     * not drawn, opened by Menu over the window. -Driscos.menubar=window
++     * keeps Swing's own bar in the window.
++     */
++    static final boolean WIMP_MENUBAR = !"window".equals(System.getProperty("riscos.menubar"));
++
++    /** A JFrame's JMenuBar, out of sight: no height, but still "showing",
++        so its keyboard shortcuts keep working. */
++    static void hideMenuBar(Window w) {
++        if (WIMP_MENUBAR && w instanceof javax.swing.JFrame jf) {
++            javax.swing.JMenuBar mb = jf.getJMenuBar();
++            if (mb != null && mb.getClientProperty("riscos.hidden") == null) {
++                mb.putClientProperty("riscos.hidden", Boolean.TRUE);
++                java.awt.Dimension z = new java.awt.Dimension(0, 0);
++                mb.setPreferredSize(z);
++                mb.setMinimumSize(z);
++                mb.setMaximumSize(z);
++                mb.revalidate();
++            }
++        }
++    }
++
++    /**
++     * Menu over a Frame with a menu bar (AWT's MenuBar, or Swing's JMenuBar):
++     * the bar as a Wimp menu, its menus as submenus. A component's own
++     * popup menu comes first: if the press opened one, that's the menu.
++     */
+     private static void menuBar(RWindowPeer p, int osx, int osy) {
+         if (!(p.target instanceof Frame f)) {
+             return;
+         }
+-        EventQueue.invokeLater(() -> {
+-            java.awt.MenuBar mb = f.getMenuBar();
+-            if (mb == null || mb.getMenuCount() == 0) {
+-                return;
++        // After the press itself has been handled (posted before this).
++        EventQueue.invokeLater(() -> EventQueue.invokeLater(() -> {
++            if (javax.swing.MenuSelectionManager.defaultManager().getSelectedPath().length > 0) {
++                return;                     // a popup menu opened
+             }
+-            String t = f.getTitle();
+-            RMenus.Node root = new RMenus.Node(t == null || t.isEmpty() ? taskName() : t);
+-            for (int i = 0; i < mb.getMenuCount(); i++) {
+-                java.awt.Menu m = mb.getMenu(i);
+-                if (m != null) {
+-                    RMenus.Entry e = root.add(m.getLabel(), m.isEnabled() ? 0 : 4, null);
+-                    e.sub = RMenus.fromMenu(m.getLabel(), m);
++            // A RISC OS window menu is titled with the program's name.
++            RMenus.Node root = new RMenus.Node(taskName());
++            java.awt.MenuBar mb = f.getMenuBar();
++            if (mb != null) {
++                for (int i = 0; i < mb.getMenuCount(); i++) {
++                    java.awt.Menu m = mb.getMenu(i);
++                    if (m != null) {
++                        RMenus.Entry e = root.add(m.getLabel(), m.isEnabled() ? 0 : 4, null);
++                        e.sub = RMenus.fromMenu(m.getLabel(), m);
++                    }
++                }
++            } else if (WIMP_MENUBAR && f instanceof javax.swing.JFrame jf && jf.getJMenuBar() != null) {
++                javax.swing.JMenuBar jmb = jf.getJMenuBar();
++                hideMenuBar(jf);
++                for (int i = 0; i < jmb.getMenuCount(); i++) {
++                    javax.swing.JMenu m = jmb.getMenu(i);
++                    if (m != null && m.isVisible()) {
++                        String l = m.getText() == null ? "" : m.getText();
++                        RMenus.Entry e = root.add(l, m.isEnabled() ? 0 : 4, null);
++                        e.sub = RMenus.fromJMenu(l, m);
++                    }
+                 }
+             }
+-            RMenus.show(root, osx - 64, osy);
+-        });
++            if (!root.entries.isEmpty()) {
++                RMenus.show(root, osx - 64, osy);
++            }
++        }));
+     }
+ 
+     @Override
+@@ -955,6 +1081,9 @@ protected boolean syncNativeQueue(long timeout) {
+      * <li>{"surface", Integer handle, Long display, Long surface, Boolean
+      *     add}: the toolkit plots the surface's last frame in the window's
+      *     redraws and updates (eglPlotSurfaceRISCOS) until removed;
++     * <li>{"visible", Component, Long surface}: int[] { x, y, w, h }, the
++     *     part not hidden by the component's ancestors (null: all of it); the
++     *     surface is plotted only there from then on;
+      * <li>{"stats"}: int[] { polls, polls that waited no time, window
+      *     flushes, GL frames }, to see how an animation is being paced.
+      * </ul>
+@@ -977,6 +1106,54 @@ protected boolean syncNativeQueue(long timeout) {
+                 int[] wa = RWimp.glView(h, x, y);
+                 return wa == null ? null : new int[] { h, wa[0], wa[1], c.getWidth(), c.getHeight() };
+             }
++            case "visible": {
++                // {"visible", Component, Long surface}: int[] { x, y, w, h },
++                // the part of the component its ancestors don't hide (a
++                // ScrollPane's viewport), in its own pixels from the top
++                // left; null if all of it shows. The toolkit's redraws plot
++                // only that part of the surface from now on.
++                Component c = (Component) a[1];
++                long surf = a.length > 2 && a[2] != null ? (Long) a[2] : 0L;
++                Window w = c instanceof Window ? (Window) c : javax.swing.SwingUtilities.getWindowAncestor(c);
++                int vx = 0, vy = 0, vw = c.getWidth(), vh = c.getHeight();
++                int ox = 0, oy = 0;          // c's place in p's coordinates
++                for (Component p = c; p != null && p != w; p = p.getParent()) {
++                    Component q = p.getParent();
++                    if (q == null) {
++                        break;
++                    }
++                    ox += p.getX();
++                    oy += p.getY();
++                    // q's area, in c's coordinates
++                    int qx = -ox, qy = -oy, qw = q.getWidth(), qh = q.getHeight();
++                    if (q instanceof java.awt.Container k && !(q instanceof Window)) {
++                        java.awt.Insets in = k.getInsets();
++                        qx += in.left;
++                        qy += in.top;
++                        qw -= in.left + in.right;
++                        qh -= in.top + in.bottom;
++                    }
++                    int x1 = Math.min(vx + vw, qx + qw), y1 = Math.min(vy + vh, qy + qh);
++                    vx = Math.max(vx, qx);
++                    vy = Math.max(vy, qy);
++                    vw = Math.max(0, x1 - vx);
++                    vh = Math.max(0, y1 - vy);
++                }
++                boolean all = vx == 0 && vy == 0 && vw == c.getWidth() && vh == c.getHeight();
++                if (surf != 0) {
++                    int cx = 0, cy = 0;
++                    for (Component p = c; p != null && p != w; p = p.getParent()) {
++                        cx += p.getX();
++                        cy += p.getY();
++                    }
++                    if (all) {
++                        RWimp.glClip(surf, 0, 0, -1, -1);
++                    } else {
++                        RWimp.glClip(surf, cx + vx, cy + vy, vw, vh);
++                    }
++                }
++                return all ? null : new int[] { vx, vy, vw, vh };
++            }
+             case "lock":
+                 RWimp.glLock();
+                 return Boolean.TRUE;
+@@ -997,9 +1174,26 @@ protected Object lazilyLoadDesktopProperty(String name) {
+         if ("riscos.glview".equals(name)) {
+             return GL_VIEW;
+         }
++        if (SunToolkit.DESKTOPFONTHINTS.equals(name)) {
++            return SunToolkit.getDesktopFontHints();
++        }
+         return super.lazilyLoadDesktopProperty(name);
+     }
+ 
++    /**
++     * Text as the desktop draws it: RISC OS's Font Manager blends (anti-
++     * aliases) outline fonts, with no colour fringes, so Swing's text is
++     * anti-aliased too (greyscale). -Dawt.useSystemAAFontSettings=off (or
++     * lcd, gasp...) overrides it, as on other platforms.
++     */
++    @Override
++    protected java.awt.RenderingHints getDesktopAAHints() {
++        java.awt.RenderingHints h = new java.awt.RenderingHints(null);
++        h.put(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING, java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
++        h.put(java.awt.RenderingHints.KEY_TEXT_LCD_CONTRAST, Integer.valueOf(140));
++        return h;
++    }
++
+     // ---- Toolkit ----
+ 
+     @Override
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+index bbaf37966..e1eb3d273 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+@@ -119,4 +119,10 @@ static boolean desktopAvailable() {
+     static native boolean glSurface(int handle, long dpy, long surf, boolean add);
+     /** polls, polls without waiting, window flushes, GL frames */
+     static native int[] pollStats();
++    static native void glClip(long surf, int x, int y, int w, int h);
++    /** The machine's alphabet (OS_Byte 71): 101 Latin1, 111 UTF8... */
++    static native int alphabet();
++    /** At close-down, restart the desktop shut-down this task stopped: send
++        Ctrl-Shift-F12 to task sender (0: Wimp_ProcessKey); -1: don't. */
++    static native void restartShutdown(int sender);
+ }
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+index 0ca639cc7..7747db052 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -129,6 +129,59 @@ String title() {
+         return title;
+     }
+ 
++    /**
++     * The title as the Wimp shows it, as RISC OS programs title windows: a
++     * window with a title bar but no title gets the program's name; a
++     * modified document (Swing's "Window.documentModified" on the root
++     * pane, or a floppy-disc emoji in the title as Logisim has) ends " *";
++     * emoji the alphabet can't show are left out (RText).
++     */
++    String wimpTitle() {
++        String t = title;
++        if ((t == null || t.isBlank()) && furniture != 0
++                && (target instanceof java.awt.Frame || target instanceof java.awt.Dialog)) {
++            t = RToolkit.taskName();
++        }
++        return RText.title(t, documentModified());
++    }
++
++    private boolean documentModified() {
++        if (target instanceof javax.swing.RootPaneContainer rpc && rpc.getRootPane() != null) {
++            return Boolean.TRUE.equals(rpc.getRootPane().getClientProperty("Window.documentModified"));
++        }
++        return false;
++    }
++
++    /** The title again when the document-modified mark changes. */
++    private void watchModified() {
++        if (target instanceof javax.swing.RootPaneContainer rpc && rpc.getRootPane() != null) {
++            rpc.getRootPane().addPropertyChangeListener("Window.documentModified",
++                e -> RWimp.setTitle(handle, wimpTitle()));
++        }
++    }
++
++    /** A JFrame's JMenuBar becomes a Wimp menu (RToolkit.menuBar): out of
++        sight now, and when one is set later. */
++    private void watchMenuBar() {
++        if (RToolkit.WIMP_MENUBAR && target instanceof javax.swing.JFrame jf) {
++            RToolkit.hideMenuBar(jf);
++            jf.getLayeredPane().addContainerListener(new java.awt.event.ContainerAdapter() {
++                @Override
++                public void componentAdded(java.awt.event.ContainerEvent e) {
++                    if (e.getChild() instanceof javax.swing.JMenuBar) {
++                        RToolkit.hideMenuBar(jf);
++                    }
++                }
++            });
++        }
++    }
++
++    /** setTitle for Frame and Dialog peers. */
++    void titleChanged(String t) {
++        this.title = t;
++        RWimp.setTitle(handle, wimpTitle());
++    }
++
+     RWindowPeer(Window target, int furniture, String title) {
+         this.title = title;
+         this.target = target;
+@@ -145,7 +198,9 @@ String title() {
+             background = defaultBackground();    // the Wimp's window grey, as RISC OS windows are
+         }
+         newBacking(w, h);
+-        handle = RWimp.createWindow(title, furniture, w, h);
++        handle = RWimp.createWindow(wimpTitle(), furniture, w, h);
++        watchModified();
++        watchMenuBar();
+         if (handle == 0) {
+             throw new java.awt.AWTError("RISC OS: Wimp_CreateWindow failed");
+         }
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c b/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
+index 0b882de89..abcdda140 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
+@@ -35,6 +35,7 @@
+  */
+ 
+ #include <jni.h>
++#include "riscos_latin1.h"
+ #include <stdio.h>
+ #include <string.h>
+ #include <stdlib.h>
+@@ -148,12 +149,12 @@ static int pool_size(const char *name, int *wos, int *hos)
+ 
+ JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_poolSprite(JNIEnv *env, jclass cls, jstring jname)
+ {
+-  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++  const char *name = riscos_get_latin1(env, jname);
+   int w, h, ok = 0;
+   if (name != NULL)
+     {
+       ok = pool_size(name, &w, &h);
+-      (*env)->ReleaseStringUTFChars(env, jname, name);
++      riscos_release_latin1(name);
+     }
+   return ok ? JNI_TRUE : JNI_FALSE;
+ }
+@@ -199,12 +200,12 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_iconBarCreate(JNIEnv *env, jcla
+     }
+   else
+     {
+-      const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++      const char *name = riscos_get_latin1(env, jname);
+       int ok = 0;
+       if (name != NULL)
+         {
+           snprintf(b->name, sizeof b->name, "%s", name);
+-          (*env)->ReleaseStringUTFChars(env, jname, name);
++          riscos_release_latin1(name);
+           ok = pool_size(b->name, &wos, &hos);
+         }
+       if (!ok)
+@@ -278,10 +279,10 @@ static char *menu_text;
+ 
+ static char *dup_utf(JNIEnv *env, jstring js)
+ {
+-  const char *c = js != NULL ? (*env)->GetStringUTFChars(env, js, NULL) : NULL;
++  const char *c = js != NULL ? riscos_get_latin1(env, js) : NULL;
+   char *r = strdup(c != NULL ? c : "");
+   if (c != NULL)
+-    (*env)->ReleaseStringUTFChars(env, js, c);
++    riscos_release_latin1(c);
+   return r;
+ }
+ 
+@@ -299,7 +300,7 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_menuTree(JNIEnv *env, jclass cl
+   char **texts;
+   _kernel_swi_regs r;
+ 
+-  if (nm <= 0 || nm > 64 || ni <= 0 || ni > 512)
++  if (nm <= 0 || nm > 1024 || ni <= 0 || ni > 8192)
+     return;
+   fl = (*env)->GetIntArrayElements(env, jflags, NULL);
+   mo = (*env)->GetIntArrayElements(env, jmenuof, NULL);
+@@ -400,10 +401,10 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_dragStart(JNIEnv *env, jclass c
+   static char name[16];
+   int box[4], d[10];
+   _kernel_swi_regs r;
+-  const char *c = (*env)->GetStringUTFChars(env, jname, NULL);
++  const char *c = riscos_get_latin1(env, jname);
+   snprintf(name, sizeof name, "%s", c != NULL ? c : "file_fff");
+   if (c != NULL)
+-    (*env)->ReleaseStringUTFChars(env, jname, c);
++    riscos_release_latin1(c);
+   box[0] = x0;
+   box[1] = y0;
+   box[2] = x1;
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_latin1.h b/src/java.desktop/unix/native/libriscoswimp/riscos_latin1.h
+new file mode 100644
+index 000000000..960e68882
+--- /dev/null
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_latin1.h
+@@ -0,0 +1,146 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ * Licensed as OpenJDK: GPL version 2 only, with the Classpath exception.
++ */
++/* Java strings for the Wimp and FileSwitch, in the machine's alphabet
++   (*Alphabet; OS_Byte 71), not GetStringUTFChars' modified UTF-8:
++     - Latin1 (the default) and the other 8-bit alphabets: characters below
++       256 as themselves; Acorn's Latin1 extras in &80-&9F (curly quotes,
++       dashes, bullet, ellipsis, trade mark...); some look-alikes; emoji and
++       other characters outside the BMP dropped; '?' for the rest. A title
++       "main · Logisim" reaches the Wimp as one byte &B7.
++     - UTF8: real UTF-8 (surrogate pairs joined).
++   The same table is in sun.awt.riscos.RText. The result is malloc'd:
++   give it back with riscos_release_latin1. */
++#ifndef RISCOS_LATIN1_H
++#define RISCOS_LATIN1_H
++#include <jni.h>
++#include <kernel.h>
++#include <stdlib.h>
++
++#define RISCOS_ALPHABET_LATIN1 101
++#define RISCOS_ALPHABET_UTF8   111
++
++static inline int riscos_alphabet(void)
++{
++  static int a = -1;
++  if (a < 0)
++    {
++      _kernel_swi_regs r;
++      r.r[0] = 71;
++      r.r[1] = 127;                     /* read */
++      a = _kernel_swi(0x06 /* OS_Byte */, &r, &r) == NULL ? (r.r[1] & 0xFF) : RISCOS_ALPHABET_LATIN1;
++    }
++  return a;
++}
++
++/* One UTF-16 unit in an 8-bit alphabet: the byte, -1 none, -2 drop */
++static inline int riscos_byte_for(jchar c)
++{
++  static const jchar acorn[32] = {
++    0x20AC, 0x0174, 0x0175, 0, 0, 0x0176, 0x0177, 0,
++    0x21E6, 0x21E8, 0x21E9, 0x21E7, 0x2026, 0x2122, 0x2030, 0x2022,
++    0x2018, 0x2019, 0x2039, 0x203A, 0x201C, 0x201D, 0x201E, 0x2013,
++    0x2014, 0x2212, 0x0152, 0x0153, 0x2020, 0x2021, 0xFB01, 0xFB02,
++  };
++  int i;
++  if (c < 0x80 || (c >= 0xA0 && c < 0x100))
++    return c;
++  for (i = 0; i < 32; i++)
++    if (acorn[i] == c)
++      return 0x80 + i;
++  switch (c)
++    {
++    case 0x2010: case 0x2011: case 0x2012: return '-';
++    case 0x2015: return 0x98;
++    case 0x201A: return ',';
++    case 0x201B: return 0x90;
++    case 0x201F: return 0x94;
++    case 0x2032: return '\'';
++    case 0x2033: return '"';
++    case 0x2043: case 0x2219: case 0x25CF: case 0x25E6: case 0x2981: return 0x8F;
++    case 0x2190: return 0x88;
++    case 0x2192: return 0x89;
++    case 0x2193: return 0x8A;
++    case 0x2191: return 0x8B;
++    case 0x2002: case 0x2003: case 0x2009: case 0x200A: case 0x202F: return ' ';
++    case 0x200B: case 0x200C: case 0x200D: case 0x2060: case 0xFEFF: case 0xFE0F: case 0xFE0E: return -2;
++    case 0x2715: case 0x2716: return 0xD7;
++    default: return -1;
++    }
++}
++
++static inline const char *riscos_get_latin1(JNIEnv *env, jstring js)
++{
++  jsize n, i, o = 0;
++  const jchar *u;
++  char *s;
++  int utf8 = riscos_alphabet() == RISCOS_ALPHABET_UTF8;
++  if (js == NULL)
++    return NULL;
++  n = (*env)->GetStringLength(env, js);
++  s = malloc(n * (utf8 ? 3 : 1) + 1);
++  if (s == NULL)
++    return NULL;
++  u = (*env)->GetStringChars(env, js, NULL);
++  if (u == NULL)
++    {
++      free(s);
++      return NULL;
++    }
++  for (i = 0; i < n; i++)
++    {
++      jchar c = u[i];
++      int pair = c >= 0xD800 && c < 0xDC00 && i + 1 < n && u[i + 1] >= 0xDC00 && u[i + 1] < 0xE000;
++      if (utf8)
++        {
++          unsigned cp = c;
++          if (pair)
++            cp = 0x10000 + ((c - 0xD800) << 10) + (u[++i] - 0xDC00);
++          if (cp < 0x80)
++            s[o++] = cp;
++          else if (cp < 0x800)
++            {
++              s[o++] = 0xC0 | (cp >> 6);
++              s[o++] = 0x80 | (cp & 0x3F);
++            }
++          else if (cp < 0x10000)
++            {
++              s[o++] = 0xE0 | (cp >> 12);
++              s[o++] = 0x80 | ((cp >> 6) & 0x3F);
++              s[o++] = 0x80 | (cp & 0x3F);
++            }
++          else
++            {
++              /* four bytes in the room of a pair's two units at three each */
++              s[o++] = 0xF0 | (cp >> 18);
++              s[o++] = 0x80 | ((cp >> 12) & 0x3F);
++              s[o++] = 0x80 | ((cp >> 6) & 0x3F);
++              s[o++] = 0x80 | (cp & 0x3F);
++            }
++        }
++      else
++        {
++          int b;
++          if (pair)
++            {
++              i++;                      /* emoji and the like: no look-alike */
++              continue;
++            }
++          b = riscos_byte_for(c);
++          if (b == -2)
++            continue;
++          s[o++] = b < 0 ? '?' : (char)b;
++        }
++    }
++  s[o] = 0;
++  (*env)->ReleaseStringChars(env, js, u);
++  return s;
++}
++
++static inline void riscos_release_latin1(const char *s)
++{
++  free((void *)s);
++}
++#endif
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index 004ae02d8..c43cb86ee 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -48,6 +48,7 @@
+  * with no scrolling, so it can grow to any size. SWIs as in the PRMs.
+  */
+ #include <jni.h>
++#include "riscos_latin1.h"
+ #include <kernel.h>
+ #include <dlfcn.h>
+ #include <stdint.h>
+@@ -283,12 +284,33 @@ static void forward_word_on(void)
+   atexit(forward_word_off);
+ }
+ 
++static int restart_sender = -1;   /* RWimp.restartShutdown */
++
+ static void closedown(void)
+ {
+   _kernel_swi_regs r;
+   forward_word_off();
+   if (task == 0)
+     return;
++  if (restart_sender >= 0)
++    {
++      /* PRM 3-248: the shut-down this task stopped (Message_PreQuit) goes on
++         with Ctrl-Shift-F12 to the task that sent it */
++      int k[8] = { -1, -1, 0, 0, 0, 0, 0x1FC, 0 };
++      if (restart_sender != 0)
++        {
++          r.r[0] = 8;                   /* Key_Pressed */
++          r.r[1] = (int)k;
++          r.r[2] = restart_sender;
++          _kernel_swi(0x400E7 /* Wimp_SendMessage */, &r, &r);
++        }
++      else
++        {
++          r.r[0] = 0x1FC;
++          _kernel_swi(0x400DC /* Wimp_ProcessKey */, &r, &r);
++        }
++      restart_sender = -1;
++    }
+   r.r[0] = task;
+   r.r[1] = 0x4B534154;        /* "TASK" */
+   swi(Wimp_CloseDown, &r);
+@@ -346,20 +368,61 @@ static int activity_time;
+ static volatile unsigned stats[4];
+ 
+ #define MAX_GLVIEWS 16
+-typedef struct { int window; void *dpy, *surf; } GLView;
++/* clip: the part of the view not hidden by its ancestors (a ScrollPane's
++   viewport), in window pixels; cw < 0 for none */
++typedef struct { int window; void *dpy, *surf; int cx, cy, cw, ch; } GLView;
+ static GLView glviews[MAX_GLVIEWS];
+ typedef unsigned (*PlotSurfaceFn)(void *dpy, void *surf, const int *block);
+ static PlotSurfaceFn plot_surface;
+ 
++/* The graphics window (VDU 24) to x0, y0, x1, y1 (OS units, exclusive top
++   right, as a Wimp clip rectangle) */
++static void graphics_window(int x0, int y0, int x1, int y1)
++{
++  int xe = 1 << XEIG, ye = 1 << YEIG;
++  int v[4] = { x0, y0, x1 - xe, y1 - ye };
++  _kernel_oswrch(24);
++  for (int i = 0; i < 4; i++)
++    {
++      _kernel_oswrch(v[i] & 0xFF);
++      _kernel_oswrch((v[i] >> 8) & 0xFF);
++    }
++}
++
+ static void plot_glviews(int window, const int *block)
+ {
+   for (int i = 0; i < MAX_GLVIEWS; i++)
+     if (glviews[i].surf != NULL && glviews[i].window == window)
+       {
++        GLView *g = &glviews[i];
+         if (plot_surface == NULL)
+           plot_surface = (PlotSurfaceFn)dlsym(RTLD_DEFAULT, "eglPlotSurfaceRISCOS");
+-        if (plot_surface != NULL)
+-          plot_surface(glviews[i].dpy, glviews[i].surf, block);
++        if (plot_surface == NULL)
++          continue;
++        if (g->cw < 0)
++          plot_surface(g->dpy, g->surf, block);
++        else
++          {
++            /* only the visible part: the clip rectangle narrowed to it, in
++               the block and in the graphics window, then put back */
++            int b[64];
++            int x0 = block[1] + (g->cx << XEIG), x1 = block[1] + ((g->cx + g->cw) << XEIG);
++            int y1 = block[4] - (g->cy << YEIG), y0 = block[4] - ((g->cy + g->ch) << YEIG);
++            if (x0 < block[7]) x0 = block[7];
++            if (y0 < block[8]) y0 = block[8];
++            if (x1 > block[9]) x1 = block[9];
++            if (y1 > block[10]) y1 = block[10];
++            if (x0 >= x1 || y0 >= y1)
++              continue;
++            memcpy(b, block, sizeof b);
++            b[7] = x0;
++            b[8] = y0;
++            b[9] = x1;
++            b[10] = y1;
++            graphics_window(x0, y0, x1, y1);
++            plot_surface(g->dpy, g->surf, b);
++            graphics_window(block[7], block[8], block[9], block[10]);
++          }
+       }
+ }
+ 
+@@ -399,6 +462,18 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
+   return JNI_VERSION_1_8;
+ }
+ 
++/* int alphabet(): OS_Byte 71 (read the alphabet) */
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_alphabet(JNIEnv *env, jclass cls)
++{
++  return riscos_alphabet();
++}
++
++/* void restartShutdown(int sender) */
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_restartShutdown(JNIEnv *env, jclass cls, jint sender)
++{
++  restart_sender = sender;
++}
++
+ /* boolean desktop(): in the desktop (Wimp$State is "desktop") */
+ JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_desktop(JNIEnv *env, jclass cls)
+ {
+@@ -410,19 +485,34 @@ JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_desktop(JNIEnv *env, jclass
+ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_init(JNIEnv *env, jclass cls, jstring name)
+ {
+   static char tname[64];
+-  /* Message_Quit (always), and: DataSave 1, DataSaveAck 2, DataLoad 3,
++  /* Message_Quit (always), and: PreQuit 8 (shut-down), DataSave 1, DataSaveAck 2, DataLoad 3,
+      DataLoadAck 4 (drops, clipboard transfers), ClaimEntity &F, DataRequest
+      &10 (the clipboard), WindowInfo &400CC (iconised windows' sprite and
+      title), HelpRequest &502 (icon bar icons' tooltips). The list ends with 0. */
+-  static int messages[] = { 1, 2, 3, 4, 0xF, 0x10, 0x502, 0x400CC, 0 };
++  static int messages[] = { 1, 2, 3, 4, 8, 0xF, 0x10, 0x502, 0x400CC, 0 };
++  extern int riscos_desktop_adopt_task(void) __attribute__((weak));
+   _kernel_swi_regs r;
+   const char *s;
+   if (task != 0)
+     return task;
+-  s = (*env)->GetStringUTFChars(env, name, NULL);
++  /* Started from the desktop, the launcher may have made the task already
++     (when main ended before any window: java_md.c). Take it over. */
++  if (riscos_desktop_adopt_task != NULL)
++    {
++      int t = riscos_desktop_adopt_task();
++      if (t != 0)
++        {
++          task = t;
++          r.r[0] = (int)messages;
++          _kernel_swi(0x400F6 /* Wimp_AddMessages */, &r, &r);
++          atexit(closedown);
++          return task;
++        }
++    }
++  s = riscos_get_latin1(env, name);
+   snprintf(tname, sizeof tname, "%s", s ? s : "Java");
+   if (s)
+-    (*env)->ReleaseStringUTFChars(env, name, s);
++    riscos_release_latin1(s);
+   r.r[0] = 380;
+   r.r[1] = 0x4B534154;
+   r.r[2] = (int)tname;
+@@ -469,10 +559,10 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_createWindow(JNIEnv *env, jclas
+       UNLOCK();
+       return 0;
+     }
+-  t = title ? (*env)->GetStringUTFChars(env, title, NULL) : NULL;
++  t = title ? riscos_get_latin1(env, title) : NULL;
+   snprintf(win->title, sizeof win->title, "%s", t ? t : "");
+   if (t)
+-    (*env)->ReleaseStringUTFChars(env, title, t);
++    riscos_release_latin1(t);
+ 
+   memset(block, 0, sizeof block);
+   block[0] = 0;
+@@ -574,14 +664,14 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_setTitle(JNIEnv *env, jclass cl
+ {
+   Win *win;
+   _kernel_swi_regs r;
+-  const char *t = title ? (*env)->GetStringUTFChars(env, title, NULL) : NULL;
++  const char *t = title ? riscos_get_latin1(env, title) : NULL;
+   LOCK();
+   win = find(handle);
+   if (win != NULL)
+     snprintf(win->title, sizeof win->title, "%s", t ? t : "");
+   UNLOCK();
+   if (t)
+-    (*env)->ReleaseStringUTFChars(env, title, t);
++    riscos_release_latin1(t);
+   if (win == NULL)
+     return;
+   r.r[0] = handle;
+@@ -1063,6 +1153,7 @@ JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_glSurface(JNIEnv *env, jcla
+           glviews[i].window = handle;
+           glviews[i].dpy = (void *)(intptr_t)dpy;
+           glviews[i].surf = (void *)(intptr_t)surf;
++          glviews[i].cw = -1;
+           done = 1;
+         }
+       else if (!add && glviews[i].surf == (void *)(intptr_t)surf)
+@@ -1076,6 +1167,22 @@ JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_glSurface(JNIEnv *env, jcla
+   return done;
+ }
+ 
++/* void glClip(long surf, int x, int y, int w, int h): the surface's visible
++   part in window pixels (w < 0: all of it), for its plots in redraws */
++JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_glClip(JNIEnv *env, jclass cls, jlong surf, jint x, jint y, jint w, jint h)
++{
++  LOCK();
++  for (int i = 0; i < MAX_GLVIEWS; i++)
++    if (glviews[i].surf == (void *)(intptr_t)surf)
++      {
++        glviews[i].cx = x;
++        glviews[i].cy = y;
++        glviews[i].cw = w;
++        glviews[i].ch = h;
++      }
++  UNLOCK();
++}
++
+ /* int[] pollStats(): polls, polls without waiting, flushes, GL frames */
+ JNIEXPORT jintArray JNICALL Java_sun_awt_riscos_RWimp_pollStats(JNIEnv *env, jclass cls)
+ {
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c b/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
+index 6794bcf52..b1d335466 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
+@@ -31,6 +31,7 @@
+  */
+ 
+ #include <jni.h>
++#include "riscos_latin1.h"
+ #include <string.h>
+ #include <stdlib.h>
+ #include <kernel.h>
+@@ -62,7 +63,7 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_sendMessage(JNIEnv *env, jclass
+ JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_saveFile(JNIEnv *env, jclass cls, jstring jname,
+                                                               jbyteArray jdata, jint type)
+ {
+-  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++  const char *name = riscos_get_latin1(env, jname);
+   jsize n = (*env)->GetArrayLength(env, jdata);
+   jbyte *data = (*env)->GetByteArrayElements(env, jdata, NULL);
+   _kernel_swi_regs r;
+@@ -79,13 +80,13 @@ JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_saveFile(JNIEnv *env, jclas
+   if (data != NULL)
+     (*env)->ReleaseByteArrayElements(env, jdata, data, JNI_ABORT);
+   if (name != NULL)
+-    (*env)->ReleaseStringUTFChars(env, jname, name);
++    riscos_release_latin1(name);
+   return ok;
+ }
+ 
+ JNIEXPORT jbyteArray JNICALL Java_sun_awt_riscos_RWimp_loadFile(JNIEnv *env, jclass cls, jstring jname)
+ {
+-  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++  const char *name = riscos_get_latin1(env, jname);
+   _kernel_swi_regs r;
+   jbyteArray result = NULL;
+   char *buf;
+@@ -113,31 +114,31 @@ JNIEXPORT jbyteArray JNICALL Java_sun_awt_riscos_RWimp_loadFile(JNIEnv *env, jcl
+           free(buf);
+         }
+     }
+-  (*env)->ReleaseStringUTFChars(env, jname, name);
++  riscos_release_latin1(name);
+   return result;
+ }
+ 
+ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_deleteFile(JNIEnv *env, jclass cls, jstring jname)
+ {
+-  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++  const char *name = riscos_get_latin1(env, jname);
+   _kernel_swi_regs r;
+   if (name == NULL)
+     return;
+   r.r[0] = 6;
+   r.r[1] = (int)name;
+   _kernel_swi(OS_File, &r, &r);
+-  (*env)->ReleaseStringUTFChars(env, jname, name);
++  riscos_release_latin1(name);
+ }
+ 
+ JNIEXPORT jstring JNICALL Java_sun_awt_riscos_RWimp_unixPath(JNIEnv *env, jclass cls, jstring jname)
+ {
+-  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
++  const char *name = riscos_get_latin1(env, jname);
+   char buf[1024];
+   jstring result = NULL;
+   if (name == NULL)
+     return NULL;
+   if (__unixify_std(name, buf, sizeof buf, __RISCOSIFY_FILETYPE_NOTSPECIFIED) != NULL)
+     result = (*env)->NewStringUTF(env, buf);
+-  (*env)->ReleaseStringUTFChars(env, jname, name);
++  riscos_release_latin1(name);
+   return result;
+ }
+-- 
+2.43.0
+

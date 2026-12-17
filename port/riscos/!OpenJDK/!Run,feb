@@ -20,3 +20,7 @@ Unset OpenJDK$SO2
 IfThere SharedLibs:lib.ld-riscos-eabihf/so Then Set OpenJDK$SO2 1
 If "<OpenJDK$SO2>" = "" Then Error OpenJDK needs a !SharedLibs with ld-riscos/so/2 (GCCSDK 8 or later) in !Boot.Resources.
 Unset OpenJDK$SO2
+| Class data sharing (faster start-up): the archive of OpenJDK's own classes,
+| made again each time !OpenJDK is run (after an update, the old one no
+| longer fits), in a TaskWindow of its own (a few seconds)
+TaskWindow "<OpenJDK$Dir>.bin.java -Xshare:dump" -wimpslot 4000K -name "OpenJDK: preparing" -quit
