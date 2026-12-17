@@ -156,7 +156,12 @@ Debugging
 
 Not yet
 -------
-Not yet: dragging out of Java, IPv6, MIDI input, audio capture. Kerberos
+Printing goes to the printer chosen in !Printers. Programs can open files
+and web pages (through the Filer and AcornURI), drag data out to other
+programs and the Filer, and copy pictures to and from the clipboard. JNA
+5.15 or later works (its native part is built in).
+
+Not yet: IPv6, MIDI input, audio capture, JavaFX, JNA before 5.15. Kerberos
 (GSS-API, java.security.jgss) isn't supported: RISC OS has no GSS
 library. Unix domain sockets have no peer credentials (jdk.net's
 SO_PEERCRED) and there's no path MTU control (IP_DONTFRAGMENT).
