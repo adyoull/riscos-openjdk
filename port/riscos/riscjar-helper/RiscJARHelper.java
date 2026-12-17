@@ -136,10 +136,35 @@ public class RiscJARHelper {
                 if (cp != null) info.put("manifestcp", cp.trim());
             }
             info.put("mainjar", rel);
-            if (j.getEntry("com/jogamp/opengl/GL.class") != null || j.getEntry("javax/media/opengl/GL.class") != null)
-                info.put("gl", "yes");
+            if (usesJogl(j)) info.put("gl", "yes");
             return bestIcon(j);
         }
+    }
+
+    // JOGL in the JAR, or its classes calling JOGL (looked for in up to 400 classes)
+    static final byte[][] JOGL = { "com/jogamp/opengl/".getBytes(), "javax/media/opengl/".getBytes() };
+    static boolean usesJogl(JarFile j) {
+        if (j.getEntry("com/jogamp/opengl/GL.class") != null || j.getEntry("javax/media/opengl/GL.class") != null)
+            return true;
+        int n = 0;
+        for (Enumeration<JarEntry> en = j.entries(); en.hasMoreElements() && n < 400; ) {
+            JarEntry e = en.nextElement();
+            if (!e.getName().endsWith(".class") || e.getSize() > 256 * 1024) continue;
+            n++;
+            try (InputStream in = j.getInputStream(e)) {
+                byte[] b = in.readAllBytes();
+                for (byte[] p : JOGL) if (indexOf(b, p) >= 0) return true;
+            } catch (IOException x) { }
+        }
+        return false;
+    }
+    static int indexOf(byte[] b, byte[] p) {
+        outer:
+        for (int i = 0; i + p.length <= b.length; i++) {
+            for (int k = 0; k < p.length; k++) if (b[i + k] != p[k]) continue outer;
+            return i;
+        }
+        return -1;
     }
 
     // the most icon-like picture in a JAR: named icon/logo/app, nearest 64 square
@@ -202,8 +227,7 @@ public class RiscJARHelper {
                     mainClass = mc.trim();
                     bestDepth = depth;
                 }
-                if (j.getEntry("com/jogamp/opengl/GL.class") != null || j.getEntry("javax/media/opengl/GL.class") != null)
-                    info.put("gl", "yes");
+                if (!info.containsKey("gl") && usesJogl(j)) info.put("gl", "yes");
             } catch (IOException e) { /* not a JAR */ }
         }
         if (mainClass != null) info.put("main", mainClass);

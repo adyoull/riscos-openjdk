@@ -13,7 +13,7 @@ DIM area% 200000
 DIM extra$(32)
 q$ = CHR$34
 src$ = "" : srcdir% = FALSE : nextra% = 0 : icon$ = "" : icondesc$ = "RiscJAR's"
-cpdir$ = "" : helpwait% = FALSE : helpkind$ = "" : helptime% = 0 : helpsrc$ = ""
+cpdir$ = "" : helpmain$ = "" : helpwait% = FALSE : helpkind$ = "" : helptime% = 0 : helpsrc$ = ""
 dsref% = 0 : quit% = FALSE
 msgs%!0 = 1 : msgs%!4 = 2 : msgs%!8 = 3 : msgs%!12 = 0
 SYS "Wimp_Initialise", 380, &4B534154, "RiscJAR", msgs% TO , task%
@@ -97,11 +97,11 @@ REM 12 OpenGL, 13 what it's made from
 DEF PROCsavebox
 LOCAL w%, ic%
 w% = b%
-w%!0 = 0 : w%!4 = 0 : w%!8 = 600 : w%!12 = 540
+w%!0 = 0 : w%!4 = 0 : w%!8 = 680 : w%!12 = 540
 w%!16 = 0 : w%!20 = 0 : w%!24 = -1
 w%!28 = &86000012
 w%?32 = 7 : w%?33 = 2 : w%?34 = 7 : w%?35 = 1 : w%?36 = 3 : w%?37 = 1 : w%?38 = 12 : w%?39 = 0
-w%!40 = 0 : w%!44 = -540 : w%!48 = 600 : w%!52 = 0
+w%!40 = 0 : w%!44 = -540 : w%!48 = 680 : w%!52 = 0
 w%!56 = &1700003D
 w%!60 = 0
 w%!64 = 1
@@ -113,40 +113,40 @@ $nval% = "Pptr_write;A~ " : $mval% = "Pptr_write;A0-9" : $sval% = "R6,3" : $save
 $tval% = "Pptr_write"
 $infob% = "Drop a JAR, or a Java application's directory, on RiscJAR."
 ic% = w% + 88
-PROCicon(ic%, 264, -96, 336, -24, &1700601A) : $(ic% + 20) = "application"
+PROCicon(ic%, 304, -96, 376, -24, &1700601A) : $(ic% + 20) = "application"
 ic% += 32
-PROCicon(ic%, 16, -156, 464, -104, &0700F135) : ic%!20 = nameb% : ic%!24 = nval% : ic%!28 = 200
+PROCicon(ic%, 16, -156, 544, -104, &0700F135) : ic%!20 = nameb% : ic%!24 = nval% : ic%!28 = 200
 ic% += 32
-PROCicon(ic%, 476, -160, 584, -100, &1700313D) : ic%!20 = savet% : ic%!24 = sval% : ic%!28 = 5
+PROCicon(ic%, 556, -160, 664, -100, &1700313D) : ic%!20 = savet% : ic%!24 = sval% : ic%!28 = 5
 ic% += 32
-PROCicon(ic%, 16, -220, 200, -172, &17000111) : ic%!20 = mb% : ic%!24 = -1 : ic%!28 = 32
+PROCicon(ic%, 16, -220, 236, -172, &17000111) : ic%!20 = mb% : ic%!24 = -1 : ic%!28 = 32
 $mb% = "Memory (MB)"
 ic% += 32
-PROCicon(ic%, 208, -220, 320, -172, &0700F135) : ic%!20 = memb% : ic%!24 = mval% : ic%!28 = 8
+PROCicon(ic%, 244, -220, 356, -172, &0700F135) : ic%!20 = memb% : ic%!24 = mval% : ic%!28 = 8
 ic% += 32
-PROCicon(ic%, 16, -280, 200, -232, &17000111) : ic%!20 = mainl% : ic%!24 = -1 : ic%!28 = 32
+PROCicon(ic%, 16, -280, 236, -232, &17000111) : ic%!20 = mainl% : ic%!24 = -1 : ic%!28 = 32
 $mainl% = "Main class"
 ic% += 32
-PROCicon(ic%, 208, -280, 584, -232, &0700F135) : ic%!20 = mainb% : ic%!24 = tval% : ic%!28 = 128
+PROCicon(ic%, 244, -280, 664, -232, &0700F135) : ic%!20 = mainb% : ic%!24 = tval% : ic%!28 = 128
 ic% += 32
-PROCicon(ic%, 16, -340, 200, -292, &17000111) : ic%!20 = optl% : ic%!24 = -1 : ic%!28 = 32
+PROCicon(ic%, 16, -340, 236, -292, &17000111) : ic%!20 = optl% : ic%!24 = -1 : ic%!28 = 32
 $optl% = "Java options"
 ic% += 32
-PROCicon(ic%, 208, -340, 584, -292, &0700F135) : ic%!20 = optb% : ic%!24 = tval% : ic%!28 = 256
+PROCicon(ic%, 244, -340, 664, -292, &0700F135) : ic%!20 = optb% : ic%!24 = tval% : ic%!28 = 256
 ic% += 32
-PROCicon(ic%, 16, -400, 200, -352, &17000111) : ic%!20 = argl% : ic%!24 = -1 : ic%!28 = 32
+PROCicon(ic%, 16, -400, 236, -352, &17000111) : ic%!20 = argl% : ic%!24 = -1 : ic%!28 = 32
 $argl% = "Arguments"
 ic% += 32
-PROCicon(ic%, 208, -400, 584, -352, &0700F135) : ic%!20 = argb% : ic%!24 = tval% : ic%!28 = 256
+PROCicon(ic%, 244, -400, 664, -352, &0700F135) : ic%!20 = argb% : ic%!24 = tval% : ic%!28 = 256
 ic% += 32
 REM an option icon: the box (optoff/opton) at the left, its label after it; a click toggles it (bit 21)
-PROCicon(ic%, 16, -460, 296, -412, &07003113) : ic%!20 = cl% : ic%!24 = clv% : ic%!28 = 32
+PROCicon(ic%, 16, -460, 396, -412, &07003113) : ic%!20 = cl% : ic%!24 = clv% : ic%!28 = 32
 $cl% = "Command line program" : $clv% = "Soptoff,opton"
 ic% += 32
-PROCicon(ic%, 304, -460, 584, -412, &07003113) : ic%!20 = gll% : ic%!24 = glv% : ic%!28 = 32
-$gll% = "OpenGL (JOGL)" : $glv% = "Soptoff,opton"
+PROCicon(ic%, 404, -460, 664, -412, &07003113) : ic%!20 = gll% : ic%!24 = glv% : ic%!28 = 32
+$gll% = "OpenGL" : $glv% = "Soptoff,opton"
 ic% += 32
-PROCicon(ic%, 16, -524, 584, -476, &17000135) : ic%!20 = infob% : ic%!24 = -1 : ic%!28 = 128
+PROCicon(ic%, 16, -524, 664, -476, &17000135) : ic%!20 = infob% : ic%!24 = -1 : ic%!28 = 128
 SYS "Wimp_CreateWindow", , w% TO savew%
 ENDPROC
 
@@ -284,7 +284,7 @@ a% = BGET#h% : c% = BGET#h% : CLOSE#h%
 =(a% = &50 AND c% = &4B)
 
 DEF PROCnewsource(f$, dir%)
-src$ = f$ : srcdir% = dir% : nextra% = 0 : cpdir$ = ""
+src$ = f$ : srcdir% = dir% : nextra% = 0 : cpdir$ = "" : helpmain$ = ""
 icon$ = "" : icondesc$ = "RiscJAR's"
 $mainb% = ""
 PROCseton(12, FALSE)
@@ -336,7 +336,9 @@ WHILE NOT EOF#f%
   IF i% THEN
     k$ = LEFT$(l$, i% - 1) : v$ = MID$(l$, i% + 1)
     CASE k$ OF
-      WHEN "main" : IF $mainb% = "" AND helpkind$ = "info" THEN $mainb% = LEFT$(v$, 127)
+      WHEN "main"
+        IF helpkind$ = "info" THEN helpmain$ = v$
+        IF $mainb% = "" AND helpkind$ = "info" THEN $mainb% = LEFT$(v$, 127)
       WHEN "cp" : cpdir$ = v$
       WHEN "gl" : IF v$ = "yes" THEN PROCseton(12, TRUE)
       WHEN "icon" : ok% = (v$ = "yes")
@@ -400,10 +402,10 @@ SYS "Wimp_GetWindowState", , b%
 IF (b%!32 AND (1 << 16)) = 0 THEN
   REM not open: open it near the pointer, above the icon bar
   SYS "Wimp_GetPointerInfo", , b% + 512
-  x% = b%!512 - 300 : y% = b%!516 + 200
+  x% = b%!512 - 340 : y% = b%!516 + 200
   IF y% < 640 THEN y% = 640
   IF x% < 0 THEN x% = 0
-  b%!4 = x% : b%!8 = y% - 540 : b%!12 = x% + 600 : b%!16 = y%
+  b%!4 = x% : b%!8 = y% - 540 : b%!12 = x% + 680 : b%!16 = y%
 ENDIF
 b%!28 = -1
 SYS "Wimp_OpenWindow", , b%
@@ -417,7 +419,7 @@ LOCAL ox%, oy%
 SYS "Wimp_GetWindowState", , b%
 ox% = b%!4 - b%!20 : oy% = b%!16 - b%!24
 b%!0 = savew% : b%!4 = 5
-b%!8 = 264 + ox% : b%!12 = -96 + oy% : b%!16 = 336 + ox% : b%!20 = -24 + oy%
+b%!8 = 304 + ox% : b%!12 = -96 + oy% : b%!16 = 376 + ox% : b%!20 = -24 + oy%
 b%!24 = &80000000 : b%!28 = &80000000 : b%!32 = &7FFFFFFF : b%!36 = &7FFFFFFF
 SYS "Wimp_DragBox", , b%
 ENDPROC
@@ -466,8 +468,9 @@ mem% = VAL($memb%) : IF mem% < 16 THEN mem% = 128
 tw% = FNison(11) : gl% = FNison(12)
 main$ = $mainb%
 WHILE LEFT$(main$, 1) = " " : main$ = MID$(main$, 2) : ENDWHILE
-REM -jar only for one JAR with nothing added; otherwise a class path and the main class
-usejar% = NOT srcdir% AND nextra% = 0 AND NOT gl% AND main$ = ""
+REM -jar for one JAR with nothing added, run as its manifest says (so the
+REM manifest's own Class-Path still works); otherwise a class path and the main class
+usejar% = NOT srcdir% AND nextra% = 0 AND NOT gl% AND (main$ = "" OR main$ = helpmain$)
 IF NOT usejar% AND main$ = "" THEN PROCreport("Type the main class: the program doesn't name one, and with more than one JAR or OpenGL RiscJAR needs it.") : ENDPROC
 IF srcdir% AND cpdir$ = "" THEN PROCreport("RiscJAR found no JARs in " + FNleaf(src$) + " (it reads the directory with !OpenJDK: open the directory that holds !OpenJDK, then drop it again).") : ENDPROC
 SYS "Hourglass_On"
@@ -496,9 +499,12 @@ IF srcdir% THEN
 ELSE
   cp$ = FNjoin(cp$, "<" + var$ + "$Dir>." + var$ + "/jar")
 ENDIF
-FOR i% = 0 TO nextra% - 1
-  cp$ = FNjoin(cp$, "<" + var$ + "$Dir>.Lib." + FNleaf(extra$(i%)))
-NEXT
+IF nextra% THEN
+  REM (a FOR loop runs once even for no JARs)
+  FOR i% = 0 TO nextra% - 1
+    cp$ = FNjoin(cp$, "<" + var$ + "$Dir>.Lib." + FNleaf(extra$(i%)))
+  NEXT
+ENDIF
 REM Args: Java's own argument file (java @file), so a long class path fits;
 REM the launcher reads the <...$Dir> paths in it
 cds$ = "-XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=<Choices$Write>.OpenJDK.CDS." + var$ + "/jsa"
@@ -534,9 +540,10 @@ IF tw% THEN
   REM a command line program: in a TaskWindow of its own, named for the
   REM application (its entry in the Task Manager); its output shows there,
   REM and stays after the program ends (-quit ends the task with it)
-  BPUT#f%, "TaskWindow " + q$ + java$ + " @<" + var$ + "$Dir>.Args" + q$ + " -wimpslot 4000K -name " + q$ + app$ + q$ + " -display -quit"
+  BPUT#f%, "TaskWindow " + q$ + java$ + " @<" + var$ + "$Dir>.Args" + q$ + " -wimpslot " + STR$(4000 - 4000 * gl%) + "K -name " + q$ + app$ + q$ + " -display -quit"
 ELSE
-  BPUT#f%, "WimpSlot -min 4000K -max 4000K"
+  REM javagl, with JOGL and Mesa, needs a bigger slot to start
+  IF gl% THEN BPUT#f%, "WimpSlot -min 8000K -max 8000K" ELSE BPUT#f%, "WimpSlot -min 4000K -max 4000K"
   REM what it prints goes to OpenJDK's own directory in !Scrap
   BPUT#f%, "CDir <Wimp$ScrapDir>.OpenJDK"
   BPUT#f%, java$ + " @<" + var$ + "$Dir>.Args ><Wimp$ScrapDir>.OpenJDK." + var$ + "_out 2><Wimp$ScrapDir>.OpenJDK." + var$ + "_err"

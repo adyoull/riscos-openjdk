@@ -21,7 +21,7 @@ application directory (the program's JARs, in lib and so on).
      program's arguments;
    - tick "Command line program" if the program has no windows (it
      prints and reads text): it then runs in a TaskWindow of its own;
-   - tick "OpenGL (JOGL)" if it draws with OpenGL (RiscJAR ticks it when
+   - tick "OpenGL" if it draws with OpenGL (RiscJAR ticks it when
      it sees JOGL in the program). It then runs with !OpenJDK's JOGL,
      made for RISC OS, in place of any JOGL the program brings, and needs
      MesaLibs.
