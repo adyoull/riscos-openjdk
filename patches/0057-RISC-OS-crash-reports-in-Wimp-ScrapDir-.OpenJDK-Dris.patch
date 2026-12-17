@@ -1,0 +1,99 @@
+From 6cf48825c1711d66817e968449cdd28fefa01c9f Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 22:16:26 +0000
+Subject: [PATCH] RISC OS: crash reports in <Wimp$ScrapDir>.OpenJDK;
+ -Driscos.task=early; the launcher skips option values when converting paths
+
+---
+ src/hotspot/share/utilities/vmError.cpp    | 16 +++++++++++
+ src/java.base/unix/native/libjli/java_md.c | 33 ++++++++++++++++++++++
+ 2 files changed, 49 insertions(+)
+
+diff --git a/src/hotspot/share/utilities/vmError.cpp b/src/hotspot/share/utilities/vmError.cpp
+index 026504b7c..b293c65b5 100644
+--- a/src/hotspot/share/utilities/vmError.cpp
++++ b/src/hotspot/share/utilities/vmError.cpp
+@@ -64,6 +64,9 @@
+ #include "utilities/debug.hpp"
+ #include "utilities/decoder.hpp"
+ #include "utilities/defaultStream.hpp"
++#ifdef __riscos__
++#include <sys/stat.h>
++#endif
+ #include "utilities/events.hpp"
+ #include "utilities/globalDefinitions.hpp"
+ #include "utilities/macros.hpp"
+@@ -1556,6 +1559,19 @@ int VMError::prepare_log_file(const char* pattern, const char* default_pattern,
+     fd = expand_and_open(pattern, overwrite_existing, buf, buflen, 0);
+   }
+ 
++#ifdef __riscos__
++  // RISC OS: crash reports go to OpenJDK's directory in !Scrap (UnixLib's
++  // /tmp is <Wimp$ScrapDir>), where RiscJAR's programs' output goes too,
++  // rather than the current directory, which is often the disc's root
++  if (fd == -1) {
++    ::mkdir("/tmp/OpenJDK", 0777);
++    int pos = jio_snprintf(buf, buflen, "/tmp/OpenJDK/");
++    if (pos > 0) {
++      fd = expand_and_open(default_pattern, overwrite_existing, buf, buflen, pos);
++    }
++  }
++#endif
++
+   // Either user didn't specify, or the user's location failed,
+   // so use the default name in the current directory
+   if (fd == -1) {
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index a45219fcf..b7996cabe 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -519,6 +519,19 @@ riscos_translate_args(int argc, char **argv)
+         }
+         if (o[0] != '-')
+             return;                 /* the main class: the program's arguments follow */
++        /* options whose value is the next argument: skip the value, which
++           isn't the main class (java --add-exports M/P=ALL-UNNAMED -cp ...) */
++        {
++            static const char *const two[] = { "--add-exports", "--add-opens", "--add-modules",
++                "--add-reads", "--patch-module", "--limit-modules", "--upgrade-module-path",
++                "-p", "--module-path", "--source", "--describe-module", "-d", NULL };
++            int k;
++            for (k = 0; two[k] != NULL; k++)
++                if (strcmp(o, two[k]) == 0) {
++                    i++;
++                    break;
++                }
++        }
+     }
+ }
+ 
+@@ -912,6 +925,26 @@ riscos_launcher_setup(char ***pargv)
+                         m, r, sysconf(_SC_NPROCESSORS_ONLN));
+         }
+     }
++    // -Driscos.task=early: a background program (a server such as JDKLink's)
++    // becomes a Wimp task at once, so the desktop runs on while the VM
++    // starts, instead of a second after main ends.
++    if (ro_desktop_single) {
++        char **a = *pargv;
++        int i;
++        for (i = 1; a[i] != NULL && a[i][0] == '-'; i++) {
++            if (strcmp(a[i], "-Driscos.task=early") == 0) {
++                pthread_mutex_lock(&ro_task_lock);
++                if (ro_task_state == 0 && ro_wimp_task() == 0)
++                    riscos_run_on_core0(ro_make_task, NULL);
++                pthread_mutex_unlock(&ro_task_lock);
++                break;
++            }
++            if (strcmp(a[i], "-cp") == 0 || strcmp(a[i], "-classpath") == 0 || strcmp(a[i], "--class-path") == 0
++                || strcmp(a[i], "--add-exports") == 0 || strcmp(a[i], "--add-opens") == 0
++                || strcmp(a[i], "--add-modules") == 0 || strcmp(a[i], "-p") == 0 || strcmp(a[i], "--module-path") == 0)
++                i++;
++        }
++    }
+ }
+ #endif
+ 
+-- 
+2.43.0
+

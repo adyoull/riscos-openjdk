@@ -1,4 +1,4 @@
-RiscJAR 0.02 (12 Dec 2026)
+RiscJAR 0.04 (17 Dec 2026)
 Makes a RISC OS application from a Java JAR file.
 
 1. Double-click !RiscJAR: its icon appears on the icon bar.
@@ -14,8 +14,9 @@ program. It needs !OpenJDK: open the directory that holds !OpenJDK first,
 so the Filer has seen it.
 
 A program with windows is a task of its own, with an icon on the icon
-bar; what it prints goes to files in <Wimp$ScrapDir> named after the
-application (Name_out and Name_err). A command line program runs in a
+bar; what it prints goes to files in <Wimp$ScrapDir>.OpenJDK named after
+the application (Name_out and Name_err). Java's own crash reports
+(hs_err_pid...) go there too. A command line program runs in a
 TaskWindow of its own, named after the application: it shows what the
 program prints and takes what you type. Either way, the Task Manager
 lists it by name, so one program can be quit without the others.

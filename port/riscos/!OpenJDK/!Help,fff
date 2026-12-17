@@ -151,7 +151,11 @@ Sound plays through SharedSoundBuffer (or DigitalRenderer).
 
 Debugging
 ---------
-  -XX:ErrorFile=/ADFS::HardDisc4/$/hs.log   where a crash report goes
+Crash reports (hs_err_pid....log) go to <Wimp$ScrapDir>.OpenJDK, with the
+output of programs made by RiscJAR (Name_out, Name_err) and the Java
+details saved from the icon bar menu. The directory is made when needed.
+
+  -XX:ErrorFile=/ADFS::HardDisc4/$/hs.log   a crash report somewhere else
   *Set RISCOS_JAVA_DEBUG 1                  prints what the launcher does
 
 Not yet

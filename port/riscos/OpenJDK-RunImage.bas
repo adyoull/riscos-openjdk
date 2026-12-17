@@ -286,15 +286,16 @@ ENDPROC
 
 DEF PROCastext
 LOCAL f%, i%
-f% = OPENOUT("<Wimp$ScrapDir>.OpenJDKInfo")
+OSCLI("CDir <Wimp$ScrapDir>.OpenJDK")
+f% = OPENOUT("<Wimp$ScrapDir>.OpenJDK.Info")
 IF f% = 0 THEN ENDPROC
 BPUT#f%, "OpenJDK for RISC OS: Java details"
 FOR i% = 0 TO dn% - 1
   IF dv$(i%) = "" THEN BPUT#f%, "" : BPUT#f%, dl$(i%) ELSE BPUT#f%, "  " + dl$(i%) + " " + dv$(i%)
 NEXT
 CLOSE#f%
-SYS "OS_File", 18, "<Wimp$ScrapDir>.OpenJDKInfo", &FFF
-OSCLI("Filer_Run <Wimp$ScrapDir>.OpenJDKInfo")
+SYS "OS_File", 18, "<Wimp$ScrapDir>.OpenJDK.Info", &FFF
+OSCLI("Filer_Run <Wimp$ScrapDir>.OpenJDK.Info")
 ENDPROC
 
 REM ---- what's found ----

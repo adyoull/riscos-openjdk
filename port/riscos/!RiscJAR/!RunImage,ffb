@@ -3,7 +3,7 @@ REM Copyright (c) 2026, Andrew Youll. GPLv2 + Classpath Exception, as OpenJDK.
 REM Drop a JAR on the iconbar icon; drag the application icon from the Save box to
 REM a directory display (or type a full path and click Save). The new !Name holds
 REM the JAR and a !Run that runs it with !OpenJDK.
-version$ = "0.03 (17 Dec 2026)"
+version$ = "0.04 (17 Dec 2026)"
 DIM b% 1024, msgs% 32, nameb% 256, memb% 16, nval% 32, mval% 32, sval% 16, savet% 8, mb% 128, cl% 32, clv% 16
 DIM area% 20000
 jar$ = "" : dsref% = 0 : quit% = FALSE
@@ -286,9 +286,11 @@ IF tw% THEN
   run$ += " -wimpslot 4000K -name " + CHR$34 + app$ + CHR$34 + " -display -quit"
 ELSE
   BPUT#f%, "WimpSlot -min 4000K -max 4000K"
+  REM what it prints goes to OpenJDK's own directory in !Scrap
+  BPUT#f%, "CDir <Wimp$ScrapDir>.OpenJDK"
   run$ = "<OpenJDK$Dir>.bin.java -Xmx" + STR$mem% + "m" + cds$ + " -Driscos.taskname=" + app$ + " -Driscos.sprite=" + LEFT$(low$, 7)
   run$ += " -jar <" + var$ + "$Dir>." + var$ + "/jar"
-  run$ += " ><Wimp$ScrapDir>." + var$ + "_out 2><Wimp$ScrapDir>." + var$ + "_err"
+  run$ += " ><Wimp$ScrapDir>.OpenJDK." + var$ + "_out 2><Wimp$ScrapDir>.OpenJDK." + var$ + "_err"
 ENDIF
 BPUT#f%, run$
 CLOSE#f%
@@ -311,7 +313,7 @@ IF tw% THEN
   BPUT#f%, "what it prints and takes what you type. The task ends when the program does;"
   BPUT#f%, "to stop it sooner, quit " + app$ + " in the Task Manager."
 ELSE
-  BPUT#f%, "What the program prints goes to <Wimp$ScrapDir>." + var$ + "_out and _err."
+  BPUT#f%, "What the program prints goes to <Wimp$ScrapDir>.OpenJDK." + var$ + "_out and _err."
 ENDIF
 CLOSE#f%
 SYS "OS_File", 18, dest$ + ".!Help", &FFF

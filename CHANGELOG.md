@@ -31,6 +31,20 @@ every poll. `Perf overhead`, busy loop with a quiet window: 250-320 to
 Java threads on the workers don't depend on the Wimp thread polling, so the
 idle problem never affected MWC runs.
 
+### Logs in `<Wimp$ScrapDir>.OpenJDK`; RiscJAR in the package (0057)
+
+- Crash reports (hs_err_pid) go to `<Wimp$ScrapDir>.OpenJDK` (UnixLib's
+  `/tmp/OpenJDK`) instead of the current directory, which is often the
+  disc's root. Tested with `tests/Bad.java` on the Pi.
+- RiscJAR 0.04: programs it makes write `Name_out` and `Name_err` there;
+  `!OpenJDK`'s "Java details" text goes there as `Info`.
+- `!RiscJAR` ships beside `!OpenJDK` in the zip and is installed with it.
+- `-Driscos.task=early`: a background program becomes a Wimp task as it
+  starts, so the desktop runs on while the VM starts (for JDKLink's server).
+- Launcher fix: an option with a separate value (`--add-exports M/P=X`,
+  `--add-opens`, `--add-modules`, `-p` ...) stopped the conversion of later
+  RISC OS paths, so `-cp SDFS::...` after it wasn't found.
+
 ### Older JNA versions (port/jna)
 
 One libjnidispatch now serves JNA 5.0 to 5.13 (native 6.x) as well as 5.14
