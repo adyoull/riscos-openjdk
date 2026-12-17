@@ -31,6 +31,13 @@ every poll. `Perf overhead`, busy loop with a quiet window: 250-320 to
 Java threads on the workers don't depend on the Wimp thread polling, so the
 idle problem never affected MWC runs.
 
+### UnixLib 5.0.3.14
+
+`bin.java` and `bin.javagl` linked with the released UnixLib 5.0.3.14
+(libunixlib.a `4f15b171…`) are byte-for-byte the same as package 44's,
+linked with rc16: the release changed only build stamps that aren't linked
+in. Package 44 is therefore on 5.0.3.14 as it stands.
+
 ### RiscJAR 0.10: whole applications
 
 - Takes a JAR or a Java application's directory (its JARs anywhere in it);

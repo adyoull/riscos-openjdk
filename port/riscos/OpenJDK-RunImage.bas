@@ -88,15 +88,16 @@ IF f% AND 1 THEN w% = 16 * LEN(s$)
 
 REM ---- the icon bar menu ----
 DEF PROCmenu
-DIM menu% 28 + 24 * 5
+DIM menu% 28 + 24 * 6
 $menu% = "OpenJDK"
 menu%?12 = 7 : menu%?13 = 2 : menu%?14 = 7 : menu%?15 = 0
 menu%!16 = 280 : menu%!20 = 44 : menu%!24 = 0
 PROCitem(0, 0, "Info")
 PROCitem(1, 0, "Java details...")
 PROCitem(2, 0, "Licences...")
-PROCitem(3, 2, "Help")
-PROCitem(4, &80, "Quit")
+PROCitem(3, 0, "Help")
+PROCitem(4, 2, "User guide")
+PROCitem(5, &80, "Quit")
 ENDPROC
 
 DEF PROCitem(n%, f%, t$)
@@ -127,7 +128,7 @@ ENDPROC
 DEF PROCopenmenu(x%)
 PROCinfobox
 menu%!(28 + 4) = infow%
-SYS "Wimp_CreateMenu", , menu%, x% - 64, 96 + 44 * 5
+SYS "Wimp_CreateMenu", , menu%, x% - 64, 96 + 44 * 6
 ENDPROC
 
 DEF PROCmenusel
@@ -140,12 +141,30 @@ CASE sel% OF
   WHEN 1 : PROCdetails(px%, py%)
   WHEN 2 : OSCLI("Filer_OpenDir <OpenJDK$Dir>.legal")
   WHEN 3 : OSCLI("Filer_Run <OpenJDK$Dir>.!Help")
-  WHEN 4 : quit% = TRUE
+  WHEN 4 : PROCguide
+  WHEN 5 : quit% = TRUE
 ENDCASE
 IF adj% AND NOT quit% THEN SYS "Wimp_CreateMenu", , menu%, 0, 0
 ENDPROC
 
 REM ---- the Info box, as RISC OS programs have ----
+REM The User Guide (for OpenJDK and RiscJAR): a web page, opened in the
+REM browser the Filer knows for HTML
+DEF PROCguide
+LOCAL e%
+IF NOT FNexists("<OpenJDK$Dir>.Guide.index/html") THEN PROCtell("The User Guide isn't in this copy of !OpenJDK (it should be in !OpenJDK.Guide).") : ENDPROC
+IF NOT FNvarexists("Alias$@RunType_FAF") THEN PROCtell("To read the User Guide, a web browser (NetSurf, for example) must have been seen by the Filer. Its file is !OpenJDK.Guide.index/html.") : ENDPROC
+OSCLI("Filer_Run <OpenJDK$Dir>.Guide.index/html")
+ENDPROC
+
+DEF PROCtell(t$)
+LOCAL e%
+e% = b% + 1536
+!e% = 0
+$(e% + 4) = t$ + CHR$0
+SYS "Wimp_ReportError", e%, 1, "OpenJDK"
+ENDPROC
+
 DEF PROCinfobox
 IF infow% <> 0 THEN ENDPROC
 LOCAL l$(), v$()
@@ -362,6 +381,12 @@ SYS "XOS_ReadVarVal", v$, val%, 63, 0, 3 TO , , l% ;f%
 IF f% AND 1 THEN =""
 val%?l% = 13
 =$val%
+
+REM a variable is set (any length): OS_ReadVarVal with R2 < 0 gives NOT its length
+DEF FNvarexists(v$)
+LOCAL l%
+SYS "XOS_ReadVarVal", v$, 0, -1, 0, 0 TO , , l%
+=l% <> 0
 
 DEF FNfiles(d$)
 LOCAL c%, n%, r%, f%
