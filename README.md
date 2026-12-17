@@ -14,7 +14,8 @@ threads can run on the worker cores. What changed, newest first, is in
 ordinary Wimp windows (toolkit `sun.awt.riscos`, natives in
 `libriscoswimp`), with a RISC OS look and feel. They behave as RISC OS
 programs do: Swing menu bars become Wimp menus on Menu; the clipboard works both ways and files
-can be dropped onto windows; titles end in " *" when a
+can be dropped onto windows; `Desktop.open`/`browse` hand files and links
+to the Filer and the browser; titles end in " *" when a
 document is modified; PreQuit (desktop shutdown) asks about unsaved work;
 text is in the machine's alphabet; text is anti-aliased in the desktop's
 fonts (Homerton, Trinity, Corpus) with DejaVu and a bundled Noto Emoji as

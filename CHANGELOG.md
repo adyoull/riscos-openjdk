@@ -48,6 +48,16 @@ The issues they showed are in `docs/real-app-issues.md` (RA-1 to RA-12).
   first for Java's logical fonts (fontconfig's `sans` as well as
   `sans-serif`). Java's record of the fonts is renewed when they change.
 
+### java.awt.Desktop (0051)
+
+- `Desktop.open` and `edit` open a file or directory as a double-click in
+  the Filer would (Filer_Run). `browse` and `mail` pass the URI to the
+  application that takes it through AcornURI (started first if it isn't
+  running, as browsers do), or else the browser's `URLOpen_<scheme>` alias;
+  a `file:` URI is opened as a file. Printing a file isn't supported.
+  Checked on the Pi: a directory and a `file:` URI open Filer windows, and
+  https://www.riscosopen.org/ opens in Iris (screenshot `desktop-browse-iris`).
+
 ### OpenGL
 
 - A GLCanvas inside a ScrollPane is clipped to the viewport, in redraws and

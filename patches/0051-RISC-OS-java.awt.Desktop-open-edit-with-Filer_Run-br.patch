@@ -1,0 +1,324 @@
+From 25bf650711bf4beda6cdef023cf1a1d6472fb5dc Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 19:28:43 +0000
+Subject: [PATCH] RISC OS: java.awt.Desktop: open/edit with Filer_Run,
+ browse/mail through AcornURI (started if need be) or URLOpen_<scheme>
+
+---
+ .../classes/sun/awt/riscos/RDesktopPeer.java  | 136 ++++++++++++++++++
+ .../unix/classes/sun/awt/riscos/RToolkit.java |   7 +-
+ .../unix/classes/sun/awt/riscos/RWimp.java    |  15 ++
+ .../unix/native/libriscoswimp/riscos_xfer.c   | 106 ++++++++++++++
+ 4 files changed, 263 insertions(+), 1 deletion(-)
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RDesktopPeer.java
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RDesktopPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RDesktopPeer.java
+new file mode 100644
+index 000000000..0c22a677e
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RDesktopPeer.java
+@@ -0,0 +1,136 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.awt.riscos;
++
++import java.awt.Desktop.Action;
++import java.awt.peer.DesktopPeer;
++import java.io.File;
++import java.io.IOException;
++import java.net.URI;
++
++/**
++ * java.awt.Desktop on RISC OS. A file or directory is opened as a
++ * double-click in the Filer would (Filer_Run: the application that takes
++ * its filetype, or the directory's viewer); "edit" does the same, as
++ * RISC OS has one action per filetype. A URI (a web page, mailto:) goes to
++ * whichever application takes it, through AcornURI's URI_Dispatch
++ * (starting AcornURI first if it isn't running), or else through the
++ * browsers' URLOpen_<scheme> aliases; a
++ * file: URI is opened as a file. Printing a file isn't supported (there's
++ * no RISC OS way to print a file of any type).
++ */
++final class RDesktopPeer implements DesktopPeer {
++
++    @Override
++    public boolean isSupported(Action action) {
++        switch (action) {
++            case OPEN, EDIT, BROWSE, MAIL:
++                return RToolkit.taskHandle() != 0;
++            default:
++                return false;
++        }
++    }
++
++    @Override
++    public void open(File file) throws IOException {
++        run(file);
++    }
++
++    @Override
++    public void edit(File file) throws IOException {
++        run(file);
++    }
++
++    @Override
++    public void print(File file) throws IOException {
++        throw new IOException("Printing a file isn't supported on RISC OS");
++    }
++
++    @Override
++    public void mail(URI mailtoURL) throws IOException {
++        dispatch(mailtoURL);
++    }
++
++    @Override
++    public void browse(URI uri) throws IOException {
++        if ("file".equalsIgnoreCase(uri.getScheme())) {
++            try {
++                run(new File(uri));
++                return;
++            } catch (IllegalArgumentException e) {
++                // a file: URI with an authority or a query: let AcornURI have it
++            }
++        }
++        dispatch(uri);
++    }
++
++    private static void run(File file) throws IOException {
++        String path = file.getAbsolutePath();
++        int r = RWimp.filerRun(path);
++        RToolkit.trace("desktop: Filer_Run " + path + " -> " + r);
++        if (r == 1) {
++            throw new IOException("Can't name this file on RISC OS: " + path);
++        } else if (r != 0) {
++            throw new IOException("RISC OS couldn't open " + path);
++        }
++    }
++
++    /** Where RISC OS keeps AcornURI, which browsers start this way too. */
++    private static final String URI_MODULE = "System:Modules.Network.URI";
++
++    private static void dispatch(URI uri) throws IOException {
++        String s = uri.toASCIIString();
++        int task = RToolkit.taskHandle();
++        int r = RWimp.uriDispatch(s, task);
++        RToolkit.trace("desktop: URI_Dispatch " + s + " -> " + r);
++        if (r < 0 && RWimp.objectType(URI_MODULE) != 0 && RWimp.startTask("Filer_Run " + URI_MODULE)) {
++            // AcornURI wasn't loaded: start it, as NetSurf and Iris do, and try again
++            for (int i = 0; i < 20 && r < 0; i++) {
++                try {
++                    Thread.sleep(100);
++                } catch (InterruptedException e) {
++                    Thread.currentThread().interrupt();
++                    break;
++                }
++                r = RWimp.uriDispatch(s, task);
++            }
++            RToolkit.trace("desktop: AcornURI started; URI_Dispatch -> " + r);
++        }
++        if (r > 0) {
++            return;
++        }
++        // Still nothing: the ANT convention, Alias$URLOpen_<scheme>, which
++        // browsers set up (checked first: a missing command would put up
++        // an error box from the task it starts)
++        String scheme = uri.getScheme();
++        if (scheme != null && scheme.matches("[A-Za-z][A-Za-z0-9+.-]*")
++                && RWimp.varExists("Alias$URLOpen_" + scheme)
++                && RWimp.startTask("URLOpen_" + scheme + " " + s)) {
++            RToolkit.trace("desktop: URLOpen_" + scheme + " " + s);
++            return;
++        }
++        throw new IOException("No application on this machine takes " + s);
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 7e7aed6dd..bdd7c78be 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -1062,7 +1062,12 @@ protected boolean syncNativeQueue(long timeout) {
+ 
+     @Override public void grab(Window w) {}
+     @Override public void ungrab(Window w) {}
+-    @Override public boolean isDesktopSupported() { return false; }
++    @Override public boolean isDesktopSupported() { return true; }
++
++    @Override
++    public java.awt.peer.DesktopPeer createDesktopPeer(java.awt.Desktop target) {
++        return new RDesktopPeer();
++    }
+     @Override public boolean isTaskbarSupported() { return false; }
+ 
+     // ---- GL views ----
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+index 41a4925f4..91b8b4d49 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+@@ -94,6 +94,21 @@ static boolean desktopAvailable() {
+     static native void deleteFile(String name);
+     /** A RISC OS path in UnixLib's Unix form (for java.io.File), or null. */
+     static native String unixPath(String name);
++
++    /** Filer_Run on a file or directory: 0 done, 1 no RISC OS name, 2 error. */
++    static native int filerRun(String unixPath);
++
++    /** URI_Dispatch: 1 taken, 0 refused by every application, -1 no AcornURI. */
++    static native int uriDispatch(String uri, int task);
++
++    /** Wimp_StartTask on a *command: false if it gave an error. */
++    static native boolean startTask(String command);
++
++    /** Whether a system variable is set. */
++    static native boolean varExists(String name);
++
++    /** OS_File 17: 0 nothing, 1 file, 2 directory, 3 image file. */
++    static native int objectType(String roPath);
+     /** The pointer: 0 normal, 1 text, 2 hand, 3-6 resize, 7 cross, 8 move (riscos_pointer.c). */
+     static native void pointerShape(int shape);
+     /** The sprite is in the Wimp's pool (riscos_iconbar.c). */
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c b/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
+index b1d335466..64e671bba 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
+@@ -28,6 +28,11 @@
+  *   RWimp.deleteFile(name)         OS_File 6
+  *   RWimp.unixPath(name)           a RISC OS path in UnixLib's Unix form, for
+  *                                  java.io.File (UnixLib's __unixify_std)
++ *   RWimp.filerRun(unixPath)       Filer_Run on it (java.awt.Desktop.open)
++ *   RWimp.uriDispatch(uri, task)   AcornURI's URI_Dispatch (Desktop.browse, mail)
++ *   RWimp.startTask(command)      Wimp_StartTask (URLOpen_<scheme>, without AcornURI)
++ *   RWimp.varExists(name)         whether a system variable is set
++ *   RWimp.objectType(roPath)      OS_File 17's object type
+  */
+ 
+ #include <jni.h>
+@@ -142,3 +147,104 @@ JNIEXPORT jstring JNICALL Java_sun_awt_riscos_RWimp_unixPath(JNIEnv *env, jclass
+   riscos_release_latin1(name);
+   return result;
+ }
++
++#define Wimp_StartTask 0x400DE
++#define URI_Dispatch   0x4E381
++
++/* RWimp.filerRun(unixPath): the file or directory opened as a double-click
++   in the Filer would (Wimp_StartTask "Filer_Run <path>"), the path made
++   RISC OS's by UnixLib (__riscosify_std, keeping a ,xxx filetype suffix).
++   0: done; 1: the path can't be named on RISC OS; 2: Wimp_StartTask gave
++   an error */
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_filerRun(JNIEnv *env, jclass cls, jstring jpath)
++{
++  const char *path = riscos_get_latin1(env, jpath);
++  char ro[1024], cmd[1100];
++  int type = 0;
++  _kernel_swi_regs r;
++  _kernel_oserror *e;
++  if (path == NULL)
++    return 1;
++  if (__riscosify_std(path, 0, ro, sizeof ro, &type) == NULL)
++    {
++      riscos_release_latin1(path);
++      return 1;
++    }
++  riscos_release_latin1(path);
++  strcpy(cmd, "Filer_Run ");
++  strcat(cmd, ro);
++  r.r[0] = (int) cmd;
++  e = _kernel_swi(Wimp_StartTask, &r, &r);
++  return e == NULL ? 0 : 2;
++}
++
++/* RWimp.uriDispatch(uri, task): AcornURI's URI_Dispatch, which passes the
++   URI to the application that takes it (a browser, a mail program).
++   1: taken; 0: nothing took it; -1: no AcornURI (or an error) */
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_uriDispatch(JNIEnv *env, jclass cls, jstring juri, jint task)
++{
++  const char *uri = riscos_get_latin1(env, juri);
++  _kernel_swi_regs r;
++  _kernel_oserror *e;
++  if (uri == NULL)
++    return -1;
++  r.r[0] = 0;
++  r.r[1] = (int) uri;
++  r.r[2] = task;
++  e = _kernel_swi(URI_Dispatch, &r, &r);
++  riscos_release_latin1(uri);
++  if (e != NULL)
++    return -1;
++  return (r.r[0] & 1) ? 0 : 1;          /* bit 0 set: the request was rejected */
++}
++
++/* RWimp.startTask(command): Wimp_StartTask on a *command; false if it gave
++   an error (such as the command not existing) */
++JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_startTask(JNIEnv *env, jclass cls, jstring jcmd)
++{
++  const char *cmd = riscos_get_latin1(env, jcmd);
++  _kernel_swi_regs r;
++  _kernel_oserror *e;
++  if (cmd == NULL)
++    return JNI_FALSE;
++  r.r[0] = (int) cmd;
++  e = _kernel_swi(Wimp_StartTask, &r, &r);
++  riscos_release_latin1(cmd);
++  return e == NULL ? JNI_TRUE : JNI_FALSE;
++}
++
++#define OS_ReadVarVal 0x23
++
++/* RWimp.varExists(name): whether a system variable (such as
++   Alias$URLOpen_HTTP) is set, read without its value (OS_ReadVarVal, R2 -1) */
++JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_varExists(JNIEnv *env, jclass cls, jstring jname)
++{
++  const char *name = riscos_get_latin1(env, jname);
++  _kernel_swi_regs r;
++  if (name == NULL)
++    return JNI_FALSE;
++  r.r[0] = (int) name;
++  r.r[1] = 0;
++  r.r[2] = -1;
++  r.r[3] = 0;
++  r.r[4] = 0;
++  _kernel_swi(OS_ReadVarVal, &r, &r);   /* (gives "not found" either way) */
++  riscos_release_latin1(name);
++  return r.r[2] != 0 ? JNI_TRUE : JNI_FALSE;
++}
++
++/* RWimp.objectType(roPath): OS_File 17's object type (0 none, 1 file,
++   2 directory, 3 image file), or 0 if it gave an error */
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_objectType(JNIEnv *env, jclass cls, jstring jname)
++{
++  const char *name = riscos_get_latin1(env, jname);
++  _kernel_swi_regs r;
++  _kernel_oserror *e;
++  if (name == NULL)
++    return 0;
++  r.r[0] = 17;
++  r.r[1] = (int) name;
++  e = _kernel_swi(OS_File, &r, &r);
++  riscos_release_latin1(name);
++  return e == NULL ? r.r[0] : 0;
++}
+-- 
+2.43.0
+
