@@ -198,7 +198,8 @@ cores.
 - Virtual threads doing socket I/O would use the epoll poller, which isn't
   there.
 - Desktop: no colour emoji (FreeType in JDK 25 draws them monochrome); no
-  JavaFX or LWJGL; JNA has no RISC OS build. OpenGL is 2.1 (compatibility).
+  JavaFX or LWJGL; JNA needs 5.15 or later (port/jna). OpenGL is 2.1
+  (compatibility).
   See `docs/real-app-issues.md`.
 
 ## Copyright and licence

@@ -1,0 +1,30 @@
+From ecaf39338716fdd1805d4f7291d1b8df4b8e70f2 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 20:53:58 +0000
+Subject: [PATCH] RISC OS: jna.boot.library.path defaults to the JDK's lib
+ (JNA's native part is linked in)
+
+---
+ .../share/classes/jdk/internal/util/SystemProps.java        | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/java.base/share/classes/jdk/internal/util/SystemProps.java b/src/java.base/share/classes/jdk/internal/util/SystemProps.java
+index 5760f0483..f36383e9e 100644
+--- a/src/java.base/share/classes/jdk/internal/util/SystemProps.java
++++ b/src/java.base/share/classes/jdk/internal/util/SystemProps.java
+@@ -106,6 +106,12 @@ public static Map<String, String> initProperties() {
+         putIfAbsent(props, "os.name", raw.propDefault(Raw._os_name_NDX));
+         putIfAbsent(props, "os.arch", raw.propDefault(Raw._os_arch_NDX));
+         putIfAbsent(props, "os.version", raw.propDefault(Raw._os_version_NDX));
++        if ("RISC OS".equals(props.get("os.name"))) {
++            // JNA's native part is one of the JDK's libraries (linked into
++            // bin.java: a mixed program can only open those), so a
++            // program's own jna.jar finds it there
++            putIfAbsent(props, "jna.boot.library.path", javaHome + "/lib");
++        }
+         putIfAbsent(props, "line.separator", raw.propDefault(Raw._line_separator_NDX));
+         putIfAbsent(props, "file.separator", raw.propDefault(Raw._file_separator_NDX));
+         putIfAbsent(props, "path.separator", raw.propDefault(Raw._path_separator_NDX));
+-- 
+2.43.0
+

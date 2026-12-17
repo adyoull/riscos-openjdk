@@ -29,6 +29,8 @@ done
 W=${RISCOSWIMP:-${OPENJDK_WORK:-$HOME/openjdk-work}/riscos-openjdk/port/awt/libriscoswimp.so}
 [ -f $W ] || W=$P/awt/libriscoswimp.so
 if [ -f $W ]; then LIBS="$LIBS $W"; fi
+JNAL=${OPENJDK_WORK:-$HOME/openjdk-work}/riscos-openjdk/port/jna/libjnidispatch.so
+if [ -f $JNAL ]; then LIBS="$LIBS $JNAL"; fi
 GL="$G/gluegen/libgluegen_rt.so $G/jogl/libjogl_mobile.so $G/jogl/libjogl_desktop.so"
 MESA="$G/mesa/libMesaGPU.so.1 $G/mesa/libOSMesa.so.8 $G/mesa/libEGL.so.1"
 EXTRA="$P/lib/riscos_mixed.o"

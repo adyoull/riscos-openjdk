@@ -58,6 +58,14 @@ The issues they showed are in `docs/real-app-issues.md` (RA-1 to RA-12).
   Checked on the Pi: a directory and a `file:` URI open Filer windows, and
   https://www.riscosopen.org/ opens in Iris (screenshot `desktop-browse-iris`).
 
+### JNA (0055, port/jna)
+
+- JNA 5.15's native part (libjnidispatch, with libffi) is built for RISC OS
+  and linked into `bin.java`; `jna.boot.library.path` points at it, so a
+  program's own jna.jar (5.15 or later) works: calls, structures, memory and
+  callbacks. `Native.load("c")` finds UnixLib's functions in the program.
+  Older JNA (5.14 and before) isn't supported yet.
+
 ### Printing, dragging out, clipboard pictures (0052-0054)
 
 - **Printing** (`java.awt.print`, `javax.print`): Java prints on the printer

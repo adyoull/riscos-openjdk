@@ -49,13 +49,19 @@ done
 # riscos-crossdev checkout in $RCD (default ${OPENJDK_WORK:-$HOME/openjdk-work}/xdev).
 RCD=${RCD:-${OPENJDK_WORK:-$HOME/openjdk-work}/xdev}
 mkdir -p $P/lib/mixed
-$T-gcc -O2 -mfpu=vfpv3 -mfloat-abi=hard -fstack-clash-protection -Wall -Werror -c $RCD/toolchain/libdl/dlstub.c -o $P/lib/mixed/dlstub.o
+# (our copy of crossdev's libdl stub: it also maps libc.so to the program, for JNA)
+DLSTUB=$(cd "$(dirname "$0")" && pwd)/libdl/dlstub.c
+[ -f $DLSTUB ] || DLSTUB=$RCD/toolchain/libdl/dlstub.c
+$T-gcc -O2 -mfpu=vfpv3 -mfloat-abi=hard -fstack-clash-protection -Wall -Werror -c $DLSTUB -o $P/lib/mixed/dlstub.o
 rm -f $P/lib/mixed/libdl.a; $T-ar rcs $P/lib/mixed/libdl.a $P/lib/mixed/dlstub.o
 # The RISC OS Wimp layer (M5), when built (port/awt/libriscoswimp.so)
 # (this repo's port/awt build, not a stale copy elsewhere)
 W=${RISCOSWIMP:-$(cd "$(dirname "$0")" && pwd)/awt/libriscoswimp.so}
 [ -f $W ] || W=$P/awt/libriscoswimp.so
 if [ -f $W ]; then LIBS="$LIBS $W"; fi
+# JNA's native part (port/jna/build.sh): NEEDED, so JNA can open it
+JNAL=$(cd "$(dirname "$0")" && pwd)/jna/libjnidispatch.so
+if [ -f $JNAL ]; then LIBS="$LIBS $JNAL"; fi
 EXTRA="$P/lib/riscos_mixed.o"
 $T-gcc -O2 -fno-stack-protector -c $P/src/riscos_mixed.c -o $P/lib/riscos_mixed.o
 $T-gcc -O2 -fno-stack-protector -I$P/include -c $P/src/riscos_compat.c -o $P/lib/riscos_compat.o
