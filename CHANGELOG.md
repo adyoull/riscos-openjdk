@@ -18,6 +18,19 @@ The Wimp thread now notices that other threads kept it from polling for
 every poll. `Perf overhead`, busy loop with a quiet window: 250-320 to
 440-505 Mloops.
 
+### With MWC (`OpenJDK$MWC 1`, `UnixLib$MWCFaults 1`)
+
+| | MWC off | MWC on |
+|---|---|---|
+| `cpu` kernels (one thread) | fib27 2.4 ms, sort300k 75.5 ms | the same |
+| `par`, 16 x fib(30), 1 / 2 / 4 threads | 164 / 169 / 172 ms | 161 / 81 / 63 ms (2.6x) |
+| `overhead`, busy loop, quiet window | 532-560 Mloops | 468 Mloops (package 43 the same) |
+| window updates done in 6 s (150 asked) | 100 | 147 |
+| `start`, window up | 2.27 s | 2.49 s |
+
+Java threads on the workers don't depend on the Wimp thread polling, so the
+idle problem never affected MWC runs.
+
 ### Window updates copy and plot only what changed (0056)
 
 The copy from Java's image into the screen sprite compares as it copies,

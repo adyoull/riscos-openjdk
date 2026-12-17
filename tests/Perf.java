@@ -43,6 +43,20 @@ public class Perf {
         return n / 1e6;
     }
 
+    static long par(int jobs) throws Exception {
+        Thread[] t = new Thread[jobs];
+        final int[] o = new int[jobs];
+        long t0 = System.nanoTime();
+        for (int i = 0; i < jobs; i++) {
+            final int k = i;
+            t[i] = new Thread(() -> { int s = 0; for (int r = 0; r < 16 / jobs; r++) s += fib(30); o[k] = s; }, "par" + i);
+            t[i].start();
+        }
+        for (Thread x : t) x.join();
+        sinkv += o[0];
+        return (System.nanoTime() - t0) / 1000000;
+    }
+
     public static void main(String[] a) throws Exception {
         long jvmStart = java.lang.management.ManagementFactory.getRuntimeMXBean().getStartTime();
         String mode = a.length > 0 ? a[0] : "cpu";
@@ -85,6 +99,14 @@ public class Perf {
                 for (int i = 0; i < 20000; i++) if (p.matcher("mail user" + (i % 10) + " name@riscos.org now").find()) c++;
                 return c;
             });
+        } else if (mode.equals("par")) {
+            // 16 x fib(30) over 1, 2 and 4 threads: what extra cores give
+            for (int warm = 0; warm < 2; warm++) par(4);
+            for (int jobs : new int[] {1, 2, 4}) {
+                long best = Long.MAX_VALUE;
+                for (int r = 0; r < 3; r++) best = Math.min(best, par(jobs));
+                out("par16xfib30_" + jobs + "t", best, "ms");
+            }
         } else if (mode.equals("overhead")) {
             // how much CPU a window's small updates leave for other work: a
             // busy thread counts for 6 s, first alone, then while a 200x20
