@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<!-- Copyright (c) 2026 Andrew Youll. The OpenJDK and RiscJAR User Guide; licensed as OpenJDK (GPLv2 with the Classpath Exception). -->
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenJDK and RiscJAR User Guide</title>
+<style>
+:root { --ink:#1d1d1f; --paper:#fffdf7; --accent:#b4521e; --soft:#f1f0ea; --line:#d6d3c7;
+        --tip:#2f7d4f; --rem:#2a5d9f; --warn:#b3261e; --tech:#6b4fa0; --try:#9a6a00; }
+body { margin:0; background:var(--paper); color:var(--ink); font-family: "Homerton", "Helvetica Neue", Arial, sans-serif;
+       line-height:1.55; font-size:17px; }
+main { max-width:860px; margin:0 auto; padding:16px 18px 80px; }
+header.cover { background:#2e1b28; color:#fff; padding:40px 18px 34px; }
+header.cover div { max-width:860px; margin:0 auto; }
+header.cover h1 { font-size:2.4em; margin:0 0 6px; letter-spacing:-0.5px; }
+header.cover p { margin:4px 0; font-size:1.1em; color:#f1dfe6; }
+header.cover .badge { display:inline-block; background:#f2a33a; color:#2e1b28; font-weight:bold; padding:3px 10px;
+                      border-radius:3px; margin-top:12px; }
+h2.part { margin-top:56px; padding:12px 14px; background:#2e1b28; color:#fff; font-size:1.5em; border-radius:4px; }
+h2.part small { display:block; font-size:0.6em; font-weight:normal; color:#e9cdd8; }
+h3.chapter { margin-top:40px; font-size:1.35em; border-bottom:3px solid var(--accent); padding-bottom:4px; }
+h3.chapter span { color:var(--accent); }
+h4 { margin:26px 0 6px; font-size:1.08em; }
+figure { margin:18px 0; text-align:center; }
+figure img { max-width:100%; height:auto; border:1px solid var(--line); box-shadow:0 2px 6px rgba(0,0,0,0.12); }
+figcaption { font-size:0.88em; color:#555; margin-top:6px; }
+.box { border-left:6px solid; background:var(--soft); padding:10px 14px 10px 14px; margin:18px 0; border-radius:0 4px 4px 0; }
+.box b.label { display:block; font-size:0.85em; letter-spacing:1px; margin-bottom:2px; }
+.tip { border-color:var(--tip); } .tip b.label { color:var(--tip); }
+.rem { border-color:var(--rem); } .rem b.label { color:var(--rem); }
+.warn { border-color:var(--warn); } .warn b.label { color:var(--warn); }
+.tech { border-color:var(--tech); } .tech b.label { color:var(--tech); }
+.try { border-color:var(--try); background:#fbf4e2; } .try b.label { color:var(--try); }
+kbd { font-family:inherit; font-size:0.9em; background:#fff; border:1px solid #aaa; border-bottom-width:2px;
+      border-radius:3px; padding:0 5px; white-space:nowrap; }
+code { font-family: "Corpus", "Courier New", monospace; font-size:0.92em; background:#eceae2; padding:0 3px; }
+table { border-collapse:collapse; width:100%; margin:14px 0; font-size:0.95em; }
+th, td { border:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
+th { background:var(--soft); }
+ol.steps li { margin-bottom:6px; }
+nav.toc { background:var(--soft); border:1px solid var(--line); padding:6px 18px 12px; border-radius:4px; }
+nav.toc ul { padding-left:20px; margin:4px 0; }
+nav.toc li { margin:2px 0; }
+.small { font-size:0.88em; color:#555; }
+.pair { display:flex; gap:14px; flex-wrap:wrap; justify-content:center; align-items:flex-start; }
+.pair figure { margin:8px 0; }
+a { color:#9a3f12; }
+
+.author { border-left:4px solid var(--accent); padding:4px 0 4px 16px; margin:12px 0 20px; font-style:italic; }
+.author p { margin:6px 0; }
+.author .sign { font-style:normal; font-weight:600; text-align:right; }
+pre { background:#eceae2; padding:8px 10px; overflow-x:auto; border-radius:3px; }
+pre code { background:none; padding:0; }
+</style>
+</head>
+<body>
+<header class="cover">
+<div>
+<h1>OpenJDK and RiscJAR User Guide</h1>
+<p>Running Java programs on RISC OS, and making them into RISC OS applications</p>
+<p>Start here if you've never used Java before. If you have, the Technical Stuff boxes and Chapter 19 are for you.</p>
+<span class="badge">OpenJDK 25.0.5, RISC OS port 44 &middot; RiscJAR 0.10</span>
+</div>
+</header>
+<main>
+
+<nav class="toc">
+<h3>Contents</h3>
+<ul>
+<li><a href="#intro">Introduction</a></li>
+<li><a href="#part1">Part I: Getting Started</a>
+<ul><li><a href="#ch1">1. What OpenJDK and RiscJAR do</a></li><li><a href="#ch2">2. Installing and starting</a></li><li><a href="#ch3">3. OpenJDK on the icon bar</a></li></ul></li>
+<li><a href="#part2">Part II: Running Java Programs</a>
+<ul><li><a href="#ch4">4. Java at the command line</a></li><li><a href="#ch5">5. Programs with windows</a></li><li><a href="#ch6">6. Java and the rest of the desktop</a></li><li><a href="#ch7">7. Programs that use OpenGL</a></li></ul></li>
+<li><a href="#part3">Part III: Making Applications with RiscJAR</a>
+<ul><li><a href="#ch8">8. Your first application</a></li><li><a href="#ch9">9. Whole Java applications</a></li><li><a href="#ch10">10. Icons</a></li><li><a href="#ch11">11. The other choices in RiscJAR's window</a></li><li><a href="#ch12">12. Inside an application RiscJAR made</a></li></ul></li>
+<li><a href="#part4">Part IV: Going Further</a>
+<ul><li><a href="#ch13">13. Faster start-up</a></li><li><a href="#ch14">14. More cores on a Raspberry Pi 4</a></li><li><a href="#ch15">15. JNA: Java calling native libraries</a></li><li><a href="#ch16">16. Where things are kept</a></li></ul></li>
+<li><a href="#part5">Part V: The Part of Tens</a>
+<ul><li><a href="#ch17">17. Ten commands worth knowing</a></li><li><a href="#ch18">18. Ten problems and what to do about them</a></li><li><a href="#ch19">19. Ten things for experienced users</a></li></ul></li>
+<li><a href="#appA">Appendix: commands, options, files and variables</a></li>
+</ul>
+</nav>
+
+<!-- ======================================================================= -->
+<h2 class="part" id="intro">Introduction</h2>
+
+<p>Java is one of the world's most used programming languages, and there are thousands of programs written in it: image tools, circuit simulators, map viewers, games, programming tools, and the programs people write for themselves. Until now, almost none of them would run on RISC OS. <b>OpenJDK</b> changes that. It's the standard, free Java platform (the same one used on Linux, Windows and macOS), made to run on RISC OS 5.</p>
+<p>Java programs that open windows run as proper RISC OS programs: their windows are desktop windows, they have an icon on the icon bar, the Menu button works, and you can quit them from the Task Manager. They use the clipboard, drag and drop, the printer and the desktop's fonts.</p>
+<p><b>RiscJAR</b>, which comes with OpenJDK, turns a Java program into a RISC OS application. You drag the program onto it, and it makes an application you double-click like any other, with its own icon.</p>
+
+<h4>About this guide</h4>
+<p>The guide comes with OpenJDK: choose <b>User guide</b> from the menu on !OpenJDK's icon bar icon (or on RiscJAR's), and it opens in your web browser (NetSurf, for example). The file itself is <code>!OpenJDK.Guide.index/html</code>, if you'd rather open it yourself.</p>
+<p>You don't need to read it in order. If you want to run a Java program you've downloaded, the quickest route is <a href="#ch2">Chapter 2</a> and then <a href="#part3">Part III</a>. If you want to write Java yourself, read <a href="#ch4">Chapter 4</a>.</p>
+<p>The pictures are screenshots of OpenJDK running on a Raspberry Pi 4 with RISC OS 5.31.</p>
+
+<h4>This is an early version</h4>
+<p>This is the first public version of OpenJDK for RISC OS, so you may come across programs that don't work, or bugs. Please report them on the ROOL forum, with the details from <b>Java details</b> (<a href="#ch3">Chapter 3</a>) and any crash report (<a href="#ch16">Chapter 16</a>). The things known not to work yet are listed in <a href="#notyet">the Appendix</a>.</p>
+
+<h4>What we assume you know</h4>
+<p>Not much. You should know the three mouse buttons (<b>Select</b> on the left, <b>Menu</b> in the middle, <b>Adjust</b> on the right), how to drag a file from a Filer window, and how to open a TaskWindow (<kbd>Ctrl</kbd>+<kbd>F12</kbd>). You don't need to know anything about Java.</p>
+
+<h4>The boxes in this guide</h4>
+<div class="box tip"><b class="label">TIP</b>A quicker or easier way to do something.</div>
+<div class="box rem"><b class="label">REMEMBER</b>Worth keeping in mind as you work.</div>
+<div class="box warn"><b class="label">WARNING</b>Get this wrong and you could lose work, or time.</div>
+<div class="box tech"><b class="label">TECHNICAL STUFF</b>How it works underneath. You can skip these.</div>
+<div class="box try"><b class="label">TRY IT</b>A short exercise to do as you read.</div>
+
+<!-- ======================================================================= -->
+<h2 class="part" id="part1">Part I: Getting Started<small>Installing OpenJDK and finding your way round</small></h2>
+
+<h3 class="chapter" id="ch1"><span>1</span> What OpenJDK and RiscJAR do</h3>
+<p>A Java program isn't made for one kind of computer. It's written once, compiled into Java's own code (<b>bytecode</b>), and run by a <b>Java virtual machine</b>, which turns that code into the computer's own as it goes. OpenJDK is that virtual machine for RISC OS, plus Java's large library of ready-made parts (for files, networking, windows, pictures, text and much more) and the tools for writing Java yourself.</p>
+<p>Java programs usually come as a <b>JAR file</b> (Java ARchive: a Zip file of the program's code and pictures), or as a directory of several JARs. You can run them in three ways:</p>
+<ul>
+<li><b>From the command line</b>, in a TaskWindow, as you would on Linux (<a href="#ch4">Chapter 4</a>).</li>
+<li><b>From an Obey file</b>, for programs with windows (<a href="#ch5">Chapter 5</a>).</li>
+<li><b>As an application made by RiscJAR</b>: the easiest way, and the one you'll want for programs you use often (<a href="#part3">Part III</a>).</li>
+</ul>
+<p>What you get:</p>
+<table>
+<tr><th>Part</th><th>What it is</th></tr>
+<tr><td>!OpenJDK</td><td>Java 25 (OpenJDK 25.0.5): the virtual machine, Java's library (34 modules), the commands <code>java</code>, <code>javac</code>, <code>jar</code>, <code>jshell</code> and others, JOGL (OpenGL for Java) and JNA's native part.</td></tr>
+<tr><td>!RiscJAR</td><td>Makes RISC OS applications from Java programs.</td></tr>
+<tr><td>This guide</td><td>Inside !OpenJDK, in <code>Guide</code>.</td></tr>
+</table>
+<div class="box tech"><b class="label">TECHNICAL STUFF</b>This is HotSpot, OpenJDK's own virtual machine, built for 32-bit ARM with the C1 compiler (which compiles busy Java code into ARM code as the program runs) and the Serial garbage collector. It runs on RISC OS 5 on ARMv7 and later: Raspberry Pi 2 to 4 and similar machines. It's built with GCCSDK's cross compiler against UnixLib 5.0.3.14.</div>
+
+<h3 class="chapter" id="ch2"><span>2</span> Installing and starting</h3>
+<h4>What you need</h4>
+<ul>
+<li>RISC OS 5 on an ARMv7 or later machine (a Raspberry Pi 2, 3 or 4, for example). A Raspberry Pi 4 is recommended.</li>
+<li>From PackMan: <b>SharedUnixLibrary</b> 1.16 or later, <b>ARMEABISupport</b>, and <b>!SharedLibs</b> with <code>ld-riscos/so/2</code> (GCCSDK 8 or later) in <code>!Boot.Resources</code>.</li>
+<li>For programs that use OpenGL (<a href="#ch7">Chapter 7</a>): <b>!MesaLibs</b>, also from PackMan, in <code>!Boot.Resources</code>.</li>
+<li>About 120 MB of disc space, and a WimpSlot of at least 4000K free for each Java program.</li>
+</ul>
+<h4>Installing</h4>
+<ol class="steps">
+<li>Unzip the download. It holds two applications: <b>!OpenJDK</b> and <b>!RiscJAR</b>.</li>
+<li>Copy both to where you keep applications, for example <code>$.Apps</code>.</li>
+<li>Open the directory that holds them, so the Filer sees !OpenJDK. That sets OpenJDK up: it sets <code>OpenJDK$Dir</code> and the Java commands (<a href="#ch4">Chapter 4</a>).</li>
+<li>Double-click <b>!OpenJDK</b>. It checks that what it needs is there, puts its icon on the icon bar and, the first time, prepares its <b>class sharing archive</b> in a TaskWindow called "OpenJDK: preparing". That takes a few seconds and makes every Java program start faster (<a href="#ch13">Chapter 13</a>).</li>
+</ol>
+<div class="box rem"><b class="label">REMEMBER</b>Java needs the Filer to have seen !OpenJDK each time the computer starts. If you keep it in <code>$.Apps</code> or another directory your boot sequence looks in (Configure's Boot, Look at), that happens by itself. Otherwise, open its directory before you use Java.</div>
+<div class="box warn"><b class="label">WARNING</b>After updating OpenJDK, wait 30 minutes or restart the computer before testing anything. SOManager keeps Java's shared libraries in memory for 30 minutes after the last Java program ends, so a program run sooner still uses the old ones.</div>
+
+<h3 class="chapter" id="ch3"><span>3</span> OpenJDK on the icon bar</h3>
+<p>OpenJDK has no window of its own: Java programs have those. Its icon bar icon is for information and help.</p>
+<figure><img src="images/iconbar-menu.png" alt="OpenJDK's icon bar menu"><figcaption>OpenJDK's icon bar menu.</figcaption></figure>
+<table>
+<tr><th>Item</th><th>What it does</th></tr>
+<tr><td>Info</td><td>The version and licence.</td></tr>
+<tr><td>Java details...</td><td>What this Java has, and what it finds on your computer (see below). Clicking Select on the icon opens it too.</td></tr>
+<tr><td>Licences...</td><td>Opens the <code>legal</code> directory: the licences of OpenJDK and what it includes.</td></tr>
+<tr><td>Help</td><td>Opens <code>!Help</code>, a short summary.</td></tr>
+<tr><td>User guide</td><td>Opens this guide in your web browser.</td></tr>
+<tr><td>Quit</td><td>Removes the icon. Java programs carry on running.</td></tr>
+</table>
+<figure><img src="images/info-box.png" alt="The Info box"><figcaption>The Info box: OpenJDK 25.0.5, RISC OS port 44.</figcaption></figure>
+<h4 id="details">Java details</h4>
+<figure><img src="images/java-details.png" alt="The Java details window"><figcaption>Java details: the top part is about Java, the rest about your computer.</figcaption></figure>
+<p>This window is the first place to look when something doesn't work:</p>
+<ul>
+<li><b>Class sharing</b> should say <b>Ready</b>. If it doesn't, double-click !OpenJDK again (<a href="#ch13">Chapter 13</a>).</li>
+<li><b>OpenGL</b> says whether !MesaLibs has been found.</li>
+<li><b>Worker cores</b> says whether Java's threads use the Pi 4's other cores (<a href="#ch14">Chapter 14</a>).</li>
+<li><b>Desktop fonts</b> counts the fonts Java can use.</li>
+<li>The modules below it (SharedUnixLibrary, ARMEABISupport and so on) are what Java needs; each shows its version, or that it's missing.</li>
+</ul>
+<p><b>Show as text</b> saves everything in the window as a text file and opens it, ready to paste into a bug report. <b>Licences...</b> opens the licences.</p>
+
+<!-- ======================================================================= -->
+<h2 class="part" id="part2">Part II: Running Java Programs<small>From the command line, from Obey files, and with the rest of the desktop</small></h2>
+
+<h3 class="chapter" id="ch4"><span>4</span> Java at the command line</h3>
+<p>Java's commands work in a TaskWindow, as on any other computer. Press <kbd>Ctrl</kbd>+<kbd>F12</kbd> to open one, and type:</p>
+<pre><code>java -version</code></pre>
+<p>Java answers with its version. Now write a program. Save this text as <code>Hello/java</code> in a directory of your own (in Edit or StrongED, as a Text file):</p>
+<pre><code>public class Hello {
+    public static void main(String[] args) {
+        System.out.println("Hello from Java " + System.getProperty("java.version")
+            + " on " + System.getProperty("os.name"));
+    }
+}</code></pre>
+<p>Then, in the TaskWindow, go to that directory (with <code>Dir</code>), compile the program and run it:</p>
+<pre><code>dir &lt;the directory&gt;
+javac Hello.java
+java Hello</code></pre>
+<figure><img src="images/taskwindow-hello.png" alt="A TaskWindow: java -version, javac and java"><figcaption>Java's version, then Hello compiled and run.</figcaption></figure>
+<p><code>javac</code> makes <code>Hello/class</code>, and <code>java Hello</code> runs it.</p>
+<div class="box try"><b class="label">TRY IT</b>Type <code>jshell</code> in a TaskWindow. It's Java's interactive shell: type <code>1 + 2</code>, or <code>"RISC OS".toUpperCase()</code>, and press Return to see the answer. Type <code>/exit</code> to leave.</div>
+
+<h4>The commands</h4>
+<p>When the Filer sees !OpenJDK it sets up the usual Java commands, so that scripts and instructions written for other computers work:</p>
+<table>
+<tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>java</code></td><td>Runs a Java program.</td></tr>
+<tr><td><code>javac</code></td><td>Compiles Java source code into class files.</td></tr>
+<tr><td><code>jar</code></td><td>Makes and unpacks JAR files.</td></tr>
+<tr><td><code>jshell</code></td><td>Java's interactive shell.</td></tr>
+<tr><td><code>keytool</code>, <code>jarsigner</code></td><td>Keys, certificates and signed JARs.</td></tr>
+<tr><td><code>serialver</code>, <code>rmiregistry</code></td><td>For Java's serialisation and remote objects.</td></tr>
+</table>
+<p>Each sets the WimpSlot it needs. They aren't set if another Java (the old !Java) was seen first; then use <code>&lt;OpenJDK$Dir&gt;.bin.java</code> in place of <code>java</code>.</p>
+
+<h4>File names and class paths</h4>
+<p>Java is a Unix program at heart, so the names you give it are mostly Unix-style:</p>
+<table>
+<tr><th>RISC OS</th><th>What Java wants</th></tr>
+<tr><td><code>ADFS::HardDisc4.$.MyJava</code></td><td><code>/ADFS::HardDisc4/$/MyJava</code></td></tr>
+<tr><td><code>Hello/class</code></td><td><code>Hello.class</code></td></tr>
+<tr><td><code>app/jar</code></td><td><code>app.jar</code></td></tr>
+</table>
+<p>The <b>class path</b> (<code>-cp</code>) tells Java where to find a program's classes and JARs. Several are separated by a semicolon, <code>;</code> (not a colon, which RISC OS uses in disc names):</p>
+<pre><code>java -cp /ADFS::HardDisc4/$/MyJava;/ADFS::HardDisc4/$/Lib/extra.jar Main</code></pre>
+<p>For the class path and <code>-jar</code>, RISC OS names work too, and so do names with variables in, such as <code>&lt;MyApp$Dir&gt;.lib.app/jar</code>: Java converts them.</p>
+<pre><code>java -jar ADFS::HardDisc4.$.MyJava.app/jar</code></pre>
+<div class="box warn"><b class="label">WARNING</b>Java programs whose classes have <code>$</code> in their names (nested classes, such as <code>Main$1.class</code>) can't be run from loose class files, because <code>$</code> can't be in a RISC OS file name. Put such a program in a JAR (<code>jar --create --file app.jar --main-class Main *.class</code> on another computer, or run it from the JAR you were given).</div>
+
+<h4>Memory</h4>
+<p>Java keeps its objects in a <b>heap</b>, in a dynamic area of its own, not in the WimpSlot. Its size is set with <code>-Xmx</code>: <code>-Xmx128m</code> lets the heap grow to 128 MB. If a program stops with <code>OutOfMemoryError</code>, give it more.</p>
+<pre><code>java -Xmx384m -jar app.jar</code></pre>
+
+<h3 class="chapter" id="ch5"><span>5</span> Programs with windows</h3>
+<p>Java programs with windows (made with Java's AWT or Swing) run as Wimp tasks. Start them from an Obey file, or let RiscJAR make an application of them (<a href="#part3">Part III</a>), rather than from a TaskWindow:</p>
+<pre><code>WimpSlot -min 4000K -max 4000K
+&lt;OpenJDK$Dir&gt;.bin.java -Driscos.taskname=ImageJ -jar &lt;Obey$Dir&gt;.ij/jar</code></pre>
+<figure><img src="images/imagej-image-and-results.png" alt="ImageJ with an image and its Results table"><figcaption>ImageJ, the scientific image program, measuring an image.</figcaption></figure>
+<p>Java programs behave as RISC OS programs do:</p>
+<ul>
+<li>Each Java window is a desktop window, with the usual title bar, scroll bars and size icon. Java draws everything inside it.</li>
+<li>The program has an icon on the icon bar, with <b>Info</b> and <b>Quit</b> on its menu, and is named in the Task Manager (<code>-Driscos.taskname=Name</code> chooses the name).</li>
+<li>The <b>Menu</b> button opens the program's pop-up menus.</li>
+<li>A program's menu bar isn't drawn at the top of its window: press <b>Menu</b> over the window and it opens as a RISC OS menu.</li>
+<li>A window without a title takes the program's name. A document with unsaved changes has " *" after its title.</li>
+<li>Iconising a window gives it the program's icon.</li>
+</ul>
+<div class="pair">
+<figure><img src="images/imagej-wimp-menu.png" alt="ImageJ's menu bar as a Wimp menu"><figcaption>ImageJ's menu bar, opened with Menu as a RISC OS menu.</figcaption></figure>
+<figure><img src="images/logisim-gates.png" alt="Logisim-evolution with a circuit"><figcaption>Logisim-evolution, the circuit simulator.</figcaption></figure>
+</div>
+
+<h4>Quitting</h4>
+<p>Quit from the program's icon bar menu, from the Task Manager, or by shutting the desktop down: each window is closed as its close icon would close it, so the program can ask about unsaved work. Choosing Cancel there stops the quit (and the shut-down).</p>
+<figure><img src="images/logisim-quit-unsaved-asks.png" alt="Logisim asking about unsaved changes"><figcaption>Quitting Logisim from the Task Manager with a circuit not saved: it asks first.</figcaption></figure>
+
+<h4>When a program stops early</h4>
+<p>If a program stops with an error before it opens a window, the error is shown in an error box, so you know what happened. A program that keeps running without opening a window becomes a task in the background, so the desktop isn't held up, and you can quit it from the Task Manager.</p>
+<figure><img src="images/error-box-before-window.png" alt="An error box from a Java program"><figcaption>A program that stopped before opening its window.</figcaption></figure>
+
+<h4>Text and fonts</h4>
+<p>Java uses the desktop's own fonts (as converted for GTK, in <code>Choices:GTK.FontCache</code>). Java's names for them are: Dialog and SansSerif, which are Homerton; Serif, which is Trinity; and Monospaced, which is Corpus. Text you type, copy, or see in titles and menus is in the machine's alphabet (Latin1, with Acorn's curly quotes and dashes, or UTF8).</p>
+<p>Emoji show in Java's own text (labels, fields and editors), in black and white, from the Noto Emoji font that comes with OpenJDK. Window titles and RISC OS menus can't show them, so they're left out there.</p>
+<figure><img src="images/text-fonts-emoji.png" alt="Text in the desktop fonts, with emoji"><figcaption>The desktop's fonts in a Java window, with emoji.</figcaption></figure>
+<div class="box tip"><b class="label">TIP</b>The first time Java runs, it reads all the desktop's fonts (about 10 seconds on a Pi 4) and keeps what it learns in <code>Choices:OpenJDK.FontCache</code>. After that, starting takes a moment.</div>
+
+<h3 class="chapter" id="ch6"><span>6</span> Java and the rest of the desktop</h3>
+<h4>The clipboard</h4>
+<p>Copy and paste work between Java programs and RISC OS programs: text, and pictures too (as sprites, PNG or JPEG, whichever the other program takes).</p>
+<h4>Drag and drop</h4>
+<p>You can drag files from the Filer into Java programs that take them, and drag text, pictures and files out of Java programs to the Filer or to other programs. Dragging text to a Filer window saves it as a text file.</p>
+<figure><img src="images/drag-text-out-of-java.png" alt="Text dragged out of a Java program to the Filer"><figcaption>Text dragged out of a Java program into a Filer window, saved as TextFile.</figcaption></figure>
+<h4>Opening files and web pages</h4>
+<p>When a Java program asks to open a file, the Filer opens it, as if you'd double-clicked it. When it asks to open a web page or send an email, the page opens in your web browser (through AcornURI, which OpenJDK starts if it isn't running).</p>
+<h4>Printing</h4>
+<p>Java programs print to the printer chosen in !Printers, through the printer driver, as RISC OS programs do. Java draws each page at 150 dots per inch.</p>
+<figure><img src="images/java-print-test-page.png" alt="A page printed from Java"><figcaption>A test page printed from Java through the PDF printer driver.</figcaption></figure>
+<h4>Sound</h4>
+<p>Java plays sound through SharedSoundBuffer (or DigitalRenderer). It can't record yet.</p>
+
+<h3 class="chapter" id="ch7"><span>7</span> Programs that use OpenGL</h3>
+<p>Some Java programs draw with OpenGL, through a library called <b>JOGL</b>: 3D viewers, games, map programs such as NASA WorldWind. OpenJDK includes JOGL 2.5, made for RISC OS, and draws through riscos-mesa: on the graphics chip of a Raspberry Pi 4, in software elsewhere.</p>
+<p>These programs need <b>!MesaLibs</b> (from PackMan) and are run with <code>javagl</code>, a version of <code>java</code> with JOGL built in, with JOGL's two JARs on the class path and a bigger WimpSlot:</p>
+<pre><code>WimpSlot -min 8000K -max 8000K
+&lt;OpenJDK$Dir&gt;.bin.javagl -cp &lt;OpenJDK$Dir&gt;.lib.jogl.gluegen-rt/jar;&lt;OpenJDK$Dir&gt;.lib.jogl.jogl-all/jar;&lt;Obey$Dir&gt;.app/jar App</code></pre>
+<p>RiscJAR does all this for you if you tick <b>OpenGL</b> (<a href="#ch11">Chapter 11</a>), and ticks it itself when it sees that a program uses JOGL.</p>
+<figure><img src="images/riscjar-worldwind.png" alt="NASA WorldWind showing the Earth"><figcaption>NASA WorldWind, made into an application by RiscJAR, on a Raspberry Pi 4.</figcaption></figure>
+<div class="box rem"><b class="label">REMEMBER</b>OpenGL is version 2.1 (and OpenGL ES 3.1) on a Pi 4. Programs that need a later OpenGL won't run yet. Use !MesaLibs 20.3.5-30 or later: earlier versions leave WorldWind's globe black, and before 20.3.5-29 programs end with a harmless crash report.</div>
+<div class="pair">
+<figure><img src="images/jogl-glcanvas-in-scrollpane.png" alt="An OpenGL view inside a Swing window"><figcaption>A JOGL view inside an ordinary Java window.</figcaption></figure>
+</div>
+<div class="box tech"><b class="label">TECHNICAL STUFF</b>Both of JOGL's views for Java windows work: GLCanvas draws straight into the window, and GLJPanel draws off screen and is copied in. NEWT, JOGL's own windows, isn't included. javagl needs the bigger WimpSlot because each program keeps its own copy of Mesa's data there.</div>
+
+<!-- ======================================================================= -->
+<h2 class="part" id="part3">Part III: Making Applications with RiscJAR<small>A Java program as a double-clickable RISC OS application</small></h2>
+
+<h3 class="chapter" id="ch8"><span>8</span> Your first application</h3>
+<p>RiscJAR takes a Java program and makes a RISC OS application from it: a <code>!Name</code> directory with the program inside, an icon, a <code>!Run</code> file and a <code>!Help</code> file. You then use it like any other application.</p>
+<ol class="steps">
+<li>Open the directory that holds !OpenJDK, so the Filer has seen it. (RiscJAR uses Java to read the program you give it.)</li>
+<li>Double-click <b>!RiscJAR</b>. Its icon appears on the icon bar.</li>
+<li>Drag the program's JAR file onto RiscJAR's icon. (A file downloaded as <code>something.jar</code> is usually typed Zip or Data: that's fine.) RiscJAR's window opens.</li>
+<li>After a few seconds, RiscJAR has read the program: the bottom line says what it found, the <b>Main class</b> is filled in if the JAR names one, and <b>OpenGL</b> is ticked if the program uses it.</li>
+<li>Change the name if you like (it must start with <code>!</code>).</li>
+<li>Drag the application icon at the top of the window to a directory display. The new application appears there.</li>
+</ol>
+<figure><img src="images/riscjar-menu.png" alt="RiscJAR's icon bar menu"><figcaption>RiscJAR on the icon bar, and its menu: Info, Help, this User guide, Quit.</figcaption></figure>
+<p>Double-click the new application to run the program. The first time, it starts a little more slowly while Java makes its class sharing archive (<a href="#ch13">Chapter 13</a>).</p>
+<div class="box try"><b class="label">TRY IT</b>Find a Java program you'd like to use (a <code>.jar</code> from its website), drag it to RiscJAR, and save the application in <code>$.Apps</code>. Double-click it.</div>
+<div class="box tip"><b class="label">TIP</b>You can also type a full name, such as <code>ADFS::HardDisc4.$.Apps.!Draw2</code>, in the name field and click <b>Save</b>, or press Return.</div>
+
+<h3 class="chapter" id="ch9"><span>9</span> Whole Java applications</h3>
+<p>Bigger Java programs come as a directory: a main JAR plus a <code>lib</code> directory of JARs it needs, pictures and so on. Drag the whole directory onto RiscJAR's icon. RiscJAR looks through it, finds every JAR, works out which is the main one (the one whose manifest names a main class), and looks for the program's icon.</p>
+<figure><img src="images/riscjar-found.png" alt="RiscJAR's window after reading the WorldWind directory"><figcaption>RiscJAR has read a directory holding NASA WorldWind's JARs: it has ticked OpenGL, because WorldWind uses JOGL.</figcaption></figure>
+<p>The new application holds a copy of the whole directory, in <code>Files</code>, and all its JARs are on the class path.</p>
+<h4>The main class</h4>
+<p>Every Java program starts at its <b>main class</b>. A JAR usually names it in its manifest (as <code>Main-Class</code>), and RiscJAR fills it in. If the field stays empty, you need to type it: look in the program's documentation, or its start-up script (<code>run.sh</code> or <code>start.bat</code>: it's the name after the class path, something like <code>org.example.app.Main</code>).</p>
+<figure><img src="images/riscjar-filled.png" alt="RiscJAR's window filled in"><figcaption>The name changed to !Globe, Java memory set to 384 MB, WorldWind's main class typed in, and a picture dropped on the window for the icon.</figcaption></figure>
+<h4>Adding more JARs</h4>
+<p>If a program needs JARs that aren't in its directory (or you started from one JAR that needs others), drag them onto RiscJAR's <b>window</b>. They go into the application's <code>Lib</code> directory and onto its class path. The bottom line counts them.</p>
+<div class="box rem"><b class="label">REMEMBER</b>Dropping a JAR on RiscJAR's <b>icon</b> starts again with that program. Dropping it on the <b>window</b> adds it to the program you're making.</div>
+
+<h3 class="chapter" id="ch10"><span>10</span> Icons</h3>
+<p>Each application RiscJAR makes has three sprites: <code>!name</code> for the Filer, <code>sm!name</code> for small icons, and <code>ic_name</code>, shown when one of its windows is iconised. RiscJAR finds them in one of four ways:</p>
+<ul>
+<li><b>The program's own icon.</b> RiscJAR looks for a picture called something like <code>icon</code> or <code>logo</code>, in the directory or inside the JAR, nearest to 64 pixels square, and makes the sprites from it.</li>
+<li><b>A picture you drop on the window</b>: PNG, JPEG, GIF or BMP. It's made into the sprites, keeping its shape, with its transparent parts left out.</li>
+<li><b>A Sprite file you drop on the window</b>: its first sprite is used, and a sprite called <code>sm</code> followed by the first one's name, if there is one, for the small icon.</li>
+<li>Otherwise, <b>RiscJAR's own picture</b> of a Java application.</li>
+</ul>
+<p>The bottom line of the window says which: "icon: the program's", "your picture", "your sprites" or "RiscJAR's".</p>
+<figure><img src="images/riscjar-made-app.png" alt="Applications made by RiscJAR, and inside one"><figcaption>!Globe and !Perf with icons made from a picture, and inside !Globe.</figcaption></figure>
+<div class="box tech"><b class="label">TECHNICAL STUFF</b>The sprites are 34 by 34 and 18 by 18 pixels, 32 bits a pixel with a mask, at 90 dots per inch, so they need RISC OS 5. The picture is shrunk in halves, then by bicubic interpolation, for a smooth result.</div>
+
+<h3 class="chapter" id="ch11"><span>11</span> The other choices in RiscJAR's window</h3>
+<table>
+<tr><th>Choice</th><th>What it does</th></tr>
+<tr><td>Memory (MB)</td><td>The most memory the program's Java heap may use (<code>-Xmx</code>). 128 MB suits most programs; big ones (image and map programs) want 256 to 512.</td></tr>
+<tr><td>Main class</td><td>Where the program starts (<a href="#ch9">Chapter 9</a>).</td></tr>
+<tr><td>Java options</td><td>Anything else to give Java, for example <code>-Dsun.java2d.uiScale=2</code> to draw everything twice the size.</td></tr>
+<tr><td>Arguments</td><td>What to give the program itself, as if typed after its name on a command line.</td></tr>
+<tr><td>Command line program</td><td>Tick it for a program with no windows, one that prints and reads text. It then runs in a TaskWindow of its own, named after the application, which shows what it prints and takes what you type.</td></tr>
+<tr><td>OpenGL</td><td>Run with <code>javagl</code>, !OpenJDK's JOGL and MesaLibs (<a href="#ch7">Chapter 7</a>). RiscJAR ticks it when it sees the program using JOGL. !OpenJDK's JOGL is used in place of any JOGL the program brings, because that one wasn't made for RISC OS.</td></tr>
+</table>
+<figure><img src="images/riscjar-commandline.png" alt="A command line program's TaskWindow"><figcaption>A command line program made by RiscJAR, printing its results in its own TaskWindow.</figcaption></figure>
+
+<h3 class="chapter" id="ch12"><span>12</span> Inside an application RiscJAR made</h3>
+<p>Hold Shift and double-click an application to look inside it. You'll find:</p>
+<table>
+<tr><th>File</th><th>What it is</th></tr>
+<tr><td><code>!Run</code></td><td>Checks that the Filer has seen !OpenJDK (and MesaLibs, for OpenGL), then starts Java.</td></tr>
+<tr><td><code>Args</code></td><td>What Java is given, one item a line: memory, options, the class path, the main class and the program's arguments. Edit it to change any of them.</td></tr>
+<tr><td><code>Name/jar</code> or <code>Files</code></td><td>The program: its JAR, or a copy of its whole directory.</td></tr>
+<tr><td><code>Lib</code></td><td>Any JARs you added (<a href="#ch9">Chapter 9</a>).</td></tr>
+<tr><td><code>!Sprites</code>, <code>!Boot</code>, <code>!Help</code></td><td>The icons, what the Filer runs when it sees the application, and a short help file.</td></tr>
+</table>
+<p>What a program with windows prints goes to <code>&lt;Wimp$ScrapDir&gt;.OpenJDK.Name_out</code>, and its error messages to <code>Name_err</code> (<a href="#ch16">Chapter 16</a>).</p>
+<div class="box tech"><b class="label">TECHNICAL STUFF</b><code>Args</code> is a Java argument file: <code>!Run</code> runs <code>java @&lt;Name$Dir&gt;.Args</code>. That keeps a long class path out of the command line, which has a length limit. The <code>&lt;Name$Dir&gt;</code> and <code>&lt;OpenJDK$Dir&gt;</code> paths in it are converted by Java's launcher. A single JAR run with its own main class is run with <code>-jar</code>, so a class path in its manifest still works.</div>
+
+<!-- ======================================================================= -->
+<h2 class="part" id="part4">Part IV: Going Further<small>Speed, cores, native libraries and files</small></h2>
+
+<h3 class="chapter" id="ch13"><span>13</span> Faster start-up</h3>
+<p>Each time a Java program starts, Java loads and checks thousands of classes. <b>Class data sharing</b> keeps them in an archive, ready to use, so programs start sooner. There are two archives:</p>
+<ul>
+<li><b>OpenJDK's own</b>, of Java's library: made when you double-click !OpenJDK after installing or updating it (the "OpenJDK: preparing" TaskWindow), in <code>!OpenJDK.lib.server</code>. Java details says <b>Class sharing: Ready</b> when it's there.</li>
+<li><b>One for each program</b>: made when the program ends, and used from its next run on. Applications made by RiscJAR do this themselves, keeping theirs in <code>&lt;Choices$Write&gt;.OpenJDK.CDS</code>.</li>
+</ul>
+<p>On a Raspberry Pi 4, a small Swing program opened its window in about 2.5 to 2.9 seconds with OpenJDK's archive, against 3.8 seconds without one; a program's own archive saves more.</p>
+<p>For your own programs, add these options to have their own archive:</p>
+<pre><code>java -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=&lt;Choices$Write&gt;.OpenJDK.CDS.MyApp/jsa -jar ...</code></pre>
+
+<h3 class="chapter" id="ch14"><span>14</span> More cores on a Raspberry Pi 4</h3>
+<p>RISC OS runs everything on one of the Pi 4's four cores. With the <b>MWC</b> module loaded, Java can put its threads on the other three:</p>
+<pre><code>Set OpenJDK$MWC 1
+Set UnixLib$MWCFaults 1</code></pre>
+<p>Programs that do several things at once then run faster: work split over four threads ran 2.6 times as fast in our tests. A program with only one busy thread runs at the same speed. Programs with windows take a moment longer to open their first window this way. Java details shows whether it's on.</p>
+<div class="box warn"><b class="label">WARNING</b>These are system variables: everything Java you start afterwards uses the other cores, until you <code>Unset</code> them. <code>UnixLib$MWCFaults</code> also affects other UnixLib programs that use MWC.</div>
+
+<h3 class="chapter" id="ch15"><span>15</span> JNA: Java calling native libraries</h3>
+<p>Some Java programs use <b>JNA</b> to call functions in the computer's own libraries. JNA's native part is built into OpenJDK and works with JNA 5.0 and later, whichever version a program brings. On RISC OS, the C library's functions (from UnixLib) are found as <code>Native.load("c", ...)</code>.</p>
+
+<h3 class="chapter" id="ch16"><span>16</span> Where things are kept</h3>
+<table>
+<tr><th>Where</th><th>What</th></tr>
+<tr><td><code>&lt;Wimp$ScrapDir&gt;.OpenJDK</code></td><td>What programs made by RiscJAR print (<code>Name_out</code>, <code>Name_err</code>); Java's crash reports (<code>hs_err_pid<i>number</i>/log</code>); <code>Info</code>, saved from Java details. It's made when needed, and emptied with the rest of !Scrap.</td></tr>
+<tr><td><code>&lt;Choices$Write&gt;.OpenJDK.CDS</code></td><td>The class sharing archives of applications made by RiscJAR.</td></tr>
+<tr><td><code>Choices:OpenJDK.FontCache</code></td><td>What Java has learnt about your fonts.</td></tr>
+<tr><td><code>!OpenJDK.lib.server.classes/jsa</code></td><td>OpenJDK's own class sharing archive.</td></tr>
+</table>
+<div class="box tip"><b class="label">TIP</b>If a Java program crashes, look for the newest <code>hs_err_pid...</code> file in <code>&lt;Wimp$ScrapDir&gt;.OpenJDK</code> and include it with your report. To have it written somewhere else, give Java <code>-XX:ErrorFile=/ADFS::HardDisc4/$/hs.log</code>.</div>
+
+<!-- ======================================================================= -->
+<h2 class="part" id="part5">Part V: The Part of Tens<small>Quick answers</small></h2>
+
+<h3 class="chapter" id="ch17"><span>17</span> Ten commands worth knowing</h3>
+<ol>
+<li><code>java -version</code>: is Java there, and which?</li>
+<li><code>java -jar app.jar</code>: run a program from its JAR.</li>
+<li><code>java -cp a.jar;b.jar Main</code>: run a program whose JARs you name.</li>
+<li><code>java -Xmx256m ...</code>: give a program more memory.</li>
+<li><code>javac Hello.java</code>: compile your own program.</li>
+<li><code>jshell</code>: try Java a line at a time.</li>
+<li><code>jar --list --file app.jar</code>: see what's in a JAR.</li>
+<li><code>java --list-modules</code>: what Java's library holds.</li>
+<li><code>java -XshowSettings:properties -version</code>: everything Java knows about the computer.</li>
+<li><code>&lt;OpenJDK$Dir&gt;.bin.java</code>: Java, when another Java's <code>java</code> command is set.</li>
+</ol>
+
+<h3 class="chapter" id="ch18"><span>18</span> Ten problems and what to do about them</h3>
+<table>
+<tr><th>What you see</th><th>What to do</th></tr>
+<tr><td>"Name needs OpenJDK: open the directory that holds !OpenJDK"</td><td>The Filer hasn't seen !OpenJDK since the computer started. Open its directory, or put it where your boot sequence looks (<a href="#ch2">Chapter 2</a>).</td></tr>
+<tr><td>"Could not find or load main class"</td><td>The class path or main class is wrong. Check the main class's full name (with its package, such as <code>org.example.Main</code>), and that the class path is separated by <code>;</code>.</td></tr>
+<tr><td>"Insufficient memory for application"</td><td>Not enough free memory for the WimpSlot: 4000K for <code>java</code>, 8000K for <code>javagl</code>. Close something, or check the WimpSlot line.</td></tr>
+<tr><td><code>OutOfMemoryError</code></td><td>The program needs a bigger heap: raise Memory in RiscJAR, or <code>-Xmx</code> in <code>Args</code>.</td></tr>
+<tr><td>"Cannot open ...Name_out for I/O redirection"</td><td>The application is already running: a second copy can't write to the same output file. Use the one that's running.</td></tr>
+<tr><td>An OpenGL program's view stays black</td><td>Update !MesaLibs to 20.3.5-30 or later, and check that Java details says OpenGL is found.</td></tr>
+<tr><td>The first start takes a long time</td><td>Java reads your fonts the first time (about 10 seconds), and a new application makes its class sharing archive as it ends. Later starts are quicker.</td></tr>
+<tr><td>An update seems to have made no difference</td><td>SOManager keeps the old libraries for 30 minutes (<a href="#ch2">Chapter 2</a>). Wait, or restart.</td></tr>
+<tr><td>"There is an incompatible JNA native library"</td><td>The program brings JNA 4 or earlier. Only JNA 5.0 and later work.</td></tr>
+<tr><td>A program does nothing visible</td><td>Look in <code>&lt;Wimp$ScrapDir&gt;.OpenJDK.Name_err</code> for what it said, and in the Task Manager to see if it's running.</td></tr>
+</table>
+
+<h3 class="chapter" id="ch19"><span>19</span> Ten things for experienced users</h3>
+<ol>
+<li><code>-Driscos.taskname=Name</code> names a program's task; <code>-Driscos.sprite=name</code> (up to 7 letters) chooses its <code>ic_name</code> sprite for iconised windows.</li>
+<li><code>-Driscos.task=early</code> makes a background program a Wimp task as soon as it starts, so the desktop isn't held while it loads.</li>
+<li><code>-Driscos.print.dpi=300</code> prints at a higher resolution (150 is the default).</li>
+<li><code>-Driscos.clipboard.types=...</code> chooses the order in which Java asks for clipboard types (text, PNG, sprite, JPEG).</li>
+<li><code>*Set RISCOS_JAVA_DEBUG 1</code> makes the launcher say what it does: paths converted, libraries found, MWC.</li>
+<li>Java's argument files work: <code>java @file</code> reads options from a file, one or more a line.</li>
+<li>Java's library includes javac (<code>jdk.compiler</code>), so programs can compile Java at run time: IDEs and scripting tools work.</li>
+<li>Java's threads are UnixLib's pthreads; with MWC they run on the Pi 4's other cores (<a href="#ch14">Chapter 14</a>).</li>
+<li>Networking is IPv4 only: sockets and Java's HTTP client (<code>java.net.http</code>) work over it.</li>
+<li>The port's source, patches against OpenJDK's <code>jdk-25.0.5-ga</code> tag, and its build scripts are published with each release, under OpenJDK's licence.</li>
+</ol>
+
+<!-- ======================================================================= -->
+<h2 class="part" id="appA">Appendix: commands, options, files and variables</h2>
+<h4>RiscJAR's window</h4>
+<table>
+<tr><th>Drop on</th><th>What happens</th></tr>
+<tr><td>The icon</td><td>A JAR or a directory: start making an application from it.</td></tr>
+<tr><td>The window</td><td>A JAR: add it to the program. A directory: start again with it. A Sprite file, or a PNG, JPEG, GIF or BMP picture: use it for the icon.</td></tr>
+</table>
+<p>Keys in the window: Return saves (with a full name typed); Tab, Down and Up move between the fields.</p>
+<h4>System variables</h4>
+<table>
+<tr><th>Variable</th><th>Meaning</th></tr>
+<tr><td><code>OpenJDK$Dir</code></td><td>Where !OpenJDK is (set when the Filer sees it).</td></tr>
+<tr><td><code>OpenJDK$MWC</code></td><td>1: Java's threads go to the Pi 4's other cores (<a href="#ch14">Chapter 14</a>).</td></tr>
+<tr><td><code>RiscJAR$Dir</code></td><td>Where !RiscJAR is.</td></tr>
+<tr><td><code>Name$Dir</code></td><td>Where an application made by RiscJAR is.</td></tr>
+</table>
+<h4 id="notyet">Not yet</h4>
+<p>IPv6; MIDI input and recording sound; JavaFX; LWJGL; OpenGL later than 2.1; colour emoji; JNA before 5.0; Kerberos (GSS-API). JavaFX and LWJGL programs (newer Minecraft among them) won't run.</p>
+
+<p class="small">OpenJDK is licensed under the GNU General Public License version 2 with the Classpath Exception; the RISC OS port and RiscJAR likewise. The RISC OS port: Copyright &copy; 2026, Andrew Youll. Noto Emoji is licensed under the SIL Open Font License 1.1. Java and OpenJDK are trademarks or registered trademarks of Oracle and/or its affiliates. ImageJ, Logisim-evolution and NASA WorldWind are shown running; they are their authors' own work.</p>
+
+</main>
+</body>
+</html>

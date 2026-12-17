@@ -202,3 +202,15 @@ Screenshots are in `OpenJDK/screenshots/` on HIKVISION.
   `worldwind-globe-egl-present-0-fullscreen`), but slows other GL programs.
 - **Also seen:** WorldWind logs "The operating system this program is running on is
   not recognized." (`AbstractFileStore`, from `Configuration.isXxxOS()`).
+
+## RA-18 A second copy of a RiscJAR application fails to start (17 Dec)
+
+- **Status:** open (RiscJAR).
+- **Seen:** `!Globe` (made by RiscJAR 0.10) double-clicked while it was already running: a command window "Cannot open <Wimp$ScrapDir>.OpenJDK.Globe_out for I/O redirection / Press SPACE". The running copy holds its output file open.
+- **Ideas:** the made `!Run` checks for its task first (as RISC OS applications usually do, so a second double-click does nothing or brings the first to the front), or the output names carry a number. Written up in the User Guide's problems chapter meanwhile.
+
+## RA-19 "Filer may have gone wrong: Get_Rectangle not called correctly" as a javagl application started (17 Dec)
+
+- **Status:** open, seen once.
+- **Seen:** one TestAgent batch quit RiscJAR (Message_Quit), closed two Filer windows (`Filer_CloseDir`) and started `!Globe` (javagl) by Filer_Run, with no pause between. The Filer stopped with Wimp error "Get_Rectangle not called correctly". Continue recovered it, and `!Globe` had started and ran normally. The same steps one at a time, and earlier runs of `!WorldWind`, gave no error.
+- **To look at:** a Java program runs inside the Filer's Wimp_StartTask until its own Wimp_Initialise. If anything in the launcher, the toolkit or JOGL makes a Wimp redraw call (Wimp_UpdateWindow / Wimp_GetRectangle) before that, the Wimp counts it as the Filer's. Check the order at start-up (RISCOS_JAVA_DEBUG, and a trace of Wimp SWIs before the task exists). It may instead be a Filer race in the quick batch.

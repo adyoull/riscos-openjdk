@@ -155,19 +155,21 @@ p%!0 = x0% : p%!4 = y0% : p%!8 = x1% : p%!12 = y1% : p%!16 = f%
 ENDPROC
 
 DEF PROCmenu
-DIM menu% 28 + 24 * 2
+DIM menu% 28 + 24 * 4
 $menu% = "RiscJAR"
 menu%?12 = 7 : menu%?13 = 2 : menu%?14 = 7 : menu%?15 = 0
-menu%!16 = 160 : menu%!20 = 44 : menu%!24 = 0
+menu%!16 = 200 : menu%!20 = 44 : menu%!24 = 0
 menu%!28 = 0 : menu%!32 = -1 : menu%!36 = &07000021 : $(menu% + 40) = "Info"
-menu%!52 = &80 : menu%!56 = -1 : menu%!60 = &07000021 : $(menu% + 64) = "Quit"
+menu%!52 = 0 : menu%!56 = -1 : menu%!60 = &07000021 : $(menu% + 64) = "Help"
+menu%!76 = 2 : menu%!80 = -1 : menu%!84 = &07000021 : $(menu% + 88) = "User guide"
+menu%!100 = &80 : menu%!104 = -1 : menu%!108 = &07000021 : $(menu% + 112) = "Quit"
 ENDPROC
 
 DEF PROCclick
 LOCAL x%, y%, but%, win%, icon%
 x% = b%!0 : y% = b%!4 : but% = b%!8 : win% = b%!12 : icon% = b%!16
 IF win% = -2 THEN
-  IF but% = 2 THEN SYS "Wimp_CreateMenu", , menu%, x% - 64, 96 + 44 * 2 : ENDPROC
+  IF but% = 2 THEN SYS "Wimp_CreateMenu", , menu%, x% - 64, 96 + 44 * 4 : ENDPROC
   PROCopensave
   ENDPROC
 ENDIF
@@ -230,7 +232,9 @@ IF i% = 8 THEN l% = LEN($optb%)
 DEF PROCmenusel
 CASE b%!0 OF
   WHEN 0 : PROCreport("RiscJAR " + version$ + ": makes a RISC OS application from a Java program. The application needs !OpenJDK. (c) 2026 Andrew Youll.")
-  WHEN 1 : quit% = TRUE
+  WHEN 1 : OSCLI("Filer_Run <RiscJAR$Dir>.!Help")
+  WHEN 2 : PROCguide
+  WHEN 3 : quit% = TRUE
 ENDCASE
 ENDPROC
 
@@ -266,6 +270,16 @@ CASE act% OF
       PROCopensave
     ENDIF
 ENDCASE
+ENDPROC
+
+REM The User Guide (for OpenJDK and RiscJAR) comes with !OpenJDK
+DEF PROCguide
+LOCAL l%
+IF FNvar("OpenJDK$Dir") = "" THEN PROCreport("The User Guide comes with !OpenJDK: open the directory that holds !OpenJDK, then try again.") : ENDPROC
+IF FNtype("<OpenJDK$Dir>.Guide.index/html") < 0 THEN PROCreport("The User Guide isn't in this copy of !OpenJDK.") : ENDPROC
+SYS "XOS_ReadVarVal", "Alias$@RunType_FAF", 0, -1, 0, 0 TO , , l%
+IF l% = 0 THEN PROCreport("To read the User Guide, a web browser (NetSurf, for example) must have been seen by the Filer. Its file is !OpenJDK.Guide.index/html.") : ENDPROC
+OSCLI("Filer_Run <OpenJDK$Dir>.Guide.index/html")
 ENDPROC
 
 DEF FNstr(p%)

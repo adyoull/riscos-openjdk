@@ -31,6 +31,20 @@ every poll. `Perf overhead`, busy loop with a quiet window: 250-320 to
 Java threads on the workers don't depend on the Wimp thread polling, so the
 idle problem never affected MWC runs.
 
+### User Guide
+
+- `docs/guide/index.html` (+19 pictures): the OpenJDK and RiscJAR User
+  Guide, in the house style of the Lumen, Groove, EDT and ReelEdit guides
+  (Introduction, Parts I-V in 19 chapters, the Part of Tens, Appendix).
+  Pictures from the Pi 4 (RISC OS 5.31), taken on a cleared desktop.
+- Packaged as `!OpenJDK.Guide` (index/html &FAF, images.*/png &B60) and as
+  `OpenJDK-User-Guide.zip`; ro-package.sh does both.
+- "User guide" on !OpenJDK's and RiscJAR's icon bar menus (RiscJAR also
+  gets Help). It checks the guide is there and that a browser has been
+  seen. Checked in Iris on the Pi: the guide opens from the menu and its
+  pictures load. (Iris also showed "Loading of file type 1000 not
+  supported" once on opening; not looked into.)
+
 ### UnixLib 5.0.3.14
 
 `bin.java` and `bin.javagl` linked with the released UnixLib 5.0.3.14

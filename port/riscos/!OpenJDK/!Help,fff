@@ -28,7 +28,9 @@ Double-clicking !OpenJDK puts it on the icon bar. Its menu has Info (the
 version and licence), Java details... (what this Java has, and what it
 finds on this computer: RISC OS, memory, the screen, modules and fonts; Show
 as text gives it as a file, for a bug report), Licences... (the legal
-folder), Help and Quit. Select on the icon opens Java details too.
+folder), Help, User guide (the illustrated guide to OpenJDK and RiscJAR,
+in your web browser; its file is Guide.index/html) and Quit. Select on
+the icon opens Java details too.
 Java programs have their own icon bar icon, with Info and Quit.
 
 Commands

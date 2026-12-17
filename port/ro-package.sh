@@ -71,6 +71,14 @@ fi
 # renumber it), with the port's version: PORT_VERSION, else today's date
 PV=${PORT_VERSION:-"$(date '+%-d %b %Y')"}
 awk -v pv="$PV" '{ gsub("@PORT@", pv); printf "%d %s\n", NR * 10, $0 }' "$P"/riscos/OpenJDK-RunImage.bas > "$D/!RunImage,ffb"
+# The User Guide (docs/guide): !OpenJDK.Guide.index/html (&FAF) and
+# Guide.images.*/png (&B60); also a zip of its own
+if [ -f "$P"/../docs/guide/index.html ]; then
+  mkdir -p "$D/Guide/images"
+  cp "$P"/../docs/guide/index.html "$D/Guide/index.html,faf"
+  for f in "$P"/../docs/guide/images/*.png; do cp "$f" "$D/Guide/images/$(basename "$f"),b60"; done
+  ( cd "$P"/../docs && rm -f $J/dist/OpenJDK-User-Guide.zip && zip -qr $J/dist/OpenJDK-User-Guide.zip guide )
+fi
 # RiscJAR, the JAR-to-application utility, goes beside it
 if [ -d "$P"/riscos/'!RiscJAR' ]; then cp -r "$P"/riscos/'!RiscJAR' $J/dist/; fi
 ( cd $J/dist && rm -f OpenJDK-riscos.zip && zip -qr OpenJDK-riscos.zip '!OpenJDK' $( [ -d '!RiscJAR' ] && echo '!RiscJAR' ) )
