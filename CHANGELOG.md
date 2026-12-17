@@ -3,6 +3,34 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 17 Dec 2026 (evening) — performance
+
+Benchmarks are `tests/Perf.java` (`cpu`, `start`, `repaint`, `overhead`).
+Pi 4, MWC off, package 43 as the baseline.
+
+### Busy programs no longer run at half speed (0056)
+
+The toolkit's Wimp thread called Wimp_PollIdle with a delay whenever the
+window had been quiet, and Java's other threads only run while the task is
+paged in. A program computing in a quiet window got about half the CPU.
+The Wimp thread now notices that other threads kept it from polling for
+2 cs or more and polls without a delay; the desktop still gets a turn
+every poll. `Perf overhead`, busy loop with a quiet window: 250-320 to
+440-505 Mloops.
+
+### Window updates copy and plot only what changed (0056)
+
+The copy from Java's image into the screen sprite compares as it copies,
+and only the bounding box of the changed pixels is plotted. Nothing is
+plotted at all when nothing changed (the "settle" copies after a burst).
+
+### Class data sharing archive made once, not on every start
+
+`!Run` used to start a TaskWindow running `-Xshare:dump` on every start.
+`!RunImage` now does it only when `lib.server.classes/jsa` is missing or
+older than `lib.modules`. Start-up with the archive: 2.9 s to a window
+against 3.8 s without.
+
 ## 17 Dec 2026 — real applications, and behaving as RISC OS programs do
 
 Tested with ImageJ 1.54u, Logisim-evolution 3.9.0 and Jython 2.7.4 on the Pi 4.

@@ -12,6 +12,7 @@ REM one copy: if OpenJDK is on the icon bar already, leave it at that
 IF FNrunning("OpenJDK") THEN END
 SYS "Wimp_Initialise", 380, &4B534154, "OpenJDK", msgs% TO , task%
 infow% = 0 : detw% = 0 : quit% = FALSE : tp% = 0 : dn% = 0
+PROCcds
 PROCiconbar
 PROCmenu
 PROCinfobox
@@ -29,6 +30,26 @@ REPEAT
 UNTIL quit%
 SYS "Wimp_CloseDown", task%, &4B534154
 END
+
+REM Class data sharing (faster start-up): the archive of OpenJDK's own
+REM classes is made (in a TaskWindow, a few seconds) only when there isn't
+REM one, or it's older than lib.modules (after an update it no longer fits)
+DEF PROCcds
+LOCAL a$, m$
+a$ = "<OpenJDK$Dir>.lib.server.classes/jsa"
+m$ = "<OpenJDK$Dir>.lib.modules"
+IF FNnewer(m$, a$) THEN SYS "Wimp_StartTask", "TaskWindow ""<OpenJDK$Dir>.bin.java -Xshare:dump"" -wimpslot 4000K -name ""OpenJDK: preparing"" -quit"
+ENDPROC
+
+REM TRUE if a$ is newer than b$, or b$ isn't there
+DEF FNnewer(a$, b$)
+LOCAL ta%, la%, tb%, lb%, ea%, eb%
+SYS "XOS_File", 17, a$ TO ta%, , la%, ea%
+SYS "XOS_File", 17, b$ TO tb%, , lb%, eb%
+IF tb% <> 1 THEN =TRUE
+IF ta% <> 1 THEN =FALSE
+IF (la% AND &FF) <> (lb% AND &FF) THEN =(la% AND &FF) > (lb% AND &FF)
+=(ea% EOR &80000000) > (eb% EOR &80000000)
 
 DEF PROCerror
 LOCAL e%

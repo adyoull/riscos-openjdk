@@ -1,0 +1,111 @@
+From e685050ea0a5d1d397569093190cf6a4353bffff Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 21:25:41 +0000
+Subject: [PATCH] RISC OS AWT: plot only the changed part of a window; don't
+ idle while Java threads are busy
+
+---
+ .../unix/native/libriscoswimp/riscos_wimp.c   | 66 +++++++++++++++----
+ 1 file changed, 55 insertions(+), 11 deletions(-)
+
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index ecfa9db21..61229d3b8 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -383,6 +383,7 @@ static int activity_time;
+ /* counts, for riscos.glview's "stats": polls, polls that waited no time,
+    window flushes, GL frames (glLock) */
+ static volatile unsigned stats[4];
++static int last_return;       /* monotonic time the last Wimp_PollIdle returned */
+ 
+ #define MAX_GLVIEWS 16
+ /* clip: the part of the view not hidden by its ancestors (a ScrollPane's
+@@ -748,17 +749,48 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_update(JNIEnv *env, jclass cls,
+       UNLOCK();
+       return;
+     }
+-  for (int j = 0; j < h; j++)
+-    {
+-      const unsigned *s = (const unsigned *)src + (size_t)(y + j) * stride + x;
+-      unsigned *d = win->pixels + (size_t)(y + j) * win->w + x;
+-      for (int i = 0; i < w; i++)
+-        {
+-          unsigned p = s[i];
+-          d[i] = (p & 0xFF00) | ((p >> 16) & 0xFF) | ((p & 0xFF) << 16);
+-        }
+-    }
+-  (*env)->ReleasePrimitiveArrayCritical(env, pixels, src, JNI_ABORT);
++  /* Copied with red and blue swapped (Java's &RRGGBB to the sprite's
++     &BBGGRR), noting which part changed: only that part is plotted, and a
++     copy that changed nothing (the settling copies, mostly) plots nothing */
++  {
++    int cx0 = w, cy0 = h, cx1 = -1, cy1 = -1;
++    for (int j = 0; j < h; j++)
++      {
++        const unsigned *s = (const unsigned *)src + (size_t)(y + j) * stride + x;
++        unsigned *d = win->pixels + (size_t)(y + j) * win->w + x;
++        int first = -1, last = -1;
++        for (int i = 0; i < w; i++)
++          {
++            unsigned p = s[i];
++            unsigned q = (p & 0xFF00) | ((p >> 16) & 0xFF) | ((p & 0xFF) << 16);
++            if (d[i] != q)
++              {
++                d[i] = q;
++                if (first < 0)
++                  first = i;
++                last = i;
++              }
++          }
++        if (first >= 0)
++          {
++            if (first < cx0) cx0 = first;
++            if (last > cx1) cx1 = last;
++            if (j < cy0) cy0 = j;
++            cy1 = j;
++          }
++      }
++    (*env)->ReleasePrimitiveArrayCritical(env, pixels, src, JNI_ABORT);
++    if (cx1 < 0)
++      {
++
++        UNLOCK();
++        return;
++      }
++    x += cx0;
++    y += cy0;
++    w = cx1 - cx0 + 1;
++    h = cy1 - cy0 + 1;
++  }
+   block[0] = handle;
+   block[1] = x << xeig;
+   block[2] = -((y + h) << yeig);
+@@ -848,6 +880,13 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_poll(JNIEnv *env, jclass cls, j
+   r.r[0] = fwd != NULL ? (1 << 22) | (1 << 23) : 0;
+   r.r[1] = (int)block;
+   _kernel_swi(OS_ReadMonotonicTime, &t, &t);
++  /* Java's other threads only run while this one is out of Wimp_PollIdle
++     (the whole task is paged out there). If they kept us from coming back
++     for 2 cs or more since the last poll, they're busy: don't idle, so a
++     computing program isn't held to a fraction of the CPU (measured: a
++     busy thread got half as much done while its window was quiet) */
++  if (last_return != 0 && t.r[0] - last_return >= 2)
++    activity = 1;
+   if (activity)
+     {
+       activity = 0;
+@@ -869,6 +908,11 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_poll(JNIEnv *env, jclass cls, j
+   pthread_mutex_unlock(&plock);
+   vfp_reclaim(vfp);
+   reason = r.r[0];
++  {
++    _kernel_swi_regs m;
++    _kernel_swi(OS_ReadMonotonicTime, &m, &m);
++    last_return = m.r[0] != 0 ? m.r[0] : 1;
++  }
+   if (fwd != NULL)
+     *fwd = 0;                            /* the queued SWIs are served now */
+   if (reason == 13)                      /* Poll_Word_NonZero: as a null event */
+-- 
+2.43.0
+
