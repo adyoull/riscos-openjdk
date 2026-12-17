@@ -53,6 +53,21 @@ The issues they showed are in `docs/real-app-issues.md` (RA-1 to RA-12).
 - A GLCanvas inside a ScrollPane is clipped to the viewport, in redraws and
   in swaps (EGL_KHR_swap_buffers_with_damage).
 
+### On the icon bar (0050, !OpenJDK's !RunImage)
+
+- Double-clicking !OpenJDK puts it on the icon bar, as RISC OS programs are:
+  Info ⇒ (the Info box: name, purpose, author, licence, version), Java
+  details... (version, VM, modules, class sharing, OpenGL, worker cores,
+  fonts; RISC OS version, memory, screen, alphabet, SharedUnixLibrary,
+  ARMEABISupport, SOManager, VFPSupport, !SharedLibs; Show as text and
+  Licences... buttons), Licences..., Help, Quit. One copy. BBC BASIC
+  (`port/riscos/OpenJDK-RunImage.bas`, numbered and given the port's version
+  by ro-package.sh). The details window opens centred on the pointer when
+  chosen from the menu, centred on the screen from the icon (Style Guide).
+- A Java program's icon bar Info is now a RISC OS Info box ("About this
+  program", as a submenu): Name, Purpose, Author and Version from its jar's
+  manifest, and the Java it runs on.
+
 ### Start-up: class data sharing (0047)
 
 - HotSpot is built with CDS. Double-clicking !OpenJDK makes the archive of

@@ -67,6 +67,10 @@ if [ -d "$P"/riscos/fonts ]; then
   cp "$P"/riscos/fonts/NotoEmoji-Regular.ttf "$D/lib/fonts/NotoEmoji-Regular.ttf,ffd"
   cp "$P"/riscos/fonts/NotoEmoji-OFL.txt "$D/lib/fonts/NotoEmoji-OFL.txt,fff"
 fi
+# !OpenJDK's icon bar program (BBC BASIC as text, numbered so BASIC needn't
+# renumber it), with the port's version: PORT_VERSION, else today's date
+PV=${PORT_VERSION:-"$(date '+%-d %b %Y')"}
+awk -v pv="$PV" '{ gsub("@PORT@", pv); printf "%d %s\n", NR * 10, $0 }' "$P"/riscos/OpenJDK-RunImage.bas > "$D/!RunImage,ffb"
 # RiscJAR, the JAR-to-application utility, goes beside it
 if [ -d "$P"/riscos/'!RiscJAR' ]; then cp -r "$P"/riscos/'!RiscJAR' $J/dist/; fi
 ( cd $J/dist && rm -f OpenJDK-riscos.zip && zip -qr OpenJDK-riscos.zip '!OpenJDK' $( [ -d '!RiscJAR' ] && echo '!RiscJAR' ) )

@@ -22,6 +22,15 @@ after the Filer has seen !OpenJDK, with a WimpSlot of at least 4000K:
   *<OpenJDK$Dir>.bin.java -cp /ADFS::HardDisc4/$/MyJava Hello
   *<OpenJDK$Dir>.bin.java -jar /ADFS::HardDisc4/$/MyJava/app.jar
 
+On the icon bar
+---------------
+Double-clicking !OpenJDK puts it on the icon bar. Its menu has Info (the
+version and licence), Java details... (what this Java has, and what it
+finds on this computer: RISC OS, memory, the screen, modules and fonts; Show
+as text gives it as a file, for a bug report), Licences... (the legal
+folder), Help and Quit. Select on the icon opens Java details too.
+Java programs have their own icon bar icon, with Info and Quit.
+
 Commands
 --------
 When the Filer sees !OpenJDK it also sets up the usual Java commands, so

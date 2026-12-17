@@ -1,0 +1,309 @@
+From 4aa019d3ecf4ba13cfbbb4d3bf943808221f2297 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 16:52:33 +0000
+Subject: [PATCH] RISC OS AWT: the icon bar menu's Info opens a RISC OS Info
+ box (About this program: Name, Purpose, Author, Version, Java), as a submenu
+ window; menu items can show a window as their submenu
+
+---
+ .../unix/classes/sun/awt/riscos/RIconBar.java |  61 +++++++--
+ .../unix/classes/sun/awt/riscos/RMenus.java   |   7 +-
+ .../unix/classes/sun/awt/riscos/RWimp.java    |   4 +-
+ .../native/libriscoswimp/riscos_iconbar.c     | 118 +++++++++++++++++-
+ 4 files changed, 171 insertions(+), 19 deletions(-)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java b/src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java
+index 5539885ab..31a4830f8 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RIconBar.java
+@@ -170,23 +170,62 @@ private static void frontAll() {
+     }
+ 
+     private static void ownMenu(int x) {
+-        List<Runnable> acts = List.of(
+-            () -> EventQueue.invokeLater(RIconBar::info),
+-            RIconBar::quit);
+-        show(RToolkit.taskName(), new String[] { "Info", "Quit" }, new int[] { 2, 0 }, acts, x);
++        RMenus.Node n = new RMenus.Node(RToolkit.taskName());
++        RMenus.Entry info = n.add("Info", 0, null);
++        info.window = infoWindow();
++        n.line();
++        n.add("Quit", 0, RIconBar::quit);
++        RMenus.show(n, x - 64, RMenus.iconBarY(n));
+     }
+ 
+-    private static void info() {
++    private static int infoWindow;
++
++    /**
++     * The Info box, as RISC OS programs have: Name, Purpose (the jar or main
++     * class), Author and Version (from the jar's manifest, where it says),
++     * and the Java it runs on.
++     */
++    private static int infoWindow() {
++        if (infoWindow != 0) {
++            return infoWindow;
++        }
+         String name = RToolkit.taskName();
+         String cmd = System.getProperty("sun.java.command", "");
+         int sp = cmd.indexOf(' ');
+         String main = sp > 0 ? cmd.substring(0, sp) : cmd;
+-        String text = name + "\n\nA Java application"
+-            + (main.isEmpty() ? "" : "\n" + main)
+-            + "\n\nOpenJDK " + System.getProperty("java.runtime.version", "")
+-            + "\nfor RISC OS";
+-        javax.swing.JOptionPane.showMessageDialog(null, text, "About " + name,
+-            javax.swing.JOptionPane.INFORMATION_MESSAGE);
++        String purpose = "A Java application", author = "", version = "";
++        if (main.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
++            try (java.util.jar.JarFile jf = new java.util.jar.JarFile(main)) {
++                java.util.jar.Manifest m = jf.getManifest();
++                if (m != null) {
++                    java.util.jar.Attributes a = m.getMainAttributes();
++                    String t = a.getValue("Implementation-Title");
++                    if (t != null && !t.isBlank()) {
++                        purpose = t;
++                    }
++                    author = first(a.getValue("Implementation-Vendor"), a.getValue("Specification-Vendor"));
++                    version = first(a.getValue("Implementation-Version"), a.getValue("Specification-Version"), "");
++                }
++            } catch (Exception e) {
++                // no manifest to read: the defaults
++            }
++        } else if (!main.isEmpty()) {
++            purpose = "A Java application (" + main + ")";
++        }
++        String[] labels = { "Name:", "Purpose:", "Author:", "Version:", "Java:" };
++        String[] values = { name, purpose, author.isEmpty() ? "-" : author, version.isEmpty() ? "-" : version,
++            "OpenJDK " + System.getProperty("java.version", "") + " for RISC OS" };
++        infoWindow = RWimp.progInfo(labels, values);
++        return infoWindow;
++    }
++
++    private static String first(String... s) {
++        for (String v : s) {
++            if (v != null && !v.isBlank()) {
++                return v.length() > 60 ? v.substring(0, 60) : v;
++            }
++        }
++        return "";
+     }
+ 
+     /** Quit from the icon bar: each window is closed as by its close icon
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RMenus.java b/src/java.desktop/unix/classes/sun/awt/riscos/RMenus.java
+index 46631eeec..5bf26d00b 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RMenus.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RMenus.java
+@@ -66,6 +66,7 @@ static final class Entry {
+         int flags;              // 1 ticked, 2 a line after, 4 greyed
+         final Runnable action;
+         Node sub;
++        int window;             // a window shown as the submenu (an Info box), or 0
+ 
+         Entry(String label, int flags, Runnable action, Node sub) {
+             this.label = label;
+@@ -86,13 +87,15 @@ static void show(Node root, int x, int y) {
+         }
+         List<Node> menus = new ArrayList<>();
+         List<String> items = new ArrayList<>();
+-        List<Integer> flags = new ArrayList<>(), menuOf = new ArrayList<>(), sub = new ArrayList<>();
++        List<Integer> flags = new ArrayList<>(), menuOf = new ArrayList<>(), sub = new ArrayList<>(),
++            win = new ArrayList<>();
+         menus.add(root);
+         for (int m = 0; m < menus.size(); m++) {
+             for (Entry e : menus.get(m).entries) {
+                 items.add(e.label == null ? "" : e.label);
+                 flags.add(e.flags);
+                 menuOf.add(m);
++                win.add(e.window);
+                 if (e.sub != null && !e.sub.entries.isEmpty() && menus.size() < 1024) {
+                     sub.add(menus.size());
+                     menus.add(e.sub);
+@@ -109,7 +112,7 @@ static void show(Node root, int x, int y) {
+             titles[i] = menus.get(i).title;
+         }
+         open = root;
+-        RWimp.menuTree(titles, items.toArray(new String[0]), ints(flags), ints(menuOf), ints(sub), x, y);
++        RWimp.menuTree(titles, items.toArray(new String[0]), ints(flags), ints(menuOf), ints(sub), ints(win), x, y);
+     }
+ 
+     private static int[] ints(List<Integer> l) {
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+index e1eb3d273..41a4925f4 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+@@ -103,7 +103,9 @@ static boolean desktopAvailable() {
+     static native void iconBarSetImage(int icon, int[] argb, int w, int h);
+     static native void iconBarDelete(int icon);
+     /** A Wimp menu tree (RMenus): item i in menu menuOf[i], opening menu sub[i] or -1; flags 1 ticked, 2 a line after, 4 greyed. x, y: its top left, OS units. */
+-    static native void menuTree(String[] titles, String[] items, int[] flags, int[] menuOf, int[] sub, int x, int y);
++    static native void menuTree(String[] titles, String[] items, int[] flags, int[] menuOf, int[] sub, int[] win, int x, int y);
++    /** An Info box ("About this program"): label and value rows; its window handle */
++    static native int progInfo(String[] labels, String[] values);
+     /** Drags sprite (Wimp pool) from the box (screen, OS units); the end is User_Drag_Box (riscos_iconbar.c). */
+     static native void dragStart(String sprite, int x0, int y0, int x1, int y1);
+     static native void dragStop();
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c b/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
+index abcdda140..3272f70fe 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c
+@@ -288,15 +288,16 @@ static char *dup_utf(JNIEnv *env, jstring js)
+ 
+ /* menuTree(titles[m], items[i], flags[i], menuOf[i], sub[i], x, y): menu 0
+    opens at x, y; item i is in menu menuOf[i] (in order) and opens menu
+-   sub[i] (or -1). Flags: 1 ticked, 2 a line after, 4 greyed. */
++   sub[i] (or -1), or else shows window win[i] as its submenu (an Info box;
++   0 for none). Flags: 1 ticked, 2 a line after, 4 greyed. */
+ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_menuTree(JNIEnv *env, jclass cls, jobjectArray jtitles,
+                                                          jobjectArray jitems, jintArray jflags, jintArray jmenuof,
+-                                                         jintArray jsub, jint x, jint y)
++                                                         jintArray jsub, jintArray jwin, jint x, jint y)
+ {
+   int nm = (*env)->GetArrayLength(env, jtitles), ni = (*env)->GetArrayLength(env, jitems);
+   int *count, *start, *width, *off, i, m, words = 0;
+   size_t textsize = 0, at = 0;
+-  jint *fl, *mo, *sb;
++  jint *fl, *mo, *sb, *wn;
+   char **texts;
+   _kernel_swi_regs r;
+ 
+@@ -305,12 +306,13 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_menuTree(JNIEnv *env, jclass cl
+   fl = (*env)->GetIntArrayElements(env, jflags, NULL);
+   mo = (*env)->GetIntArrayElements(env, jmenuof, NULL);
+   sb = (*env)->GetIntArrayElements(env, jsub, NULL);
++  wn = (*env)->GetIntArrayElements(env, jwin, NULL);
+   count = calloc(nm, sizeof(int));
+   start = calloc(nm, sizeof(int));
+   width = calloc(nm, sizeof(int));
+   off = calloc(nm, sizeof(int));
+   texts = calloc(ni, sizeof(char *));
+-  if (fl == NULL || mo == NULL || sb == NULL || !count || !start || !width || !off || !texts)
++  if (fl == NULL || mo == NULL || sb == NULL || wn == NULL || !count || !start || !width || !off || !texts)
+     goto done;
+   for (i = 0; i < ni; i++)
+     {
+@@ -356,7 +358,8 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_menuTree(JNIEnv *env, jclass cl
+       size_t len = strlen(texts[i]);
+       memcpy(menu_text + at, texts[i], len + 1);
+       it[0] = ((fl[i] & 1) ? 1 : 0) | ((fl[i] & 2) ? 2 : 0) | (k == count[mm] - 1 ? 0x80 : 0);
+-      it[1] = (sb[i] >= 0 && sb[i] < nm && sb[i] != mm) ? (int)(menu_block + off[sb[i]]) : -1;
++      it[1] = (sb[i] >= 0 && sb[i] < nm && sb[i] != mm) ? (int)(menu_block + off[sb[i]])
++              : wn[i] != 0 ? wn[i] : -1;
+       it[2] = 0x1 | 0x20 | 0x100 | (7 << 24) | ((fl[i] & 4) ? (1 << 22) : 0);
+       it[3] = (int)(menu_text + at);
+       it[4] = -1;
+@@ -382,6 +385,111 @@ JNIEXPORT void JNICALL Java_sun_awt_riscos_RWimp_menuTree(JNIEnv *env, jclass cl
+     (*env)->ReleaseIntArrayElements(env, jmenuof, mo, JNI_ABORT);
+   if (sb != NULL)
+     (*env)->ReleaseIntArrayElements(env, jsub, sb, JNI_ABORT);
++  if (wn != NULL)
++    (*env)->ReleaseIntArrayElements(env, jwin, wn, JNI_ABORT);
++}
++
++/* The Info box ("About this program") of the icon bar menu, laid out as
++   RISC OS programs' are (riscos-gtk's, the Toolbox's ProgInfo): a label
++   column ("Name:", right-aligned) and a column of grey slabbed fields,
++   one row of 52 OS units each, as wide as the longest value.
++   progInfo(labels, values): the window's handle (the previous one is
++   deleted), for a menu item's submenu. */
++#define Wimp_CreateWindow 0x400C1
++#define Wimp_DeleteWindow 0x400C3
++#define Wimp_TextOp       0x400F9
++
++static int info_window;
++static char *info_text;
++static char info_title[] = "About this program";
++
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_progInfo(JNIEnv *env, jclass cls,
++                                                         jobjectArray jlabels, jobjectArray jvalues)
++{
++  int n = (*env)->GetArrayLength(env, jlabels), i, widest = 0, w, h, lw = 152;
++  int *blk;
++  char **vals;
++  size_t total = 0, at = 0;
++  _kernel_swi_regs r;
++
++  if (n <= 0 || n > 16 || (*env)->GetArrayLength(env, jvalues) != n)
++    return 0;
++  if (info_window != 0)
++    {
++      int d[1] = { info_window };
++      r.r[1] = (int)d;
++      _kernel_swi(Wimp_DeleteWindow, &r, &r);
++      info_window = 0;
++    }
++  vals = calloc(n, sizeof(char *));
++  blk = calloc(1, 88 + 32 * 2 * n);
++  if (vals == NULL || blk == NULL)
++    {
++      free(vals);
++      free(blk);
++      return 0;
++    }
++  for (i = 0; i < n; i++)
++    {
++      vals[i] = dup_utf(env, (*env)->GetObjectArrayElement(env, jvalues, i));
++      total += strlen(vals[i]) + 1;
++      r.r[0] = 1;                       /* the string's width in the desktop font */
++      r.r[1] = (int)vals[i];
++      r.r[2] = 0;
++      w = _kernel_swi(Wimp_TextOp, &r, &r) == NULL ? r.r[0] : 16 * (int)strlen(vals[i]);
++      if (w > widest)
++        widest = w;
++    }
++  w = lw + widest + 32 + 12;
++  if (w < 400)
++    w = 400;
++  h = 52 * n + 16;
++  free(info_text);
++  info_text = calloc(1, total + 1);
++  blk[0] = 0;  blk[1] = 0;  blk[2] = w;  blk[3] = h;
++  blk[4] = 0;  blk[5] = 0;  blk[6] = -1;
++  blk[7] = (int)0x84000012;             /* moveable, auto-redraw, title bar */
++  ((unsigned char *)blk)[32] = 7;  ((unsigned char *)blk)[33] = 2;
++  ((unsigned char *)blk)[34] = 7;  ((unsigned char *)blk)[35] = 1;
++  ((unsigned char *)blk)[36] = 3;  ((unsigned char *)blk)[37] = 1;
++  ((unsigned char *)blk)[38] = 12; ((unsigned char *)blk)[39] = 0;
++  blk[10] = 0;  blk[11] = -h;  blk[12] = w;  blk[13] = 0;
++  blk[14] = 0x119;                      /* title: text, centred, indirected */
++  blk[15] = 0;                          /* work area: never clicked */
++  blk[16] = 1;
++  blk[17] = 0;
++  blk[18] = (int)info_title;
++  blk[19] = -1;
++  blk[20] = sizeof info_title;
++  blk[21] = 2 * n;
++  for (i = 0; i < n; i++)
++    {
++      int *ic = blk + 22 + 16 * i;
++      int y1 = -8 - 52 * i, y0 = y1 - 44;
++      const char *l = riscos_get_latin1(env, (jstring)(*env)->GetObjectArrayElement(env, jlabels, i));
++      size_t len = strlen(vals[i]);
++      /* the label: right-aligned text, not indirected (12 characters) */
++      ic[0] = 8;  ic[1] = y0;  ic[2] = lw;  ic[3] = y1;
++      ic[4] = 0x17000211;
++      strncpy((char *)(ic + 5), l != NULL ? l : "", 12);
++      if (l != NULL)
++        riscos_release_latin1(l);
++      /* the value: a grey slab (validation R2), centred */
++      ic[8] = lw + 8;  ic[9] = y0;  ic[10] = w - 12;  ic[11] = y1;
++      ic[12] = 0x1700013D;
++      memcpy(info_text + at, vals[i], len + 1);
++      ic[13] = (int)(info_text + at);
++      ic[14] = (int)"R2";
++      ic[15] = len + 1;
++      at += len + 1;
++      free(vals[i]);
++    }
++  free(vals);
++  r.r[1] = (int)blk;
++  if (_kernel_swi(Wimp_CreateWindow, &r, &r) == NULL)
++    info_window = r.r[0];
++  free(blk);
++  return info_window;
+ }
+ 
+ /* Dragging a file's icon out of a save box (RSaveDrag):
+-- 
+2.43.0
+

@@ -2,8 +2,10 @@
 | Copyright (c) 2026, Andrew Youll. Licensed as OpenJDK: GPLv2 with the
 | Classpath Exception (see the files in legal).
 |
-| OpenJDK is used from the command line: this sets it up (as !Boot does
-| when the Filer first sees it) and checks that what it needs is there.
+| Double-clicking !OpenJDK sets it up (as !Boot does when the Filer first
+| sees it), checks that what it needs is there and puts it on the icon bar:
+| its Info box, Java details (what this Java has and finds on the computer),
+| Licences and Help. Java itself is used from the command line or Obey files.
 | Then, in a TaskWindow with a WimpSlot of at least 4000K:
 |   <OpenJDK$Dir>.bin.java -version
 |   <OpenJDK$Dir>.bin.java -cp /ADFS::HardDisc4/$/MyJava Hello
@@ -24,3 +26,6 @@ Unset OpenJDK$SO2
 | made again each time !OpenJDK is run (after an update, the old one no
 | longer fits), in a TaskWindow of its own (a few seconds)
 TaskWindow "<OpenJDK$Dir>.bin.java -Xshare:dump" -wimpslot 4000K -name "OpenJDK: preparing" -quit
+| The icon bar icon (BBC BASIC; one copy)
+WimpSlot -min 192K -max 192K
+Run <OpenJDK$Dir>.!RunImage
