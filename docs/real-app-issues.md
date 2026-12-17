@@ -176,8 +176,9 @@ Screenshots are in `OpenJDK/screenshots/` on HIKVISION.
 
 ## RA-16 Every JOGL program crashes at exit (pc=0 in a native thread) (17 Dec)
 
-- **Status:** fixed in riscos-mesa 20.3.5-30test2 (libEGL; checked on the Pi
-  17 Dec: JoglCube exits cleanly). Waiting for that release in !MesaLibs.
+- **Status:** fixed: UnixLib 5.0.3.14-rc16 (key destructors as POSIX has
+  them), linked in from 17 Dec, and riscos-mesa 20.3.5-30test2 (libEGL makes
+  no GL call at thread exit). Each fixes it on its own; both checked on the Pi.
 - **Seen:** `SIGSEGV at pc=0x00000000`, "Current thread is native thread", after
   JoglCube prints "disposed"; also when WorldWind quits.
 - **Cause:** libEGL's per-thread `pthread_key` destructor (0x158b8 in

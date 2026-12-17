@@ -55,8 +55,9 @@ The issues they showed are in `docs/real-app-issues.md` (RA-1 to RA-12).
 - JOGL no longer waits on the event thread while loading `JAWTUtil`: NASA
   WorldWind Java hung opening its window (RA-15). It now opens and downloads
   its maps; its globe still shows black (RA-17, being worked on).
-- Known: every JOGL program crashes as it exits (pc=0 in libEGL's thread
-  clean-up; RA-16, handed to MESA).
+- JOGL programs no longer crash as they exit (pc=0 in libEGL's thread
+  clean-up, RA-16): fixed by UnixLib 5.0.3.14-rc16, which `bin.java` and
+  `bin.javagl` are now linked with, and in riscos-mesa 20.3.5-30test2.
 
 ### On the icon bar (0050, !OpenJDK's !RunImage)
 
