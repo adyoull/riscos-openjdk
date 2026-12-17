@@ -1,11 +1,35 @@
 # OpenJDK 25 for RISC OS
 
 A port of OpenJDK (jdk25u, tag `jdk-25.0.5-ga`) to RISC OS on ARM: HotSpot
-ARM32 with the C1 JIT and Serial GC, 25 modules (below), headless, linked as one
-static ELF against UnixLib. On a Raspberry Pi 4 with Multicore's MWC module,
-Java threads can run on the worker cores.
+ARM32 with the C1 JIT and Serial GC, against UnixLib. It is packaged as the
+desktop application **`!OpenJDK`** (mixed-linked: a small `bin.java` plus
+shared libraries), with an **AWT/Swing toolkit on the Wimp**, OpenGL through
+JOGL and riscos-mesa, and `!RiscJAR` to make double-clickable applications
+from jar files. On a Raspberry Pi 4 with Multicore's MWC module, Java
+threads can run on the worker cores. What changed, newest first, is in
+`CHANGELOG.md`; problems found running real applications are in
+`docs/real-app-issues.md`.
 
-Status (11 Dec 2026, UnixLib 5.0.3.14-rc1, MWC 0.46c, Pi 4):
+**Desktop (since 12 Dec; port build 42, 17 Dec).** Swing and AWT programs open
+ordinary Wimp windows (toolkit `sun.awt.riscos`, natives in
+`libriscoswimp`), with a RISC OS look and feel. They behave as RISC OS
+programs do: Swing menu bars become Wimp menus on Menu; the clipboard and
+drag and drop work with other applications; titles end in " *" when a
+document is modified; PreQuit (desktop shutdown) asks about unsaved work;
+text is in the machine's alphabet; text is anti-aliased in the desktop's
+fonts (Homerton, Trinity, Corpus) with DejaVu and a bundled Noto Emoji as
+fallbacks. A program that has no window of its own gets an icon bar entry
+with an Info box and Quit, as SDL programs do. Class data sharing (CDS)
+cuts start-up by about a third. Tested with ImageJ, Logisim-evolution,
+Jython and NASA WorldWind Java (which opens and loads its maps; its globe
+does not show yet).
+
+**OpenGL.** `bin.javagl` is java linked with JOGL 2.5 (`lib.jogl`), drawing
+through riscos-mesa's EGL (`!MesaLibs`) on the Pi 4's V3D. A GLCanvas in a
+window or a ScrollPane works (JoglCube about 39 fps).
+
+Status of the core platform (11 Dec 2026, UnixLib 5.0.3.14-rc1, MWC 0.46c,
+Pi 4), headless:
 
 | | core 0 | worker cores (`OpenJDK$MWC 1`) |
 |---|---|---|
@@ -40,10 +64,11 @@ jdk.httpserver, jdk.jartool, java.security.sasl, jdk.naming.dns, java.prefs,
 java.management, jdk.management, java.rmi, java.management.rmi (61 MB
 `lib/modules`). The natives of java.prefs, java.management, jdk.management
 and java.rmi are linked into `bin.java` (`make <module>-static-libs` before
-`static-launcher-only`). Not in yet: java.desktop (AWT), jdk.net (Linux
-socket options), and the attach/diagnostic services, JVMTI and JFR.
-java.desktop is headless for now: Java2D, ImageIO, fonts and sound, no
-windows yet (the Wimp toolkit is next).
+`static-launcher-only`). That list is the static (headless) build's. The
+packaged mixed build's image has 34 modules: those plus java.desktop (with
+the Wimp toolkit), jdk.net, java.datatransfer, the RMI and debugging
+libraries (librmi, libattach, libjdwp) and others; `!OpenJDK`'s Info box
+lists them. Not in: JVMTI agents other than JDWP, JFR, and GSS-API.
 
 **Fonts.** fontconfig is linked in (`port/src/riscos_fcglue.c`). It uses
 PackMan's FontConfig set-up when installed (`UnixFC$Dir`), and adds the
@@ -169,7 +194,11 @@ cores.
 - No IPv6. No MAC addresses: the Internet module's SIOCGIFCONF lists no
   link-level entries (`tests/ifconf.c` shows what it lists).
 - Virtual threads doing socket I/O would use the epoll poller, which isn't
-  there. No AWT windows yet (a Wimp toolkit is planned).
+  there.
+- Desktop: no colour emoji (FreeType in JDK 25 draws them monochrome);
+  every JOGL program crashes as it exits with riscos-mesa 20.3.5-30test1
+  (fixed in libEGL 30test2); WorldWind's globe stays black (being worked on).
+  See `docs/real-app-issues.md`.
 
 ## Copyright and licence
 
