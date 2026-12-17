@@ -190,8 +190,9 @@ Screenshots are in `OpenJDK/screenshots/` on HIKVISION.
 
 ## RA-17 WorldWind globe is black (17 Dec)
 
-- **Status:** cause found; handed to MESA
-  (`MESA/handoffs/2026-12-17-openjdk-mesa-presented-surface-replot-from-other-thread-black.md`).
+- **Status:** fixed in riscos-mesa 20.3.5-30test3 (libEGL keeps the frame
+  in the sprite once another thread replots it). Checked on the Pi 17 Dec:
+  WorldWind's globe shows (screenshot `nasa-worldwind`).
 - **Cause:** the frames are right, but on the Pi 4 the GPU presents them
   straight to the screen, leaving the surface's sprite empty. Java's Wimp
   thread redraws the window and calls `eglPlotSurfaceRISCOS`, and the context

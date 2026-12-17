@@ -21,8 +21,8 @@ fonts (Homerton, Trinity, Corpus) with DejaVu and a bundled Noto Emoji as
 fallbacks. A program that has no window of its own gets an icon bar entry
 with an Info box and Quit, as SDL programs do. Class data sharing (CDS)
 cuts start-up by about a third. Tested with ImageJ, Logisim-evolution,
-Jython and NASA WorldWind Java (which opens and loads its maps; its globe
-does not show yet).
+Jython and NASA WorldWind Java (its 3D globe needs riscos-mesa
+20.3.5-30test3 or later).
 
 **OpenGL.** `bin.javagl` is java linked with JOGL (`lib.jogl`), drawing
 through riscos-mesa's EGL (`!MesaLibs`) on the Pi 4's V3D. A GLCanvas in a
@@ -195,10 +195,9 @@ cores.
   link-level entries (`tests/ifconf.c` shows what it lists).
 - Virtual threads doing socket I/O would use the epoll poller, which isn't
   there.
-- Desktop: no colour emoji (FreeType in JDK 25 draws them monochrome);
-  every JOGL program crashes as it exits with riscos-mesa 20.3.5-30test1
-  (fixed in libEGL 30test2); WorldWind's globe stays black (being worked on).
-  See `docs/real-app-issues.md`.
+- Desktop: no colour emoji (FreeType in JDK 25 draws them monochrome); no
+  printing yet; no JavaFX or LWJGL; JNA has no RISC OS build. OpenGL is 2.1
+  (compatibility). See `docs/real-app-issues.md`.
 
 ## Copyright and licence
 

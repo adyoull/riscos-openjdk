@@ -53,8 +53,8 @@ The issues they showed are in `docs/real-app-issues.md` (RA-1 to RA-12).
 - A GLCanvas inside a ScrollPane is clipped to the viewport, in redraws and
   in swaps (EGL_KHR_swap_buffers_with_damage).
 - JOGL no longer waits on the event thread while loading `JAWTUtil`: NASA
-  WorldWind Java hung opening its window (RA-15). It now opens and downloads
-  its maps; its globe still shows black (RA-17, being worked on).
+  WorldWind Java hung opening its window (RA-15). It now opens, downloads
+  its maps and shows its globe with riscos-mesa 20.3.5-30test3 (RA-17).
 - JOGL programs no longer crash as they exit (pc=0 in libEGL's thread
   clean-up, RA-16): fixed by UnixLib 5.0.3.14-rc16, which `bin.java` and
   `bin.javagl` are now linked with, and in riscos-mesa 20.3.5-30test2.
