@@ -1,0 +1,2278 @@
+From 88fa99ce0dbd0c8bba434a74a496022454accbc6 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 20:11:09 +0000
+Subject: [PATCH] RISC OS: printing through the printer driver (java.awt.print,
+ javax.print), dragging out of Java (java.awt.dnd), clipboard pictures (PNG,
+ sprite, JPEG)
+
+---
+ .../sun/print/PlatformPrinterJobProxy.java    |   3 +
+ .../classes/sun/awt/riscos/RClipboard.java    | 227 ++++++++++-
+ .../unix/classes/sun/awt/riscos/RDragOut.java | 292 ++++++++++++++
+ .../unix/classes/sun/awt/riscos/RDrop.java    |   2 +-
+ .../riscos/RMouseDragGestureRecognizer.java   | 240 +++++++++++
+ .../unix/classes/sun/awt/riscos/RToolkit.java |  30 +-
+ .../unix/classes/sun/awt/riscos/RWimp.java    |   9 +
+ .../sun/print/PrintServiceLookupProvider.java |  23 +-
+ .../classes/sun/print/RISCOSPrintService.java | 333 ++++++++++++++++
+ .../unix/classes/sun/print/RISCOSPrinter.java |  98 +++++
+ .../classes/sun/print/RISCOSPrinterJob.java   | 225 +++++++++++
+ .../unix/native/libriscoswimp/riscos_print.c  | 374 ++++++++++++++++++
+ .../native/libriscoswimp/riscos_sprites.c     |  32 ++
+ .../unix/native/libriscoswimp/riscos_wimp.c   |  20 +
+ .../unix/native/libriscoswimp/riscos_xfer.c   |  50 +++
+ 15 files changed, 1931 insertions(+), 27 deletions(-)
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RDragOut.java
+ create mode 100644 src/java.desktop/unix/classes/sun/awt/riscos/RMouseDragGestureRecognizer.java
+ create mode 100644 src/java.desktop/unix/classes/sun/print/RISCOSPrintService.java
+ create mode 100644 src/java.desktop/unix/classes/sun/print/RISCOSPrinter.java
+ create mode 100644 src/java.desktop/unix/classes/sun/print/RISCOSPrinterJob.java
+ create mode 100644 src/java.desktop/unix/native/libriscoswimp/riscos_print.c
+
+diff --git a/src/java.desktop/share/classes/sun/print/PlatformPrinterJobProxy.java b/src/java.desktop/share/classes/sun/print/PlatformPrinterJobProxy.java
+index 3b249bd04..84c4ee58a 100644
+--- a/src/java.desktop/share/classes/sun/print/PlatformPrinterJobProxy.java
++++ b/src/java.desktop/share/classes/sun/print/PlatformPrinterJobProxy.java
+@@ -30,6 +30,9 @@
+ public class PlatformPrinterJobProxy {
+ 
+    public static PrinterJob getPrinterJob() {
++       if ("RISC OS".equals(System.getProperty("os.name"))) {
++           return new sun.print.RISCOSPrinterJob();     // through the RISC OS printer driver
++       }
+        return new sun.print.PSPrinterJob();
+    }
+ }
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java b/src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java
+index cdde57a8e..d9a2d6c43 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RClipboard.java
+@@ -36,7 +36,8 @@
+ import java.util.concurrent.TimeUnit;
+ 
+ /**
+- * The system clipboard on the Wimp (the RISC OS clipboard protocol, text):
++ * The system clipboard on the Wimp (the RISC OS clipboard protocol): text
++ * (&FFF) and pictures (PNG &B60, a sprite &FF9, JPEG &C85).
+  * - copying: Message_ClaimEntity (flags 4) says we hold the clipboard; when
+  *   another task asks (Message_DataRequest, flags 4) we offer it with
+  *   Message_DataSave, write the file the receiver names in its DataSaveAck
+@@ -45,14 +46,43 @@
+  *   recorded, to everyone; the holder answers with DataSave, we reply
+  *   DataSaveAck naming <Wimp$Scrap>, it saves and sends DataLoad, we read and
+  *   delete the scrap file and acknowledge. A bounced request: nobody holds it.
++ * Copying gives the data in the first of the receiver's types we can make
++ * (or else text, or a sprite); pasting asks for text, then PNG, a sprite or
++ * JPEG, and a picture is pasted as an image (DataFlavor.imageFlavor).
+  * Another task's ClaimEntity (flags 4) takes the clipboard from us.
+  * The Wimp side runs on the Wimp thread (handle); getContents waits for it.
+  */
+ final class RClipboard extends Clipboard {
+     private volatile boolean owned;
+     private volatile int requestRef, ackRef, saveRef;
+-    private volatile CompletableFuture<String> pending;
++    private volatile CompletableFuture<Transferable> pending;
+     private byte[] saveData;
++    private int saveType = RMsg.TEXT;
++
++    static final int PNG = 0xB60, SPRITE = 0xFF9, JPEG = 0xC85;
++
++    /** The types a paste asks for, best first; -Driscos.clipboard.types=fff,ff9 (hex) changes them. */
++    private static final int[] REQUEST = requestTypes();
++
++    private static int[] requestTypes() {
++        String p = System.getProperty("riscos.clipboard.types");
++        if (p != null) {
++            try {
++                String[] parts = p.split(",");
++                int n = Math.min(parts.length, 8);
++                int[] t = new int[n];
++                for (int i = 0; i < n; i++) {
++                    t[i] = Integer.parseInt(parts[i].trim(), 16);
++                }
++                if (n > 0) {
++                    return t;
++                }
++            } catch (NumberFormatException e) {
++                // the usual ones
++            }
++        }
++        return new int[] { RMsg.TEXT, PNG, SPRITE, JPEG };
++    }
+ 
+     RClipboard() {
+         super("System");
+@@ -75,32 +105,34 @@ public synchronized Transferable getContents(Object requestor) {
+         if (owned) {
+             return super.getContents(requestor);
+         }
+-        String s = fetch();
+-        return s == null ? null : new StringSelection(s);
++        return fetch();
+     }
+ 
+-    /** Ask the task holding the clipboard for its text (null: nobody, or no answer). */
+-    private String fetch() {
++    /** Ask the task holding the clipboard for its data (null: nobody, or no answer). */
++    private Transferable fetch() {
+         int win = RToolkit.anyWindowHandle();
+         if (win == 0) {
+             return null;
+         }
+-        CompletableFuture<String> f = new CompletableFuture<>();
++        CompletableFuture<Transferable> f = new CompletableFuture<>();
+         pending = f;
+         int[] m = RMsg.block();
+-        m[0] = 48;
+         m[4] = RMsg.DATA_REQUEST;
+         m[5] = win;
+         m[6] = -1;
+         m[9] = 4;                                   // the clipboard
+-        m[10] = RMsg.TEXT;
+-        m[11] = -1;
++        int[] types = REQUEST;                      // the types we take, best first
++        for (int i = 0; i < types.length; i++) {
++            m[10 + i] = types[i];
++        }
++        m[10 + types.length] = -1;
++        m[0] = 4 * (11 + types.length);
+         RWimp.sendMessage(RWimp.MESSAGE_RECORDED, m, 0, 0);
+         requestRef = m[2];
+         try {
+-            String s = f.get(2000, TimeUnit.MILLISECONDS);
+-            RToolkit.trace("clipboard: fetched " + (s == null ? "nothing" : s.length() + " characters"));
+-            return s;
++            Transferable t = f.get(5000, TimeUnit.MILLISECONDS);
++            RToolkit.trace("clipboard: fetched " + (t == null ? "nothing" : t.getTransferDataFlavors()[0].getHumanPresentableName()));
++            return t;
+         } catch (Exception e) {
+             RToolkit.trace("clipboard: no answer");
+             return null;
+@@ -121,12 +153,167 @@ private static String text(Transferable t) {
+         return null;
+     }
+ 
++    /**
++     * Our contents in the first of the requester's types (b[10] on, ending
++     * -1) we can make, or else text, or a sprite: into saveData/saveType.
++     */
++    private boolean offer(Transferable t, int[] b) {
++        String s = text(t);
++        java.awt.Image img = image(t);
++        int end = Math.min(64, Math.max(10, (b[0] + 3) / 4));
++        for (int i = 10; i < end && b[i] != -1; i++) {
++            int type = b[i];
++            byte[] d = null;
++            if (type == RMsg.TEXT && s != null) {
++                d = RText.encode(s.replace("\r\n", "\n"));
++            } else if (img != null && (type == PNG || type == JPEG)) {
++                d = encode(img, type == PNG ? "png" : "jpeg");
++            } else if (img != null && type == SPRITE) {
++                d = sprite(img);
++            }
++            if (d != null) {
++                saveData = d;
++                saveType = type;
++                return true;
++            }
++        }
++        if (s != null) {
++            saveData = RText.encode(s.replace("\r\n", "\n"));
++            saveType = RMsg.TEXT;
++            return true;
++        }
++        if (img != null && (saveData = sprite(img)) != null) {
++            saveType = SPRITE;
++            return true;
++        }
++        return false;
++    }
++
++    private static java.awt.Image image(Transferable t) {
++        try {
++            if (t != null && t.isDataFlavorSupported(DataFlavor.imageFlavor)) {
++                return (java.awt.Image) t.getTransferData(DataFlavor.imageFlavor);
++            }
++        } catch (Exception e) {
++            // nothing to give
++        }
++        return null;
++    }
++
++    private static java.awt.image.BufferedImage buffered(java.awt.Image img) {
++        if (img instanceof java.awt.image.BufferedImage bi) {
++            return bi;
++        }
++        int w = img.getWidth(null), h = img.getHeight(null);
++        if (w <= 0 || h <= 0) {
++            return null;
++        }
++        java.awt.image.BufferedImage bi = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
++        java.awt.Graphics2D g = bi.createGraphics();
++        g.drawImage(img, 0, 0, null);
++        g.dispose();
++        return bi;
++    }
++
++    private static byte[] encode(java.awt.Image img, String format) {
++        java.awt.image.BufferedImage bi = buffered(img);
++        if (bi == null) {
++            return null;
++        }
++        if (format.equals("jpeg") && bi.getColorModel().hasAlpha()) {
++            java.awt.image.BufferedImage rgb = new java.awt.image.BufferedImage(bi.getWidth(), bi.getHeight(),
++                    java.awt.image.BufferedImage.TYPE_INT_RGB);
++            java.awt.Graphics2D g = rgb.createGraphics();
++            g.setColor(java.awt.Color.WHITE);
++            g.fillRect(0, 0, bi.getWidth(), bi.getHeight());
++            g.drawImage(bi, 0, 0, null);
++            g.dispose();
++            bi = rgb;
++        }
++        try {
++            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
++            return javax.imageio.ImageIO.write(bi, format, out) ? out.toByteArray() : null;
++        } catch (java.io.IOException e) {
++            return null;
++        }
++    }
++
++    /** A picture as a sprite file: one 32 bpp sprite, 90 dpi, "clipboard", on white where it's transparent. */
++    static byte[] sprite(java.awt.Image img) {
++        java.awt.image.BufferedImage bi = buffered(img);
++        if (bi == null) {
++            return null;
++        }
++        int w = bi.getWidth(), h = bi.getHeight();
++        int sprSize = 44 + w * h * 4;
++        java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocate(12 + sprSize).order(java.nio.ByteOrder.LITTLE_ENDIAN);
++        bb.putInt(1).putInt(16).putInt(16 + sprSize);        // the area, less its size word
++        bb.putInt(sprSize);
++        byte[] name = "clipboard\0\0\0".getBytes(StandardCharsets.ISO_8859_1);
++        bb.put(name, 0, 12);
++        bb.putInt(w - 1).putInt(h - 1).putInt(0).putInt(31).putInt(44).putInt(44);
++        bb.putInt((6 << 27) | (90 << 14) | (90 << 1) | 1);
++        for (int y = 0; y < h; y++) {
++            for (int x = 0; x < w; x++) {
++                int argb = bi.getRGB(x, y), a = argb >>> 24;
++                int r = (argb >> 16) & 255, g = (argb >> 8) & 255, bl = argb & 255;
++                if (a != 255) {                                // onto white
++                    r = (r * a + 255 * (255 - a)) / 255;
++                    g = (g * a + 255 * (255 - a)) / 255;
++                    bl = (bl * a + 255 * (255 - a)) / 255;
++                }
++                bb.putInt(r | g << 8 | bl << 16);
++            }
++        }
++        return bb.array();
++    }
++
++    /** What was pasted, by its filetype. */
++    private static Transferable received(int type, byte[] data) {
++        if (type == RMsg.TEXT) {
++            return new StringSelection(RText.decode(data));
++        }
++        java.awt.Image img = null;
++        if (type == SPRITE) {
++            int[] px = RWimp.decodeSpriteFile(data);
++            if (px != null && px[0] > 0 && px[1] > 0) {
++                java.awt.image.BufferedImage bi = new java.awt.image.BufferedImage(px[0], px[1],
++                        java.awt.image.BufferedImage.TYPE_INT_ARGB);
++                bi.setRGB(0, 0, px[0], px[1], px, 2, px[0]);
++                img = bi;
++            }
++        } else if (type == PNG || type == JPEG) {
++            try {
++                img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(data));
++            } catch (java.io.IOException e) {
++                img = null;
++            }
++        } else {
++            // another type: as text if that's what it looks like
++            return new StringSelection(RText.decode(data));
++        }
++        if (img == null) {
++            return null;
++        }
++        final java.awt.Image picture = img;
++        return new Transferable() {
++            @Override public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[] { DataFlavor.imageFlavor }; }
++            @Override public boolean isDataFlavorSupported(DataFlavor fl) { return DataFlavor.imageFlavor.equals(fl); }
++            @Override public Object getTransferData(DataFlavor fl) throws java.awt.datatransfer.UnsupportedFlavorException {
++                if (!DataFlavor.imageFlavor.equals(fl)) {
++                    throw new java.awt.datatransfer.UnsupportedFlavorException(fl);
++                }
++                return picture;
++            }
++        };
++    }
++
+     /** A Wimp message (reason 17, 18, or 19 for a bounce), on the Wimp thread; true if it was ours. */
+     boolean handle(int reason, int[] b) {
+         int action = b[4];
+         if (reason == 19) {
+             if (b[2] == requestRef && requestRef != 0) {
+-                CompletableFuture<String> f = pending;
++                CompletableFuture<Transferable> f = pending;
+                 if (f != null) {
+                     f.complete(null);             // nobody holds the clipboard
+                 }
+@@ -154,11 +341,9 @@ boolean handle(int reason, int[] b) {
+                 if (fromUs || (b[9] & 4) == 0 || !owned) {
+                     return false;
+                 }
+-                String s = text(contents);
+-                if (s == null) {
++                if (!offer(contents, b)) {
+                     return true;
+                 }
+-                saveData = RText.encode(s);
+                 int[] r = RMsg.block();
+                 r[3] = b[2];
+                 r[4] = RMsg.SAVE;
+@@ -167,7 +352,7 @@ boolean handle(int reason, int[] b) {
+                 r[7] = b[7];
+                 r[8] = b[8];
+                 r[9] = saveData.length;
+-                r[10] = RMsg.TEXT;
++                r[10] = saveType;
+                 RMsg.put(r, 44, "Clipboard");
+                 RWimp.sendMessage(RWimp.MESSAGE_RECORDED, r, b[1], 0);
+                 saveRef = r[2];
+@@ -180,7 +365,7 @@ boolean handle(int reason, int[] b) {
+                 }
+                 saveRef = 0;
+                 String path = RMsg.str(b, 44);
+-                if (RWimp.saveFile(path, saveData, RMsg.TEXT)) {
++                if (RWimp.saveFile(path, saveData, saveType)) {
+                     int[] r = b.clone();
+                     r[3] = b[2];
+                     r[4] = RMsg.LOAD;
+@@ -213,9 +398,9 @@ boolean handle(int reason, int[] b) {
+                 r[3] = b[2];
+                 r[4] = RMsg.LOAD_ACK;
+                 RWimp.sendMessage(RWimp.MESSAGE, r, b[1], 0);
+-                CompletableFuture<String> f = pending;
++                CompletableFuture<Transferable> f = pending;
+                 if (f != null) {
+-                    f.complete(data == null ? null : RText.decode(data));
++                    f.complete(data == null ? null : received(b[10], data));
+                 }
+                 return true;
+             }
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RDragOut.java b/src/java.desktop/unix/classes/sun/awt/riscos/RDragOut.java
+new file mode 100644
+index 000000000..d5167fb06
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RDragOut.java
+@@ -0,0 +1,292 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.awt.riscos;
++
++import java.awt.Component;
++import java.awt.Cursor;
++import java.awt.EventQueue;
++import java.awt.Image;
++import java.awt.Point;
++import java.awt.datatransfer.DataFlavor;
++import java.awt.datatransfer.Transferable;
++import java.awt.dnd.DnDConstants;
++import java.awt.dnd.DragGestureEvent;
++import java.awt.image.BufferedImage;
++import java.awt.image.RenderedImage;
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Map;
++
++import sun.awt.dnd.SunDragSourceContextPeer;
++
++/**
++ * Dragging out of a Java window (java.awt.dnd), the RISC OS way: the data's
++ * file icon follows the pointer (DragASprite), and where it's let go:
++ * <ul>
++ * <li>on one of our own windows: dropped there, as a drop from elsewhere
++ *     would be (RDrop);
++ * <li>files (javaFileListFlavor): Message_DataLoad for each, to the window
++ *     under the pointer (a Filer window copies them; a program loads them);
++ * <li>text, or an image: Message_DataSave ("TextFile", &FFF; "Image", PNG
++ *     &B60), and when the receiver's DataSaveAck names where to save it, the
++ *     data is saved there and DataLoad sent back (the PRM's data transfer
++ *     protocol, without RAM transfer).
++ * </ul>
++ * The drag is a copy: Java's drag source is told it succeeded once the
++ * data has been offered (a receiver that ignores it can't be told apart).
++ */
++final class RDragOut extends SunDragSourceContextPeer {
++
++    private static volatile RDragOut current;     // the drag in progress, or null
++
++    private Transferable transferable;
++    private volatile int saveRef;                 // our DataSave's my_ref, while waiting for its ack
++    private byte[] saveData;
++    private int saveType;
++
++    RDragOut(DragGestureEvent dge) {
++        super(dge);
++    }
++
++    static boolean active() {
++        return current != null;
++    }
++
++    @Override
++    protected void startDrag(Transferable trans, long[] formats, Map<Long, DataFlavor> formatMap) {
++        transferable = trans;
++        String sprite = "file_xxx";
++        if (trans.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
++            sprite = "file_xxx";
++            File f = firstFile(trans);
++            if (f != null) {
++                byte[] ro = RWimp.riscosPath(f.getAbsolutePath());
++                int t = ro == null ? -1 : RWimp.fileType(RText.decode(ro));
++                sprite = t == 0x1000 ? "directory" : t == 0x2000 ? "application"
++                       : t >= 0 ? String.format("file_%03x", t) : "file_xxx";
++            }
++        } else if (trans.isDataFlavorSupported(DataFlavor.stringFlavor)) {
++            sprite = "file_fff";
++        } else if (trans.isDataFlavorSupported(DataFlavor.imageFlavor)) {
++            sprite = "file_b60";
++        }
++        int[] p = RWimp.pointer();
++        int x = p == null ? 0 : p[0], y = p == null ? 0 : p[1];
++        current = this;
++        RWimp.dragStart(sprite, RToolkit.osX(x - 17), RToolkit.osY(y + 17), RToolkit.osX(x + 17), RToolkit.osY(y - 17));
++        RToolkit.trace("drag out: started (" + sprite + ")");
++    }
++
++    @Override
++    protected void setNativeCursor(long nativeCtxt, Cursor c, int cType) {
++        // the Wimp's drag shows the data's icon instead
++    }
++
++    private static File firstFile(Transferable t) {
++        List<File> l = files(t);
++        return l.isEmpty() ? null : l.get(0);
++    }
++
++    @SuppressWarnings("unchecked")
++    private static List<File> files(Transferable t) {
++        try {
++            Object o = t.getTransferData(DataFlavor.javaFileListFlavor);
++            if (o instanceof List<?> l) {
++                List<File> r = new ArrayList<>();
++                for (Object e : l) {
++                    if (e instanceof File f) {
++                        r.add(f);
++                    }
++                }
++                return r;
++            }
++        } catch (Exception e) {
++            // nothing to offer
++        }
++        return List.of();
++    }
++
++    /** User_Drag_Box (the Wimp thread): the drag ended where the pointer is. */
++    static void ended() {
++        RDragOut d = current;
++        if (d == null) {
++            return;
++        }
++        RWimp.dragStop();
++        int[] p = RWimp.pointer();
++        if (p == null) {
++            d.finish(false, 0, 0);
++            return;
++        }
++        int sx = p[0], sy = p[1], win = p[3], icon = p[4];
++        RWindowPeer own = win >= 0 ? RToolkit.peerFor(win) : null;
++        if (own != null) {
++            // onto one of our own windows: dropped as a drop from elsewhere is
++            int x = sx - own.x, y = sy - own.y;
++            Transferable t = d.transferable;
++            d.finish(true, sx, sy);
++            EventQueue.invokeLater(() -> RDrop.deliver(own, x, y, t));
++            return;
++        }
++        if (win < 0 && win != -2) {
++            d.finish(false, sx, sy);       // nowhere to drop (the background)
++            return;
++        }
++        Transferable t = d.transferable;
++        List<File> fl = t.isDataFlavorSupported(DataFlavor.javaFileListFlavor) ? files(t) : List.of();
++        if (!fl.isEmpty()) {
++            int sent = 0;
++            for (File f : fl) {
++                byte[] ro = RWimp.riscosPath(f.getAbsolutePath());
++                if (ro == null) {
++                    continue;
++                }
++                String path = RText.decode(ro);
++                int type = RWimp.fileType(path);
++                if (type < 0) {
++                    continue;
++                }
++                int[] m = RMsg.block();
++                m[4] = RMsg.LOAD;
++                m[5] = win;
++                m[6] = icon;
++                m[7] = RToolkit.osX(sx);
++                m[8] = RToolkit.osY(sy);
++                m[9] = (int) Math.min(Integer.MAX_VALUE, f.length());
++                m[10] = type;
++                RMsg.put(m, 44, path);
++                RWimp.sendMessage(RWimp.MESSAGE_RECORDED, m, win, icon);
++                sent++;
++            }
++            RToolkit.trace("drag out: DataLoad of " + sent + " file(s) to window " + Integer.toHexString(win));
++            d.finish(sent > 0, sx, sy);
++            return;
++        }
++        String leaf;
++        try {
++            if (t.isDataFlavorSupported(DataFlavor.stringFlavor)) {
++                String s = (String) t.getTransferData(DataFlavor.stringFlavor);
++                d.saveData = RText.encode(s.replace("\r\n", "\n"));
++                d.saveType = RMsg.TEXT;
++                leaf = "TextFile";
++            } else if (t.isDataFlavorSupported(DataFlavor.imageFlavor)) {
++                Image img = (Image) t.getTransferData(DataFlavor.imageFlavor);
++                d.saveData = png(img);
++                d.saveType = 0xB60;
++                leaf = "Image";
++            } else {
++                d.finish(false, sx, sy);
++                return;
++            }
++        } catch (Exception e) {
++            RToolkit.trace("drag out: no data: " + e);
++            d.finish(false, sx, sy);
++            return;
++        }
++        if (d.saveData == null) {
++            d.finish(false, sx, sy);
++            return;
++        }
++        int[] m = RMsg.block();
++        m[4] = RMsg.SAVE;
++        m[5] = win;
++        m[6] = icon;
++        m[7] = RToolkit.osX(sx);
++        m[8] = RToolkit.osY(sy);
++        m[9] = d.saveData.length;
++        m[10] = d.saveType;
++        RMsg.put(m, 44, leaf);
++        RWimp.sendMessage(RWimp.MESSAGE_RECORDED, m, win, icon);
++        d.saveRef = m[2];
++        RToolkit.trace("drag out: DataSave " + leaf + " to window " + Integer.toHexString(win) + " ref " + d.saveRef);
++        d.finish(true, sx, sy);    // (the save itself follows, if the receiver acks)
++        pending = d;
++    }
++
++    /** The drag whose DataSave is waiting for its ack. */
++    private static volatile RDragOut pending;
++
++    /** A message (the Wimp thread): true if it was the DataSaveAck to our DataSave, or its bounce. */
++    static boolean handle(int reason, int[] b) {
++        RDragOut d = pending;
++        if (d == null || d.saveRef == 0) {
++            return false;
++        }
++        if ((reason == RWimp.MESSAGE || reason == RWimp.MESSAGE_RECORDED)
++                && b[4] == RMsg.SAVE_ACK && b[3] == d.saveRef) {
++            pending = null;
++            d.saveRef = 0;
++            String path = RMsg.str(b, 44);
++            boolean ok = RWimp.saveFile(path, d.saveData, d.saveType);
++            RToolkit.trace("drag out: saved to " + path + (ok ? "" : ": failed"));
++            if (ok) {
++                int[] m = b.clone();
++                m[3] = b[2];               // your_ref: the ack's my_ref
++                m[4] = RMsg.LOAD;
++                m[9] = d.saveData.length;
++                m[10] = d.saveType;
++                RWimp.sendMessage(RWimp.MESSAGE_RECORDED, m, b[1], 0);
++            }
++            d.saveData = null;
++            return true;
++        }
++        if (reason == RWimp.MESSAGE_ACK && b[2] == d.saveRef) {
++            pending = null;                // nobody took it
++            d.saveRef = 0;
++            d.saveData = null;
++            RToolkit.trace("drag out: not taken");
++            return true;
++        }
++        return false;
++    }
++
++    private void finish(boolean ok, int x, int y) {
++        if (current == this) {
++            current = null;
++        }
++        dragDropFinished(ok, ok ? DnDConstants.ACTION_COPY : DnDConstants.ACTION_NONE, x, y);
++    }
++
++    private static byte[] png(Image img) throws java.io.IOException {
++        RenderedImage r;
++        if (img instanceof RenderedImage ri) {
++            r = ri;
++        } else {
++            int w = img.getWidth(null), h = img.getHeight(null);
++            if (w <= 0 || h <= 0) {
++                return null;
++            }
++            BufferedImage bi = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
++            bi.getGraphics().drawImage(img, 0, 0, null);
++            r = bi;
++        }
++        ByteArrayOutputStream out = new ByteArrayOutputStream();
++        javax.imageio.ImageIO.write(r, "png", out);
++        return out.toByteArray();
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java b/src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java
+index cfdd6598c..137f6c562 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RDrop.java
+@@ -121,7 +121,7 @@ static boolean handle(int reason, int[] b) {
+     }
+ 
+     /** On the EDT: to the drop target under (x, y) in the window. */
+-    private static void deliver(RWindowPeer p, int x, int y, Transferable t) {
++    static void deliver(RWindowPeer p, int x, int y, Transferable t) {
+         Component c = SwingUtilities.getDeepestComponentAt(p.target, x, y);
+         while (c != null && (c.getDropTarget() == null || !c.getDropTarget().isActive())) {
+             c = c.getParent();
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RMouseDragGestureRecognizer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RMouseDragGestureRecognizer.java
+new file mode 100644
+index 000000000..b53778f92
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RMouseDragGestureRecognizer.java
+@@ -0,0 +1,240 @@
++/*
++ * Copyright (c) 2003, 2021, Oracle and/or its affiliates. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++package sun.awt.riscos;
++
++import java.awt.Component;
++import java.awt.Point;
++import java.awt.dnd.DnDConstants;
++import java.awt.dnd.DragGestureListener;
++import java.awt.dnd.DragSource;
++import java.awt.dnd.MouseDragGestureRecognizer;
++import java.awt.event.InputEvent;
++import java.awt.event.MouseEvent;
++import java.io.Serial;
++
++import sun.awt.dnd.SunDragSourceContextPeer;
++
++/**
++ * <p>
++ * (RISC OS: a copy of sun.awt.X11.XMouseDragGestureRecognizer.)
++ *
++ * This subclass of MouseDragGestureRecognizer defines a DragGestureRecognizer
++ * for Mouse based gestures on OSF/Motif.
++ * </p>
++ *
++ * @author Laurence P. G. Cable
++ *
++ * @see java.awt.dnd.DragGestureListener
++ * @see java.awt.dnd.DragGestureEvent
++ * @see java.awt.dnd.DragSource
++ */
++
++final class RMouseDragGestureRecognizer extends MouseDragGestureRecognizer {
++
++    /**
++     * Use serialVersionUID from JDK 1.5 for interoperability.
++     */
++    @Serial
++    private static final long serialVersionUID = -841711780352520383L;
++
++    /*
++     * constant for number of pixels hysterisis before drag is determined
++     * to have started
++     */
++
++    protected static int motionThreshold;
++
++
++    protected static final int ButtonMask = InputEvent.BUTTON1_DOWN_MASK |
++                                            InputEvent.BUTTON2_DOWN_MASK |
++                                            InputEvent.BUTTON3_DOWN_MASK;
++
++    /**
++     * construct a new RMouseDragGestureRecognizer
++     *
++     * @param ds  The DragSource for the Component c
++     * @param c   The Component to observe
++     * @param act The actions permitted for this Drag
++     * @param dgl The DragGestureRecognizer to notify when a gesture is detected
++     *
++     */
++
++    protected RMouseDragGestureRecognizer(DragSource ds, Component c, int act, DragGestureListener dgl) {
++        super(ds, c, act, dgl);
++    }
++
++    /**
++     * construct a new RMouseDragGestureRecognizer
++     *
++     * @param ds  The DragSource for the Component c
++     * @param c   The Component to observe
++     * @param act The actions permitted for this Drag
++     */
++
++    protected RMouseDragGestureRecognizer(DragSource ds, Component c, int act) {
++        this(ds, c, act, null);
++    }
++
++    /**
++     * construct a new RMouseDragGestureRecognizer
++     *
++     * @param ds  The DragSource for the Component c
++     * @param c   The Component to observe
++     */
++
++    protected RMouseDragGestureRecognizer(DragSource ds, Component c) {
++        this(ds, c, DnDConstants.ACTION_NONE);
++    }
++
++    /**
++     * construct a new RMouseDragGestureRecognizer
++     *
++     * @param ds  The DragSource for the Component c
++     */
++
++    protected RMouseDragGestureRecognizer(DragSource ds) {
++        this(ds, null);
++    }
++
++    /**
++     * determine the drop action from the event
++     */
++
++    protected int mapDragOperationFromModifiers(MouseEvent e) {
++        int mods = e.getModifiersEx();
++        int btns = mods & ButtonMask;
++
++        // Do not allow right mouse button drag since Motif DnD does not
++        // terminate drag operation on right mouse button release.
++        if (!(btns == InputEvent.BUTTON1_DOWN_MASK ||
++              btns == InputEvent.BUTTON2_DOWN_MASK)) {
++            return DnDConstants.ACTION_NONE;
++        }
++
++        return
++            SunDragSourceContextPeer.convertModifiersToDropAction(mods,
++                                                                  getSourceActions());
++    }
++
++    /**
++     * Invoked when the mouse has been clicked on a component.
++     */
++
++    @Override
++    public void mouseClicked(MouseEvent e) {
++        // do nothing
++    }
++
++    /**
++     * Invoked when a mouse button has been pressed on a component.
++     */
++
++    @Override
++    public void mousePressed(MouseEvent e) {
++        events.clear();
++
++        if (mapDragOperationFromModifiers(e) != DnDConstants.ACTION_NONE) {
++            try {
++                motionThreshold = DragSource.getDragThreshold();
++            } catch (Exception exc) {
++                motionThreshold = 5;
++            }
++            appendEvent(e);
++        }
++    }
++
++    /**
++     * Invoked when a mouse button has been released on a component.
++     */
++
++    @Override
++    public void mouseReleased(MouseEvent e) {
++        events.clear();
++    }
++
++    /**
++     * Invoked when the mouse enters a component.
++     */
++
++    @Override
++    public void mouseEntered(MouseEvent e) {
++        events.clear();
++    }
++
++    /**
++     * Invoked when the mouse exits a component.
++     */
++
++    @Override
++    public void mouseExited(MouseEvent e) {
++        if (!events.isEmpty()) { // gesture pending
++            int dragAction = mapDragOperationFromModifiers(e);
++
++            if (dragAction == DnDConstants.ACTION_NONE) {
++                events.clear();
++            }
++        }
++    }
++
++    /**
++     * Invoked when a mouse button is pressed on a component.
++     */
++
++    @Override
++    public void mouseDragged(MouseEvent e) {
++        if (!events.isEmpty()) { // gesture pending
++            int dop = mapDragOperationFromModifiers(e);
++
++
++            if (dop == DnDConstants.ACTION_NONE) {
++                return;
++            }
++
++            MouseEvent trigger = (MouseEvent)events.get(0);
++
++            Point      origin  = trigger.getPoint();
++            Point      current = e.getPoint();
++
++            int        dx      = Math.abs(origin.x - current.x);
++            int        dy      = Math.abs(origin.y - current.y);
++
++            if (dx > motionThreshold || dy > motionThreshold) {
++                fireDragGestureRecognized(dop, ((MouseEvent)getTriggerEvent()).getPoint());
++            } else
++                appendEvent(e);
++        }
++    }
++
++    /**
++     * Invoked when the mouse button has been moved on a component
++     * (with no buttons no down).
++     */
++
++    @Override
++    public void mouseMoved(MouseEvent e) {
++        // do nothing
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index bdd7c78be..6ac49b99b 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -462,7 +462,13 @@ private static void dispatch(int reason, int[] b) {
+                 }
+             }
+             case RWimp.MENU_SELECTION -> RIconBar.menuSelection(b);
+-            case RWimp.USER_DRAG -> RSaveDrag.ended();
++            case RWimp.USER_DRAG -> {
++                if (RDragOut.active()) {
++                    RDragOut.ended();
++                } else {
++                    RSaveDrag.ended();
++                }
++            }
+             case RWimp.KEY -> {
+                 p = windows.get(b[0]);
+                 if (p != null && !p.isModalBlocked()) {
+@@ -503,7 +509,8 @@ private static void dispatch(int reason, int[] b) {
+                     exitSoon();
+                 } else if (b[4] == RMsg.PRE_QUIT) {
+                     preQuit(b);
+-                } else if (!RSaveDrag.handle(reason, b) && !CLIPBOARD.handle(reason, b) && !RDrop.handle(reason, b)) {
++                } else if (!RDragOut.handle(reason, b) && !RSaveDrag.handle(reason, b)
++                           && !CLIPBOARD.handle(reason, b) && !RDrop.handle(reason, b)) {
+                     if (b[4] == RMsg.WINDOW_INFO) {
+                         windowInfo(b);
+                     } else if (b[4] == RMsg.HELP_REQUEST) {
+@@ -512,7 +519,7 @@ private static void dispatch(int reason, int[] b) {
+                 }
+             }
+             case RWimp.MESSAGE_ACK -> {
+-                if (!RSaveDrag.handle(reason, b)) {
++                if (!RDragOut.handle(reason, b) && !RSaveDrag.handle(reason, b)) {
+                     CLIPBOARD.handle(reason, b);
+                 }
+             }
+@@ -1064,6 +1071,23 @@ protected boolean syncNativeQueue(long timeout) {
+     @Override public void ungrab(Window w) {}
+     @Override public boolean isDesktopSupported() { return true; }
+ 
++    /** Dragging out of Java: the Wimp's drag, then the data transfer protocol (RDragOut). */
++    @Override
++    public java.awt.dnd.peer.DragSourceContextPeer createDragSourceContextPeer(java.awt.dnd.DragGestureEvent dge) {
++        return new RDragOut(dge);
++    }
++
++    @Override
++    @SuppressWarnings("unchecked")
++    public <T extends java.awt.dnd.DragGestureRecognizer> T createDragGestureRecognizer(
++            Class<T> recognizerClass, java.awt.dnd.DragSource ds, Component c, int srcActions,
++            java.awt.dnd.DragGestureListener dgl) {
++        if (java.awt.dnd.MouseDragGestureRecognizer.class.equals(recognizerClass)) {
++            return (T) new RMouseDragGestureRecognizer(ds, c, srcActions, dgl);
++        }
++        return null;
++    }
++
+     @Override
+     public java.awt.peer.DesktopPeer createDesktopPeer(java.awt.Desktop target) {
+         return new RDesktopPeer();
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+index 91b8b4d49..b533fd85e 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+@@ -109,6 +109,15 @@ static boolean desktopAvailable() {
+ 
+     /** OS_File 17: 0 nothing, 1 file, 2 directory, 3 image file. */
+     static native int objectType(String roPath);
++
++    /** A java.io.File path as RISC OS names it, in the machine's alphabet; null if it has no RISC OS name. */
++    static native byte[] riscosPath(String unixPath);
++
++    /** A file's filetype; &1000 a directory, &2000 an application, -1 nothing there. */
++    static native int fileType(String roPath);
++
++    /** A sprite file's first sprite as { w, h, ARGB... } at screen pixel size, or null. */
++    static native int[] decodeSpriteFile(byte[] file);
+     /** The pointer: 0 normal, 1 text, 2 hand, 3-6 resize, 7 cross, 8 move (riscos_pointer.c). */
+     static native void pointerShape(int shape);
+     /** The sprite is in the Wimp's pool (riscos_iconbar.c). */
+diff --git a/src/java.desktop/unix/classes/sun/print/PrintServiceLookupProvider.java b/src/java.desktop/unix/classes/sun/print/PrintServiceLookupProvider.java
+index f9445a78e..89bc94b06 100644
+--- a/src/java.desktop/unix/classes/sun/print/PrintServiceLookupProvider.java
++++ b/src/java.desktop/unix/classes/sun/print/PrintServiceLookupProvider.java
+@@ -193,7 +193,7 @@ static int getBSDCommandIndex() {
+ 
+     public PrintServiceLookupProvider() {
+         // start the printer listener thread
+-        if (pollServices) {
++        if (pollServices && !RISCOSPrinter.IS_RISCOS) {
+             Thread thr = new Thread(ThreadGroupUtils.getRootThreadGroup(),
+                                     new PrinterChangeListener(),
+                                     "PrinterListener", 0, false);
+@@ -211,6 +211,11 @@ public PrintServiceLookupProvider() {
+      */
+     @Override
+     public synchronized PrintService[] getPrintServices() {
++        if (RISCOSPrinter.IS_RISCOS) {
++            // the one printer !Printers has set up, if any
++            PrintService ps = RISCOSPrintService.get();
++            return ps == null ? new PrintService[0] : new PrintService[] { ps };
++        }
+         if (printServices == null || !pollServices) {
+             refreshServices();
+         }
+@@ -563,10 +568,17 @@ public PrintService[] getPrintServices(DocFlavor flavor,
+             }
+         }
+ 
+-        PrintService[] services = getPrintServices(serviceSet);
++        PrintService[] services = RISCOSPrinter.IS_RISCOS ? getPrintServices()
++                                                          : getPrintServices(serviceSet);
+         if (services.length == 0) {
+             return services;
+         }
++        if (RISCOSPrinter.IS_RISCOS) {
++            PrintService ps = services[0];
++            boolean ok = (flavor == null || ps.isDocFlavorSupported(flavor))
++                && ps.getUnsupportedAttributes(flavor, requestSet) == null;
++            return ok ? services : new PrintService[0];
++        }
+ 
+         if (CUPSPrinter.isCupsRunning()) {
+             ArrayList<PrintService> matchingServices = new ArrayList<>();
+@@ -611,6 +623,9 @@ public PrintService[] getPrintServices(DocFlavor flavor,
+ 
+     @Override
+     public synchronized PrintService getDefaultPrintService() {
++        if (RISCOSPrinter.IS_RISCOS) {
++            return RISCOSPrintService.get();
++        }
+         // clear defaultPrintService
+         defaultPrintService = null;
+         String psuri = null;
+@@ -672,6 +687,10 @@ public synchronized PrintService getDefaultPrintService() {
+     @Override
+     public synchronized void
+         getServicesInbackground(BackgroundLookupListener listener) {
++        if (RISCOSPrinter.IS_RISCOS) {
++            listener.notifyServices(getPrintServices());
++            return;
++        }
+         if (printServices != null) {
+             listener.notifyServices(printServices);
+         } else {
+diff --git a/src/java.desktop/unix/classes/sun/print/RISCOSPrintService.java b/src/java.desktop/unix/classes/sun/print/RISCOSPrintService.java
+new file mode 100644
+index 000000000..056b062ea
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/print/RISCOSPrintService.java
+@@ -0,0 +1,333 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.print;
++
++import java.awt.print.Pageable;
++import java.awt.print.Printable;
++import java.awt.print.PrinterException;
++import java.util.Locale;
++
++import javax.print.Doc;
++import javax.print.DocFlavor;
++import javax.print.DocPrintJob;
++import javax.print.PrintException;
++import javax.print.PrintService;
++import javax.print.ServiceUIFactory;
++import javax.print.attribute.Attribute;
++import javax.print.attribute.AttributeSet;
++import javax.print.attribute.AttributeSetUtilities;
++import javax.print.attribute.HashAttributeSet;
++import javax.print.attribute.HashPrintServiceAttributeSet;
++import javax.print.attribute.PrintRequestAttributeSet;
++import javax.print.attribute.PrintServiceAttribute;
++import javax.print.attribute.PrintServiceAttributeSet;
++import javax.print.attribute.standard.Copies;
++import javax.print.attribute.standard.CopiesSupported;
++import javax.print.attribute.standard.JobName;
++import javax.print.attribute.standard.Media;
++import javax.print.attribute.standard.MediaSize;
++import javax.print.attribute.standard.MediaSizeName;
++import javax.print.attribute.standard.OrientationRequested;
++import javax.print.attribute.standard.PageRanges;
++import javax.print.attribute.standard.PrinterIsAcceptingJobs;
++import javax.print.attribute.standard.PrinterName;
++import javax.print.attribute.standard.QueuedJobCount;
++import javax.print.attribute.standard.RequestingUserName;
++import javax.print.attribute.standard.SheetCollate;
++import javax.print.event.PrintJobAttributeListener;
++import javax.print.event.PrintJobListener;
++import javax.print.event.PrintServiceAttributeListener;
++
++/**
++ * The RISC OS printer as a javax.print service: whichever printer !Printers
++ * has chosen. Java 2D (Printable and Pageable) documents only; it prints on
++ * the driver's paper.
++ */
++final class RISCOSPrintService implements PrintService, SunPrinterJobService {
++
++    private static final DocFlavor[] FLAVORS = {
++        DocFlavor.SERVICE_FORMATTED.PAGEABLE,
++        DocFlavor.SERVICE_FORMATTED.PRINTABLE,
++    };
++
++    private static final java.util.List<Class<? extends Attribute>> CATEGORIES = java.util.List.of(
++        Copies.class, JobName.class, Media.class, OrientationRequested.class,
++        PageRanges.class, RequestingUserName.class, SheetCollate.class);
++
++    private static RISCOSPrintService service;
++
++    /** The printer !Printers has set up, or null if there's none. */
++    static synchronized RISCOSPrintService get() {
++        if (RISCOSPrinter.info() == null) {
++            return null;
++        }
++        if (service == null) {
++            service = new RISCOSPrintService();
++        }
++        return service;
++    }
++
++    private RISCOSPrintService() {}
++
++    @Override
++    public String getName() {
++        String n = RISCOSPrinter.name();
++        return n != null ? n : "RISC OS printer";
++    }
++
++    /** The driver's paper as a standard size, if it is one. */
++    private static MediaSizeName paper() {
++        int[] i = RISCOSPrinter.info();
++        if (i == null) {
++            return MediaSizeName.ISO_A4;
++        }
++        float w = (float) (i[4] / 72000.0 * 25.4), h = (float) (i[5] / 72000.0 * 25.4);
++        MediaSizeName m = MediaSize.findMedia(w, h, MediaSize.MM);
++        return m != null ? m : MediaSizeName.ISO_A4;
++    }
++
++    @Override
++    public DocPrintJob createPrintJob() {
++        return new Job();
++    }
++
++    @Override public void addPrintServiceAttributeListener(PrintServiceAttributeListener l) {}
++    @Override public void removePrintServiceAttributeListener(PrintServiceAttributeListener l) {}
++
++    @Override
++    public PrintServiceAttributeSet getAttributes() {
++        PrintServiceAttributeSet s = new HashPrintServiceAttributeSet();
++        s.add(new PrinterName(getName(), null));
++        s.add(RISCOSPrinter.info() != null ? PrinterIsAcceptingJobs.ACCEPTING_JOBS
++                                           : PrinterIsAcceptingJobs.NOT_ACCEPTING_JOBS);
++        s.add(new QueuedJobCount(0));
++        return AttributeSetUtilities.unmodifiableView(s);
++    }
++
++    @Override
++    @SuppressWarnings("unchecked")
++    public <T extends PrintServiceAttribute> T getAttribute(Class<T> category) {
++        if (category == null) {
++            throw new NullPointerException("category");
++        }
++        if (!PrintServiceAttribute.class.isAssignableFrom(category)) {
++            throw new IllegalArgumentException("Not a PrintServiceAttribute");
++        }
++        return (T) getAttributes().get(category);
++    }
++
++    @Override
++    public DocFlavor[] getSupportedDocFlavors() {
++        return FLAVORS.clone();
++    }
++
++    @Override
++    public boolean isDocFlavorSupported(DocFlavor flavor) {
++        for (DocFlavor f : FLAVORS) {
++            if (f.equals(flavor)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    @Override
++    public Class<?>[] getSupportedAttributeCategories() {
++        return CATEGORIES.toArray(new Class<?>[0]);
++    }
++
++    @Override
++    public boolean isAttributeCategorySupported(Class<? extends Attribute> category) {
++        if (category == null) {
++            throw new NullPointerException("category");
++        }
++        for (Class<?> c : CATEGORIES) {
++            if (c == category) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    @Override
++    public Object getDefaultAttributeValue(Class<? extends Attribute> category) {
++        if (!isAttributeCategorySupported(category)) {
++            return null;
++        }
++        if (category == Copies.class) {
++            return new Copies(1);
++        } else if (category == JobName.class) {
++            return new JobName("Java", Locale.getDefault());
++        } else if (category == Media.class) {
++            return paper();
++        } else if (category == OrientationRequested.class) {
++            return OrientationRequested.PORTRAIT;
++        } else if (category == PageRanges.class) {
++            return new PageRanges(1, Integer.MAX_VALUE);
++        } else if (category == RequestingUserName.class) {
++            return new RequestingUserName("", Locale.getDefault());
++        } else if (category == SheetCollate.class) {
++            return SheetCollate.UNCOLLATED;
++        }
++        return null;
++    }
++
++    @Override
++    public Object getSupportedAttributeValues(Class<? extends Attribute> category,
++                                              DocFlavor flavor, AttributeSet attributes) {
++        if (flavor != null && !isDocFlavorSupported(flavor)) {
++            throw new IllegalArgumentException("Not supported: " + flavor);
++        }
++        if (!isAttributeCategorySupported(category)) {
++            return null;
++        }
++        if (category == Copies.class) {
++            return new CopiesSupported(1, 999);
++        } else if (category == Media.class) {
++            return new Media[] { paper() };
++        } else if (category == OrientationRequested.class) {
++            return new OrientationRequested[] {
++                OrientationRequested.PORTRAIT, OrientationRequested.LANDSCAPE,
++                OrientationRequested.REVERSE_LANDSCAPE };
++        } else if (category == PageRanges.class) {
++            return new PageRanges[] { new PageRanges(1, Integer.MAX_VALUE) };
++        } else if (category == SheetCollate.class) {
++            return new SheetCollate[] { SheetCollate.UNCOLLATED, SheetCollate.COLLATED };
++        } else if (category == JobName.class) {
++            return new JobName("Java", Locale.getDefault());
++        } else if (category == RequestingUserName.class) {
++            return new RequestingUserName("", Locale.getDefault());
++        }
++        return null;
++    }
++
++    @Override
++    public boolean isAttributeValueSupported(Attribute attr, DocFlavor flavor, AttributeSet attributes) {
++        if (attr == null) {
++            throw new NullPointerException("attribute");
++        }
++        if (flavor != null && !isDocFlavorSupported(flavor)) {
++            throw new IllegalArgumentException("Not supported: " + flavor);
++        }
++        Class<? extends Attribute> c = attr.getCategory();
++        if (!isAttributeCategorySupported(c)) {
++            return false;
++        }
++        if (attr instanceof Copies k) {
++            return k.getValue() >= 1 && k.getValue() <= 999;
++        } else if (attr instanceof Media) {
++            return attr.equals(paper());
++        } else if (attr instanceof OrientationRequested) {
++            return attr != OrientationRequested.REVERSE_PORTRAIT;
++        }
++        return true;
++    }
++
++    @Override
++    public AttributeSet getUnsupportedAttributes(DocFlavor flavor, AttributeSet attributes) {
++        if (flavor != null && !isDocFlavorSupported(flavor)) {
++            throw new IllegalArgumentException("Not supported: " + flavor);
++        }
++        if (attributes == null) {
++            return null;
++        }
++        AttributeSet bad = new HashAttributeSet();
++        for (Attribute a : attributes.toArray()) {
++            try {
++                if (!isAttributeCategorySupported(a.getCategory()) || !isAttributeValueSupported(a, flavor, attributes)) {
++                    bad.add(a);
++                }
++            } catch (ClassCastException e) {
++                // not ours to judge
++            }
++        }
++        return bad.isEmpty() ? null : bad;
++    }
++
++    /** RISCOSPrinterJob prints for this service itself (not through a DocPrintJob). */
++    @Override
++    public boolean usesClass(Class<?> c) {
++        return c == RISCOSPrinterJob.class;
++    }
++
++    @Override
++    public ServiceUIFactory getServiceUIFactory() {
++        return null;
++    }
++
++    @Override
++    public boolean equals(Object o) {
++        return o instanceof RISCOSPrintService;
++    }
++
++    @Override
++    public int hashCode() {
++        return RISCOSPrintService.class.hashCode();
++    }
++
++    @Override
++    public String toString() {
++        return "RISC OS printer: " + getName();
++    }
++
++    /** A Java 2D document printed through RISCOSPrinterJob. */
++    private final class Job implements DocPrintJob {
++        @Override public PrintService getPrintService() { return RISCOSPrintService.this; }
++        @Override public javax.print.attribute.PrintJobAttributeSet getAttributes() {
++            return new javax.print.attribute.HashPrintJobAttributeSet();
++        }
++        @Override public void addPrintJobListener(PrintJobListener l) {}
++        @Override public void removePrintJobListener(PrintJobListener l) {}
++        @Override public void addPrintJobAttributeListener(PrintJobAttributeListener l, javax.print.attribute.PrintJobAttributeSet a) {}
++        @Override public void removePrintJobAttributeListener(PrintJobAttributeListener l) {}
++
++        @Override
++        public void print(Doc doc, PrintRequestAttributeSet attributes) throws PrintException {
++            DocFlavor flavor = doc.getDocFlavor();
++            if (!isDocFlavorSupported(flavor)) {
++                throw new PrintException("Only Java 2D documents (Printable, Pageable) can be printed on RISC OS: " + flavor);
++            }
++            try {
++                Object data = doc.getPrintData();
++                RISCOSPrinterJob job = new RISCOSPrinterJob();
++                job.setPrintService(RISCOSPrintService.this);
++                if (data instanceof Pageable p) {
++                    job.setPageable(p);
++                } else if (data instanceof Printable p) {
++                    job.setPrintable(p);
++                } else {
++                    throw new PrintException("Not a Printable or Pageable: " + data);
++                }
++                if (attributes != null) {
++                    job.print(attributes);
++                } else {
++                    job.print();
++                }
++            } catch (PrinterException | java.io.IOException e) {
++                throw new PrintException(e);
++            }
++        }
++    }
++}
+diff --git a/src/java.desktop/unix/classes/sun/print/RISCOSPrinter.java b/src/java.desktop/unix/classes/sun/print/RISCOSPrinter.java
+new file mode 100644
+index 000000000..02b656a16
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/print/RISCOSPrinter.java
+@@ -0,0 +1,98 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.print;
++
++/**
++ * The RISC OS printer driver (PDriver, as !Printers sets it up): its page
++ * and printable area, and printing a page as a raster (riscos_print.c in
++ * libriscoswimp).
++ */
++final class RISCOSPrinter {
++
++    static final boolean IS_RISCOS = "RISC OS".equals(System.getProperty("os.name"));
++
++    private static final boolean loaded;
++
++    static {
++        boolean ok = false;
++        if (IS_RISCOS) {
++            try {
++                load();
++                ok = true;
++            } catch (Throwable t) {
++                // the static build has no libriscoswimp: no printing
++            }
++        }
++        loaded = ok;
++    }
++
++    @SuppressWarnings("restricted")
++    private static void load() {
++        System.loadLibrary("riscoswimp");
++    }
++
++    private RISCOSPrinter() {}
++
++    /** Millipoints (1/72000 inch) per point. */
++    static final double MP = 1000.0;
++
++    /**
++     * The driver's state now: { type<<16|version, x dpi, y dpi, features,
++     * page width, height, printable left, bottom, right, top (millipoints) },
++     * or null when no printer driver is loaded (!Printers isn't running).
++     */
++    static int[] info() {
++        if (!loaded) {
++            return null;
++        }
++        try {
++            return infoNative();
++        } catch (Throwable t) {
++            return null;
++        }
++    }
++
++    /** The printer's name as !Printers shows it, or null. */
++    static String name() {
++        if (!loaded) {
++            return null;
++        }
++        byte[] b = driverName();
++        return b == null || b.length == 0 ? null : new String(b, java.nio.charset.StandardCharsets.ISO_8859_1);
++    }
++
++    static String error() {
++        byte[] b = lastError();
++        return b == null || b.length == 0 ? "the printer driver gave an error"
++                                          : new String(b, java.nio.charset.StandardCharsets.ISO_8859_1);
++    }
++
++    private static native int[] infoNative();
++    private static native byte[] driverName();
++    private static native byte[] lastError();
++    static native int startJob(String title);
++    static native boolean printPage(int handle, int[] tbgr, int w, int h, int page);
++    static native void endJob(int handle, boolean abort);
++}
+diff --git a/src/java.desktop/unix/classes/sun/print/RISCOSPrinterJob.java b/src/java.desktop/unix/classes/sun/print/RISCOSPrinterJob.java
+new file mode 100644
+index 000000000..af7379394
+--- /dev/null
++++ b/src/java.desktop/unix/classes/sun/print/RISCOSPrinterJob.java
+@@ -0,0 +1,225 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++package sun.print;
++
++import java.awt.print.PageFormat;
++import java.awt.print.Paper;
++import java.awt.print.Printable;
++import java.awt.print.PrinterException;
++
++/**
++ * java.awt.print on RISC OS: the printer that !Printers has set up. Each
++ * page is drawn by Java into a raster at {@code riscos.print.dpi} (default
++ * 150) and printed through the printer driver as a sprite filling the
++ * printable area, so any RISC OS printer driver can print it. The paper is
++ * the driver's: its size and printable area come from PDriver_PageSize.
++ */
++public final class RISCOSPrinterJob extends RasterPrinterJob {
++
++    private static final int DPI = Math.max(72, Math.min(600,
++            Integer.getInteger("riscos.print.dpi", 150)));
++
++    private int handle;                 // the job's printer: file, 0 if none
++    private int[] page;                 // the page's pixels, &00BBGGRR, top row first
++    private int pageW, pageH;
++    private int pageNumber;
++
++    public RISCOSPrinterJob() {
++    }
++
++    private static int[] driver() throws PrinterException {
++        int[] i = RISCOSPrinter.info();
++        if (i == null) {
++            throw new PrinterException("No printer is set up: run !Printers and choose a printer");
++        }
++        return i;
++    }
++
++    private static int[] driverOrNull() {
++        return RISCOSPrinter.info();
++    }
++
++    /** Millipoints as points (1/72 inch). */
++    private static double pts(int mp) {
++        return mp / RISCOSPrinter.MP;
++    }
++
++    /** Millipoints as device pixels. */
++    private static double px(int mp) {
++        return mp * (double) DPI / 72000.0;
++    }
++
++    @Override protected double getXRes() { return DPI; }
++    @Override protected double getYRes() { return DPI; }
++
++    // the driver's geometry, in device pixels; 0 (letting Java use its
++    // defaults) when there's no driver, which print() then reports
++
++    @Override protected double getPhysicalPrintableX(Paper p) {
++        int[] i = driverOrNull();
++        return i == null ? 0 : px(i[6]);
++    }
++
++    @Override protected double getPhysicalPrintableY(Paper p) {
++        int[] i = driverOrNull();
++        return i == null ? 0 : px(i[5] - i[9]);      // from the top: height - top
++    }
++
++    @Override protected double getPhysicalPrintableWidth(Paper p) {
++        int[] i = driverOrNull();
++        return i == null ? p.getImageableWidth() * DPI / 72.0 : px(i[8] - i[6]);
++    }
++
++    @Override protected double getPhysicalPrintableHeight(Paper p) {
++        int[] i = driverOrNull();
++        return i == null ? p.getImageableHeight() * DPI / 72.0 : px(i[9] - i[7]);
++    }
++
++    @Override protected double getPhysicalPageWidth(Paper p) {
++        int[] i = driverOrNull();
++        return i == null ? p.getWidth() * DPI / 72.0 : px(i[4]);
++    }
++
++    @Override protected double getPhysicalPageHeight(Paper p) {
++        int[] i = driverOrNull();
++        return i == null ? p.getHeight() * DPI / 72.0 : px(i[5]);
++    }
++
++    /** The driver's paper and printable area, portrait. */
++    @Override
++    public PageFormat defaultPage(PageFormat page) {
++        int[] i = driverOrNull();
++        if (i == null) {
++            return super.defaultPage(page);
++        }
++        PageFormat f = (PageFormat) page.clone();
++        f.setOrientation(PageFormat.PORTRAIT);
++        Paper p = new Paper();
++        setDriverPaper(p, i);
++        f.setPaper(p);
++        return f;
++    }
++
++    /** A page is printed on the driver's paper, within its printable area. */
++    @Override
++    protected void validatePaper(Paper orig, Paper newPaper) {
++        int[] i = driverOrNull();
++        if (i == null || orig == null || newPaper == null) {
++            super.validatePaper(orig, newPaper);
++            return;
++        }
++        setDriverPaper(newPaper, i);
++        // keep the program's margins where they're inside the printable area
++        double ix = Math.max(orig.getImageableX(), newPaper.getImageableX());
++        double iy = Math.max(orig.getImageableY(), newPaper.getImageableY());
++        double right = Math.min(orig.getImageableX() + orig.getImageableWidth(),
++                                newPaper.getImageableX() + newPaper.getImageableWidth());
++        double bottom = Math.min(orig.getImageableY() + orig.getImageableHeight(),
++                                 newPaper.getImageableY() + newPaper.getImageableHeight());
++        if (right > ix && bottom > iy) {
++            newPaper.setImageableArea(ix, iy, right - ix, bottom - iy);
++        }
++    }
++
++    private static void setDriverPaper(Paper p, int[] i) {
++        double w = pts(i[4]), h = pts(i[5]);
++        p.setSize(w, h);
++        p.setImageableArea(pts(i[6]), h - pts(i[9]), pts(i[8] - i[6]), pts(i[9] - i[7]));
++    }
++
++    @Override
++    protected void startDoc() throws PrinterException {
++        driver();
++        String title = getJobName();
++        handle = RISCOSPrinter.startJob(title == null || title.isEmpty() ? "Java" : title);
++        if (handle == 0) {
++            throw new PrinterException("Can't start printing: " + RISCOSPrinter.error());
++        }
++        pageNumber = 0;
++    }
++
++    @Override
++    protected void startPage(PageFormat format, Printable painter, int index, boolean paperChanged)
++            throws PrinterException {
++        int[] i = driver();
++        int w = (int) Math.round(px(i[8] - i[6]));
++        int h = (int) Math.round(px(i[9] - i[7]));
++        if (page == null || pageW != w || pageH != h) {
++            page = new int[w * h];
++            pageW = w;
++            pageH = h;
++        }
++        java.util.Arrays.fill(page, 0x00FFFFFF);     // white
++    }
++
++    /** A band, 3 bytes a pixel (B, G, R), at x, y in the printable area. */
++    @Override
++    protected void printBand(byte[] data, int x, int y, int width, int height) {
++        int[] p = page;
++        if (p == null) {
++            return;
++        }
++        for (int row = 0; row < height; row++) {
++            int py = y + row;
++            if (py < 0 || py >= pageH) {
++                continue;
++            }
++            int src = row * width * 3;
++            int dst = py * pageW;
++            for (int col = 0; col < width; col++, src += 3) {
++                int px = x + col;
++                if (px >= 0 && px < pageW) {
++                    p[dst + px] = (data[src] & 0xFF) << 16 | (data[src + 1] & 0xFF) << 8 | (data[src + 2] & 0xFF);
++                }
++            }
++        }
++    }
++
++    @Override
++    protected void endPage(PageFormat format, Printable painter, int index) throws PrinterException {
++        if (handle == 0 || page == null) {
++            return;
++        }
++        if (!RISCOSPrinter.printPage(handle, page, pageW, pageH, ++pageNumber)) {
++            throw new PrinterException("Printing failed: " + RISCOSPrinter.error());
++        }
++    }
++
++    @Override
++    protected void endDoc() throws PrinterException {
++        int h = handle;
++        handle = 0;
++        page = null;
++        RISCOSPrinter.endJob(h, false);
++    }
++
++    @Override
++    protected void abortDoc() {
++        int h = handle;
++        handle = 0;
++        page = null;
++        RISCOSPrinter.endJob(h, true);
++    }
++}
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_print.c b/src/java.desktop/unix/native/libriscoswimp/riscos_print.c
+new file mode 100644
+index 000000000..58556768c
+--- /dev/null
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_print.c
+@@ -0,0 +1,374 @@
++/*
++ * Copyright (c) 2026, Andrew Youll. All rights reserved.
++ * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
++ *
++ * This code is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2 only, as
++ * published by the Free Software Foundation.  Oracle designates this
++ * particular file as subject to the "Classpath" exception as provided
++ * by Oracle in the LICENSE file that accompanied this code.
++ *
++ * This code is distributed in the hope that it will be useful, but WITHOUT
++ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
++ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
++ * version 2 for more details (a copy is included in the LICENSE file that
++ * accompanied this code).
++ *
++ * You should have received a copy of the GNU General Public License version
++ * 2 along with this work; if not, write to the Free Software Foundation,
++ * Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
++ *
++ * Please contact Oracle, 500 Oracle Parkway, Redwood Shores, CA 94065 USA
++ * or visit www.oracle.com if you need additional information or have any
++ * questions.
++ */
++
++/*
++ * Printing through the RISC OS printer driver (PDriver, as set up by
++ * !Printers): the natives of sun.print.RISCOSPrinter.
++ *
++ * Java renders each page into a raster (RasterPrinterJob's bands, gathered
++ * into one page); here it becomes a 32 bpp sprite, plotted scaled to the
++ * printable area inside PDriver's rectangle loop, as a RISC OS program
++ * prints. That works with any printer driver: PostScript or bitmap.
++ *
++ *   info()                 { type<<16|version, x dpi, y dpi, features,
++ *                            page width, height, printable left, bottom,
++ *                            right, top (millipoints) }, or null with no
++ *                            printer driver
++ *   driverName()           the printer's name (PDriver_Info's R4)
++ *   startJob(title)        opens printer: and selects a job: the file
++ *                          handle, or 0 (lastError says why)
++ *   printPage(h, px, w, h, page)  one page: px is w x h words &00BBGGRR,
++ *                          top row first, filling the printable area
++ *   endJob(h, abort)       PDriver_EndJob or AbortJob, then closes printer:
++ *   lastError()            the last RISC OS error's message
++ */
++
++#include <jni.h>
++#include "riscos_latin1.h"
++#include <string.h>
++#include <stdlib.h>
++#include <kernel.h>
++
++#define OS_Find            0x0D
++#define OS_SpriteOp        0x2E
++#define PDriver_Info       0x80140
++#define PDriver_PageSize   0x80143
++#define PDriver_SelectJob  0x80145
++#define PDriver_EndJob     0x80148
++#define PDriver_AbortJob   0x80149
++#define PDriver_GiveRectangle 0x8014B
++#define PDriver_DrawPage   0x8014C
++#define PDriver_GetRectangle 0x8014D
++
++/* riscos_wimp.c: the print lock (no Wimp polls, redraws or window
++   updates while a page is sent; see there). Our plotting goes into a
++   selected job, so the job is selected only while it's held. */
++extern void riscos_print_lock(void);
++extern void riscos_print_unlock(void);
++
++static char last_error[256];
++static char job_title[128];
++
++static void note_at(_kernel_oserror *e, const char *where)
++{
++  if (e != NULL)
++    {
++      size_t n;
++      strncpy(last_error, e->errmess, sizeof last_error - 1);
++      last_error[sizeof last_error - 1] = 0;
++      n = strlen(last_error);
++      if (where != NULL && n + strlen(where) + 4 < sizeof last_error)
++        {
++          strcat(last_error, " (");
++          strcat(last_error, where);
++          strcat(last_error, ")");
++        }
++    }
++}
++
++#define note(e) note_at((e), NULL)
++
++JNIEXPORT jintArray JNICALL Java_sun_print_RISCOSPrinter_infoNative(JNIEnv *env, jclass cls)
++{
++  _kernel_swi_regs r;
++  _kernel_oserror *e;
++  jint v[10];
++  jintArray a;
++  if ((e = _kernel_swi(PDriver_Info, &r, &r)) != NULL)
++    {
++      note(e);
++      return NULL;
++    }
++  v[0] = r.r[0];
++  v[1] = r.r[1];
++  v[2] = r.r[2];
++  v[3] = r.r[3];
++  if ((e = _kernel_swi(PDriver_PageSize, &r, &r)) != NULL)
++    {
++      note(e);
++      return NULL;
++    }
++  v[4] = r.r[1];
++  v[5] = r.r[2];
++  v[6] = r.r[3];
++  v[7] = r.r[4];
++  v[8] = r.r[5];
++  v[9] = r.r[6];
++  a = (*env)->NewIntArray(env, 10);
++  if (a != NULL)
++    (*env)->SetIntArrayRegion(env, a, 0, 10, v);
++  return a;
++}
++
++JNIEXPORT jbyteArray JNICALL Java_sun_print_RISCOSPrinter_driverName(JNIEnv *env, jclass cls)
++{
++  _kernel_swi_regs r;
++  const char *name;
++  jsize n;
++  jbyteArray a;
++  if (_kernel_swi(PDriver_Info, &r, &r) != NULL || r.r[4] == 0)
++    return NULL;
++  name = (const char *) r.r[4];
++  for (n = 0; n < 256 && name[n] >= 32; n++)
++    ;
++  a = (*env)->NewByteArray(env, n);
++  if (a != NULL)
++    (*env)->SetByteArrayRegion(env, a, 0, n, (const jbyte *) name);
++  return a;
++}
++
++JNIEXPORT jbyteArray JNICALL Java_sun_print_RISCOSPrinter_lastError(JNIEnv *env, jclass cls)
++{
++  jsize n = (jsize) strlen(last_error);
++  jbyteArray a = (*env)->NewByteArray(env, n);
++  if (a != NULL)
++    (*env)->SetByteArrayRegion(env, a, 0, n, (const jbyte *) last_error);
++  return a;
++}
++
++JNIEXPORT jint JNICALL Java_sun_print_RISCOSPrinter_startJob(JNIEnv *env, jclass cls, jstring jtitle)
++{
++  const char *title = riscos_get_latin1(env, jtitle);
++  _kernel_swi_regs r;
++  _kernel_oserror *e;
++  int handle;
++  last_error[0] = 0;
++  r.r[0] = 0x83;                        /* openout, no path */
++  r.r[1] = (int) "printer:";
++  if ((e = _kernel_swi(OS_Find, &r, &r)) != NULL || r.r[0] == 0)
++    {
++      note(e);
++      if (title != NULL)
++        riscos_release_latin1(title);
++      return 0;
++    }
++  handle = r.r[0];
++  /* (PDriver keeps the title's address: a copy of our own) */
++  strncpy(job_title, title != NULL ? title : "Java", sizeof job_title - 1);
++  job_title[sizeof job_title - 1] = 0;
++  if (title != NULL)
++    riscos_release_latin1(title);
++  riscos_print_lock();
++  r.r[0] = handle;
++  r.r[1] = (int) job_title;
++  e = _kernel_swi(PDriver_SelectJob, &r, &r);
++  if (e == NULL)
++    {
++      /* not current while Java draws the pages (or the desktop redraws) */
++      _kernel_swi_regs d;
++      d.r[0] = 0;
++      d.r[1] = 0;
++      _kernel_swi(PDriver_SelectJob, &d, &d);
++    }
++  riscos_print_unlock();
++  if (e != NULL)
++    {
++      note(e);
++      r.r[0] = 0;
++      r.r[1] = handle;
++      _kernel_swi(OS_Find, &r, &r);
++      return 0;
++    }
++  return handle;
++}
++
++JNIEXPORT jboolean JNICALL Java_sun_print_RISCOSPrinter_printPage(JNIEnv *env, jclass cls, jint handle,
++                                                                  jintArray jpx, jint w, jint h, jint page)
++{
++  _kernel_swi_regs r;
++  _kernel_oserror *e = NULL;
++  int ps[10];
++  int rect[4], matrix[4], pos[2], scale[4];
++  int *area, *spr;
++  size_t bytes = (size_t) w * h * 4, total = 16 + 44 + bytes;
++  int x_os, y_os;
++  int more, id, strips;
++  const char *where = "";
++
++  if (w <= 0 || h <= 0)
++    return JNI_TRUE;
++  if ((e = _kernel_swi(PDriver_PageSize, &r, &r)) != NULL)
++    {
++      note_at(e, "PageSize");
++      return JNI_FALSE;
++    }
++  ps[3] = r.r[3];
++  ps[4] = r.r[4];
++  ps[5] = r.r[5];
++  ps[6] = r.r[6];
++  x_os = (ps[5] - ps[3]) / 400;         /* the printable area, OS units (400 mp each) */
++  y_os = (ps[6] - ps[4]) / 400;
++  if (x_os <= 0 || y_os <= 0)
++    return JNI_FALSE;
++
++  /* the page as a 32 bpp sprite (TBGR words), named "page" */
++  area = (int *) malloc(total);
++  if (area == NULL)
++    {
++      strcpy(last_error, "Not enough memory to print the page");
++      return JNI_FALSE;
++    }
++  area[0] = (int) total;
++  area[1] = 1;
++  area[2] = 16;
++  area[3] = (int) total;
++  spr = area + 4;
++  spr[0] = (int) (44 + bytes);
++  memset(spr + 1, 0, 12);
++  memcpy(spr + 1, "page", 4);
++  spr[4] = w - 1;                       /* width in words, less one */
++  spr[5] = h - 1;
++  spr[6] = 0;
++  spr[7] = 31;
++  spr[8] = 44;
++  spr[9] = 44;                          /* no mask */
++  spr[10] = (6 << 27) | (90 << 14) | (90 << 1) | 1;   /* 32 bpp, 90 dpi */
++  (*env)->GetIntArrayRegion(env, jpx, 0, w * h, (jint *) (spr + 11));
++
++  riscos_print_lock();
++  r.r[0] = handle;
++  r.r[1] = (int) job_title;
++  where = "SelectJob";
++  if ((e = _kernel_swi(PDriver_SelectJob, &r, &r)) != NULL)
++    {
++      riscos_print_unlock();
++      goto failed_unlocked;
++    }
++
++  /* one rectangle: the printable area, unscaled, at its place on the page */
++  rect[0] = 0;
++  rect[1] = 0;
++  rect[2] = x_os;
++  rect[3] = y_os;
++  matrix[0] = 1 << 16;
++  matrix[1] = 0;
++  matrix[2] = 0;
++  matrix[3] = 1 << 16;
++  pos[0] = ps[3];
++  pos[1] = ps[4];
++  r.r[0] = 1;
++  r.r[1] = (int) rect;
++  r.r[2] = (int) matrix;
++  r.r[3] = (int) pos;
++  r.r[4] = (int) 0xFFFFFF00;            /* white behind it */
++  where = "GiveRectangle";
++  if ((e = _kernel_swi(PDriver_GiveRectangle, &r, &r)) != NULL)
++    goto failed;
++
++  /* the sprite's natural size is 2 OS units a pixel (90 dpi): scaled to fill */
++  scale[0] = x_os;
++  scale[1] = y_os;
++  scale[2] = w * 2;
++  scale[3] = h * 2;
++
++  r.r[0] = 1;                           /* copies: RasterPrinterJob repeats pages itself */
++  r.r[1] = (int) rect;
++  r.r[2] = page;
++  r.r[3] = 0;
++  where = "DrawPage";
++  if ((e = _kernel_swi(PDriver_DrawPage, &r, &r)) != NULL)
++    goto failed;
++  more = r.r[0];
++  id = r.r[2];
++  (void) id;
++  /* (a driver gives a page in strips: a few hundred at most; a guard
++     against a loop that never ends, which would hold the desktop) */
++  for (strips = 0; more != 0; strips++)
++    {
++      if (strips >= 100000)
++        {
++          strcpy(last_error, "The printer driver didn't finish the page");
++          r.r[0] = 0;
++          r.r[1] = 0;
++          _kernel_swi(PDriver_SelectJob, &r, &r);
++          riscos_print_unlock();
++          free(area);
++          return JNI_FALSE;
++        }
++      _kernel_swi_regs s;
++      s.r[0] = 52 + 512;                /* PutSpriteScaled, by pointer */
++      s.r[1] = (int) area;
++      s.r[2] = (int) spr;
++      s.r[3] = 0;
++      s.r[4] = 0;
++      s.r[5] = 0;                       /* overwrite */
++      s.r[6] = (int) scale;
++      s.r[7] = 0;                       /* (32 bpp: no translation table) */
++      where = "PutSpriteScaled";
++      if ((e = _kernel_swi(OS_SpriteOp, &s, &s)) != NULL)
++        goto failed;
++      r.r[1] = (int) rect;
++      where = "GetRectangle";
++      if ((e = _kernel_swi(PDriver_GetRectangle, &r, &r)) != NULL)
++        goto failed;
++      more = r.r[0];
++    }
++  r.r[0] = 0;
++  r.r[1] = 0;
++  _kernel_swi(PDriver_SelectJob, &r, &r);
++  riscos_print_unlock();
++  free(area);
++  return JNI_TRUE;
++
++failed:
++  {
++    _kernel_swi_regs d;
++    d.r[0] = 0;
++    d.r[1] = 0;
++    note_at(e, where);
++    _kernel_swi(PDriver_SelectJob, &d, &d);
++    riscos_print_unlock();
++    free(area);
++    return JNI_FALSE;
++  }
++failed_unlocked:
++  note_at(e, where);
++  free(area);
++  return JNI_FALSE;
++}
++
++JNIEXPORT void JNICALL Java_sun_print_RISCOSPrinter_endJob(JNIEnv *env, jclass cls, jint handle, jboolean abort)
++{
++  _kernel_swi_regs r;
++  _kernel_oserror *e;
++  if (handle == 0)
++    return;
++  riscos_print_lock();
++  r.r[0] = handle;
++  r.r[1] = (int) job_title;
++  _kernel_swi(PDriver_SelectJob, &r, &r);
++  r.r[0] = handle;
++  e = _kernel_swi(abort ? PDriver_AbortJob : PDriver_EndJob, &r, &r);
++  if (e != NULL)
++    {
++      note(e);
++      r.r[0] = handle;
++      _kernel_swi(PDriver_AbortJob, &r, &r);
++    }
++  r.r[0] = 0;
++  r.r[1] = handle;
++  _kernel_swi(OS_Find, &r, &r);
++  riscos_print_unlock();
++}
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_sprites.c b/src/java.desktop/unix/native/libriscoswimp/riscos_sprites.c
+index cd61b78a7..f8eeee844 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_sprites.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_sprites.c
+@@ -25,6 +25,7 @@
+  *                              tool sprites (window furniture: scroll bar
+  *                              arrows, wells, sliders), as { w, h, ARGB... }
+  *                              at screen pixel size, or null
++ *   RWimp.decodeSpriteFile(bytes)  a sprite file's first sprite, the same way
+  *
+  * Carried over from riscos-gtk's gdk/riscos/gdkwimptheme-riscos.c (the same
+  * author's), which found on the Pi how RISC OS 5 keeps its tool sprites.
+@@ -589,3 +590,34 @@ JNIEXPORT jintArray JNICALL Java_sun_awt_riscos_RWimp_sprite(JNIEnv *env, jclass
+   (*env)->ReleaseStringUTFChars(env, jname, name);
+   return result;
+ }
++
++/* RWimp.decodeSpriteFile(bytes): the first sprite of a sprite file (&FF9:
++   a sprite area without its first word), as { w, h, ARGB... } at screen
++   pixel size, or null. For pasting a picture from the clipboard. */
++JNIEXPORT jintArray JNICALL Java_sun_awt_riscos_RWimp_decodeSpriteFile(JNIEnv *env, jclass cls, jbyteArray jfile)
++{
++  jsize n = (*env)->GetArrayLength(env, jfile);
++  int *buf;
++  const int *spr;
++  int first;
++  jintArray result = NULL;
++  if (n < 12 + 44)
++    return NULL;
++  buf = (int *) malloc((size_t) n + 4);
++  if (buf == NULL)
++    return NULL;
++  buf[0] = n + 4;                         /* the area's size, which a file leaves out */
++  (*env)->GetByteArrayRegion(env, jfile, 0, n, (jbyte *) (buf + 1));
++  first = buf[2];
++  if (buf[1] >= 1 && first >= 16 && first + 44 <= n + 4)
++    {
++      spr = (const int *) ((char *) buf + first);
++      /* (a picture: bigger than looks_like_sprite allows for icons) */
++      if (spr[0] > 44 && first + spr[0] <= n + 4 && spr[4] >= 0 && spr[4] < 65536 &&
++          spr[5] >= 0 && spr[5] < 65536 && spr[6] >= 0 && spr[6] < 32 && spr[7] >= 0 && spr[7] < 32 &&
++          spr[8] >= 44 && spr[8] < spr[0] && spr[9] >= 44 && spr[9] <= spr[0])
++        result = to_java(env, spr);
++    }
++  free(buf);
++  return result;
++}
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index c43cb86ee..ecfa9db21 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -173,6 +173,23 @@ static void wlock_release(void)
+ }
+ #define LOCK() wlock_acquire(__func__)
+ #define UNLOCK() wlock_release()
++
++/* Printing (riscos_print.c): while a page goes to the printer driver,
++   everything our task plots goes into the print job, and the task mustn't
++   poll the Wimp. So the page is sent holding the print lock, which the
++   Wimp thread takes around Wimp_PollIdle, and the window lock, which its
++   redraws and Java's window updates take. */
++static pthread_mutex_t plock = PTHREAD_MUTEX_INITIALIZER;
++void riscos_print_lock(void)
++{
++  pthread_mutex_lock(&plock);
++  wlock_acquire("printing");
++}
++void riscos_print_unlock(void)
++{
++  wlock_release();
++  pthread_mutex_unlock(&plock);
++}
+ static int task;              /* our task handle, 0 before init */
+ static JavaVM *jvm;
+ 
+@@ -842,11 +859,14 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_poll(JNIEnv *env, jclass cls, j
+     stats[1]++;
+   r.r[3] = (int)fwd;
+   vfp = vfp_mine();
++  pthread_mutex_lock(&plock);            /* not while a page is printing */
+   if (swi(Wimp_PollIdle, &r) != NULL)
+     {
++      pthread_mutex_unlock(&plock);
+       vfp_reclaim(vfp);
+       return -1;
+     }
++  pthread_mutex_unlock(&plock);
+   vfp_reclaim(vfp);
+   reason = r.r[0];
+   if (fwd != NULL)
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c b/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
+index 64e671bba..17b154696 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c
+@@ -33,6 +33,8 @@
+  *   RWimp.startTask(command)      Wimp_StartTask (URLOpen_<scheme>, without AcornURI)
+  *   RWimp.varExists(name)         whether a system variable is set
+  *   RWimp.objectType(roPath)      OS_File 17's object type
++ *   RWimp.riscosPath(unixPath)    a java.io.File path as RISC OS names it
++ *   RWimp.fileType(roPath)        a file's filetype (&1000 directory, &2000 application)
+  */
+ 
+ #include <jni.h>
+@@ -248,3 +250,51 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_objectType(JNIEnv *env, jclass
+   riscos_release_latin1(name);
+   return e == NULL ? r.r[0] : 0;
+ }
++
++/* RWimp.riscosPath(unixPath): the RISC OS name of a java.io.File path
++   (UnixLib's __riscosify_std), in the machine's alphabet; null if none */
++JNIEXPORT jbyteArray JNICALL Java_sun_awt_riscos_RWimp_riscosPath(JNIEnv *env, jclass cls, jstring jpath)
++{
++  const char *path = riscos_get_latin1(env, jpath);
++  char ro[1024];
++  int type = 0;
++  jbyteArray a = NULL;
++  if (path == NULL)
++    return NULL;
++  if (__riscosify_std(path, 0, ro, sizeof ro, &type) != NULL)
++    {
++      jsize n = (jsize) strlen(ro);
++      a = (*env)->NewByteArray(env, n);
++      if (a != NULL)
++        (*env)->SetByteArrayRegion(env, a, 0, n, (const jbyte *) ro);
++    }
++  riscos_release_latin1(path);
++  return a;
++}
++
++/* RWimp.fileType(roPath): a file's filetype (OS_File 23), &1000 for a
++   directory, &2000 for an application, -1 if there's nothing there */
++JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_fileType(JNIEnv *env, jclass cls, jstring jname)
++{
++  const char *name = riscos_get_latin1(env, jname);
++  _kernel_swi_regs r;
++  _kernel_oserror *e;
++  int t = -1;
++  if (name == NULL)
++    return -1;
++  r.r[0] = 23;
++  r.r[1] = (int) name;
++  e = _kernel_swi(OS_File, &r, &r);
++  if (e == NULL && r.r[0] != 0)
++    {
++      if (r.r[0] == 2)
++        {
++          const char *leaf = strrchr(name, '.');
++          t = (leaf != NULL ? leaf[1] : name[0]) == '!' ? 0x2000 : 0x1000;
++        }
++      else
++        t = r.r[6];
++    }
++  riscos_release_latin1(name);
++  return t;
++}
+-- 
+2.43.0
+

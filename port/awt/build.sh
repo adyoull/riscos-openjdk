@@ -12,7 +12,8 @@ $T-gcc -O2 -marm -fPIC -Wall -I$INC -I$INC/linux -c ${OPENJDK_WORK:-$HOME/openjd
 $T-gcc -O2 -marm -fPIC -Wall -I$INC -I$INC/linux -c ${OPENJDK_WORK:-$HOME/openjdk-work}/jdk/src/src/java.desktop/unix/native/libriscoswimp/riscos_pointer.c -o riscos_pointer.o
 $T-gcc -O2 -marm -fPIC -Wall -I$INC -I$INC/linux -c ${OPENJDK_WORK:-$HOME/openjdk-work}/jdk/src/src/java.desktop/unix/native/libriscoswimp/riscos_xfer.c -o riscos_xfer.o
 $T-gcc -O2 -marm -fPIC -Wall -I$INC -I$INC/linux -c ${OPENJDK_WORK:-$HOME/openjdk-work}/jdk/src/src/java.desktop/unix/native/libriscoswimp/riscos_iconbar.c -o riscos_iconbar.o
-$T-gcc -shared -nodefaultlibs -o libriscoswimp.so riscos_wimp.o riscos_sprites.o riscos_xfer.o riscos_pointer.o riscos_iconbar.o -Wl,-soname,libriscoswimp.so \
+$T-gcc -O2 -marm -fPIC -Wall -I$INC -I$INC/linux -c ${OPENJDK_WORK:-$HOME/openjdk-work}/jdk/src/src/java.desktop/unix/native/libriscoswimp/riscos_print.c -o riscos_print.o
+$T-gcc -shared -nodefaultlibs -o libriscoswimp.so riscos_wimp.o riscos_sprites.o riscos_xfer.o riscos_pointer.o riscos_iconbar.o riscos_print.o -Wl,-soname,libriscoswimp.so \
   -Wl,--hash-style=sysv -Wl,-Bsymbolic-functions -Wl,-z,noexecstack -lgcc
 rm -rf java/out && mkdir -p java/out
 ${JAVAC:-/usr/lib/jvm/java-25-openjdk-amd64/bin/javac} --release 25 -d java/out java/SwingDemo.java
