@@ -38,5 +38,10 @@ Mesa 26.1.6 (GLES 3.1 too), all in hardware through RISC3D. JoglCube at
 320x240, asked for 60 fps: GLJPanel 49 fps, GLCanvas 42 fps (with the
 toolkit's adaptive polling, 0042; before it 33 and 23). Known: a crash in
 libEGL at exit, after the program has finished (handed to MESA); NEWT
-isn't done; a GLCanvas in a scrolled ScrollPane isn't placed right
-(untested).
+isn't done. A GLCanvas inside a ScrollPane follows the scroll but isn't
+clipped to the viewport: a work-area EGL surface draws its whole rectangle,
+so part of it can cover the scroll bars (untested; GLJPanel has no such
+limit). After long uptime, javagl may fail to start with "Insufficient
+memory for application": SOManager places new libraries above any gap left
+by expired ones, and javagl loads about 38 MB of libraries. It goes once
+the cached libraries expire (30 min) or after a restart.
