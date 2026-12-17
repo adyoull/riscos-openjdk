@@ -13,8 +13,8 @@ threads can run on the worker cores. What changed, newest first, is in
 **Desktop (since 12 Dec; port build 42, 17 Dec).** Swing and AWT programs open
 ordinary Wimp windows (toolkit `sun.awt.riscos`, natives in
 `libriscoswimp`), with a RISC OS look and feel. They behave as RISC OS
-programs do: Swing menu bars become Wimp menus on Menu; the clipboard and
-drag and drop work with other applications; titles end in " *" when a
+programs do: Swing menu bars become Wimp menus on Menu; the clipboard works both ways and files
+can be dropped onto windows; titles end in " *" when a
 document is modified; PreQuit (desktop shutdown) asks about unsaved work;
 text is in the machine's alphabet; text is anti-aliased in the desktop's
 fonts (Homerton, Trinity, Corpus) with DejaVu and a bundled Noto Emoji as
@@ -24,7 +24,7 @@ cuts start-up by about a third. Tested with ImageJ, Logisim-evolution,
 Jython and NASA WorldWind Java (which opens and loads its maps; its globe
 does not show yet).
 
-**OpenGL.** `bin.javagl` is java linked with JOGL 2.5 (`lib.jogl`), drawing
+**OpenGL.** `bin.javagl` is java linked with JOGL (`lib.jogl`), drawing
 through riscos-mesa's EGL (`!MesaLibs`) on the Pi 4's V3D. A GLCanvas in a
 window or a ScrollPane works (JoglCube about 39 fps).
 
