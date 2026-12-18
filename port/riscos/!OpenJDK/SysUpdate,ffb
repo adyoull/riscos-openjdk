@@ -3,8 +3,8 @@
 30 REM !Run runs it. It does nothing unless !System has an older ARMEABISupport than Resources'
 40 REM one; then it asks, and if the answer is OK keeps the old copy in <Choices$Write>.OpenJDK and
 50 REM copies the new one over it. If the answer is Cancel it doesn't ask again for that version.
-60 ON ERROR END
-70 DIM buf% 512, e% 260
+60 DIM buf% 512, e% 260
+70 ON ERROR ON ERROR OFF : r% = FNask("OpenJDK couldn't update !System's ARMEABISupport: " + REPORT$ + " (line " + STR$ERL + ")", 1) : END
 80 dir$ = FNvar("OpenJDK$Dir") : IF dir$ = "" THEN END
 90 new$ = dir$ + ".Resources.ARMEABISupport"
 100 IF FNtype(new$) <> 1 THEN END
@@ -37,52 +37,59 @@
 370   IF ch$ <> "" THEN f% = OPENOUT(ch$ + ".SysUpdate") : BPUT#f%, oldv$ : CLOSE#f%
 380   END
 390 ENDIF
-400 IF ch$ <> "" THEN OSCLI "Copy " + old$ + " " + ch$ + ".ARMEABISupport-" + oldv$ + " ~C~V F"
-410 OSCLI "Copy " + new$ + " " + old$ + " ~C~V F"
-420 IF FNver(old$) = newv$ THEN
-430   r% = FNask("!System's ARMEABISupport is now " + newv$ + ". If an older one is already running, restart the computer to use it.", 1)
-440 ELSE
-450   r% = FNask("!System's ARMEABISupport couldn't be updated: install it with PackMan.", 1)
-460 ENDIF
-470 END
-480 :
-490 DEF FNvar(v$)
-500 LOCAL n%, f%
-510 SYS "XOS_ReadVarVal", v$, buf%, 511, 0, 3 TO ,,n% ;f%
-520 IF f% AND 1 THEN =""
-530 buf%?n% = 13
-540 =$buf%
-550 :
-560 DEF FNstr(p%)
-570 LOCAL s$
-580 WHILE ?p% >= 32 : s$ += CHR$?p% : p% += 1 : ENDWHILE
-590 =s$
-600 :
-610 DEF FNtype(f$)
-620 LOCAL t%, f%
-630 SYS "XOS_File", 17, f$ TO t% ;f%
-640 IF f% AND 1 THEN =0
-650 =t%
-660 :
-670 REM a module file's version: the number after the tab(s) in its help string
-680 DEF FNver(f$)
-690 LOCAL h%, o%, s$, c%, v$
-700 h% = OPENIN(f$) : IF h% = 0 THEN =""
-710 PTR#h% = &14 : o% = BGET#h% + (BGET#h% << 8) + (BGET#h% << 16) + (BGET#h% << 24)
-720 IF o% <= 0 OR o% >= EXT#h% THEN CLOSE#h% : =""
-730 PTR#h% = o%
-740 REPEAT c% = BGET#h% : IF c% >= 32 OR c% = 9 THEN s$ += CHR$c%
-750 UNTIL c% = 0 OR EOF#h% OR LEN(s$) > 80
-760 CLOSE#h%
-770 c% = INSTR(s$, CHR$9) : IF c% = 0 THEN =""
-780 WHILE MID$(s$, c%, 1) = CHR$9 OR MID$(s$, c%, 1) = " " : c% += 1 : ENDWHILE
-790 WHILE INSTR("0123456789.", MID$(s$, c%, 1)) AND c% <= LEN(s$) : v$ += MID$(s$, c%, 1) : c% += 1 : ENDWHILE
-800 =v$
-810 :
-820 REM an error box titled OpenJDK, asking (flags 3: OK and Cancel) or telling (1: OK)
-830 DEF FNask(m$, b%)
-840 LOCAL r%, c%
-850 c% = 1 : IF b% = 3 THEN c% = 4
-860 !e% = 0 : $(e% + 4) = LEFT$(m$, 250)
-870 SYS "Wimp_ReportError", e%, b% OR &100 OR (c% << 9), "OpenJDK" TO , r%
-880 =r%
+400 REM copy (OS_FSControl 26, flags 2: force); "." in the version is "/" in a file name
+410 IF ch$ <> "" THEN SYS "OS_FSControl", 26, old$, ch$ + ".ARMEABISupport-" + FNslash(oldv$), 2
+420 SYS "OS_FSControl", 26, new$, old$, 2
+430 IF FNver(old$) = newv$ THEN
+440   r% = FNask("!System's ARMEABISupport is now " + newv$ + ". If an older one is already running, restart the computer to use it.", 1)
+450 ELSE
+460   r% = FNask("!System's ARMEABISupport couldn't be updated: install it with PackMan.", 1)
+470 ENDIF
+480 END
+490 :
+500 DEF FNvar(v$)
+510 LOCAL n%, f%
+520 SYS "XOS_ReadVarVal", v$, buf%, 511, 0, 3 TO ,,n% ;f%
+530 IF f% AND 1 THEN =""
+540 buf%?n% = 13
+550 =$buf%
+560 :
+570 DEF FNstr(p%)
+580 LOCAL s$
+590 WHILE ?p% >= 32 : s$ += CHR$?p% : p% += 1 : ENDWHILE
+600 =s$
+610 :
+620 DEF FNslash(v$)
+630 LOCAL i%
+640 FOR i% = 1 TO LEN(v$) : IF MID$(v$, i%, 1) = "." THEN MID$(v$, i%, 1) = "/"
+650 NEXT
+660 =v$
+670 :
+680 DEF FNtype(f$)
+690 LOCAL t%, f%
+700 SYS "XOS_File", 17, f$ TO t% ;f%
+710 IF f% AND 1 THEN =0
+720 =t%
+730 :
+740 REM a module file's version: the number after the tab(s) in its help string
+750 DEF FNver(f$)
+760 LOCAL h%, o%, s$, c%, v$
+770 h% = OPENIN(f$) : IF h% = 0 THEN =""
+780 PTR#h% = &14 : o% = BGET#h% + (BGET#h% << 8) + (BGET#h% << 16) + (BGET#h% << 24)
+790 IF o% <= 0 OR o% >= EXT#h% THEN CLOSE#h% : =""
+800 PTR#h% = o%
+810 REPEAT c% = BGET#h% : IF c% >= 32 OR c% = 9 THEN s$ += CHR$c%
+820 UNTIL c% = 0 OR EOF#h% OR LEN(s$) > 80
+830 CLOSE#h%
+840 c% = INSTR(s$, CHR$9) : IF c% = 0 THEN =""
+850 WHILE MID$(s$, c%, 1) = CHR$9 OR MID$(s$, c%, 1) = " " : c% += 1 : ENDWHILE
+860 WHILE INSTR("0123456789.", MID$(s$, c%, 1)) AND c% <= LEN(s$) : v$ += MID$(s$, c%, 1) : c% += 1 : ENDWHILE
+870 =v$
+880 :
+890 REM an error box titled OpenJDK, asking (flags 3: OK and Cancel) or telling (1: OK)
+900 DEF FNask(m$, b%)
+910 LOCAL r%, c%
+920 c% = 1 : IF b% = 3 THEN c% = 4
+930 !e% = 0 : $(e% + 4) = LEFT$(m$, 250)
+940 SYS "Wimp_ReportError", e%, b% OR &100 OR (c% << 9), "OpenJDK" TO , r%
+950 =r%

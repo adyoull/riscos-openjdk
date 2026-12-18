@@ -18,7 +18,7 @@ RMEnsure SharedUnixLibrary 1.16 Error OpenJDK needs SharedUnixLibrary 1.16 or la
 RMEnsure ARMEABISupport 0 IfThere System:Modules.ARMEABISupport Then RMLoad System:Modules.ARMEABISupport
 RMEnsure ARMEABISupport 0 RMLoad <OpenJDK$Dir>.Resources.ARMEABISupport
 RMEnsure ARMEABISupport 1.08 X RMLoad <OpenJDK$Dir>.Resources.ARMEABISupport
-RMEnsure ARMEABISupport 1.08 Error OpenJDK needs ARMEABISupport 1.08 or later, and an older one is in use. Restart the computer; to stop it loading at all, install 1.08 with PackMan.
+RMEnsure ARMEABISupport 1.08 Error OpenJDK needs ARMEABISupport 1.08 or later, and an older one is in use. Double-click !OpenJDK to update !System's copy (or install 1.08 with PackMan), then restart the computer.
 | Floating point: Java is built for hard float, and each thread's VFP
 | registers are kept by VFPSupport (in RISC OS 5's ROM)
 RMEnsure VFPSupport 0 IfThere System:Modules.VFPSupport Then RMLoad System:Modules.VFPSupport
