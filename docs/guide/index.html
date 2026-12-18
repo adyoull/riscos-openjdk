@@ -132,7 +132,7 @@ pre code { background:none; padding:0; }
 <h4>What you need</h4>
 <ul>
 <li>RISC OS 5 on an ARMv7 or later machine (a Raspberry Pi 2, 3 or 4, for example). A Raspberry Pi 4 is recommended.</li>
-<li>From PackMan: <b>SharedUnixLibrary</b> 1.16 or later, <b>ARMEABISupport</b> 1.08 or later, and <b>!SharedLibs</b> with <code>ld-riscos/so/2</code> (GCCSDK 8 or later) and its SOManager module in <code>!Boot.Resources</code>. <b>VFPSupport</b> is in RISC OS 5&rsquo;s ROM. Double-clicking !OpenJDK, the <code>java</code> commands and the applications RiscJAR makes all load these first, or say which one is missing.</li>
+<li>From PackMan: <b>SharedUnixLibrary</b> 1.16 or later, <b>ARMEABISupport</b> 1.08 or later (!OpenJDK carries 1.08 and loads it if your computer has none), and <b>!SharedLibs</b> with <code>ld-riscos/so/2</code> (GCCSDK 8 or later) and its SOManager module in <code>!Boot.Resources</code>. <b>VFPSupport</b> is in RISC OS 5&rsquo;s ROM. Double-clicking !OpenJDK, the <code>java</code> commands and the applications RiscJAR makes all load these first, or say which one is missing.</li>
 <li>For programs that use OpenGL (<a href="#ch7">Chapter 7</a>): <b>!MesaLibs</b>, also from PackMan, in <code>!Boot.Resources</code>.</li>
 <li>About 120 MB of disc space, and a WimpSlot of at least 4000K free for each Java program.</li>
 </ul>

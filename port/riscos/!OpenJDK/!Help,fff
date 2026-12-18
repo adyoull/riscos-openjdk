@@ -9,7 +9,8 @@ java.management, java.rmi, java.prefs, java.scripting, javac
 
 Needs
 -----
-  SharedUnixLibrary 1.16 or later, ARMEABISupport 1.08 or later, and a
+  SharedUnixLibrary 1.16 or later, ARMEABISupport 1.08 or later (!OpenJDK
+  carries 1.08 in Resources and loads it if the computer has none), and a
   !SharedLibs with ld-riscos/so/2 (GCCSDK 8 or later) and its SOManager
   module in !Boot.Resources: PackMan has them. VFPSupport too, which RISC
   OS 5 has in ROM.
@@ -189,7 +190,8 @@ The port was written with Anthropic's Claude as an AI coding assistant;
 Andrew Youll directs the work and tests on a Raspberry Pi 4.
 Noto Emoji (lib.fonts) is licensed under the SIL Open Font License 1.1
 (lib.fonts.NotoEmoji-OFL).
-JOGL, GlueGen, JNA's native library, libffi, fontconfig and expat are
-included under their own licences: see legal.riscos-port.
+JOGL, GlueGen, JNA's native library, libffi, fontconfig, expat and the
+ARMEABISupport module are included under their own licences: see
+legal.riscos-port.
 Java and OpenJDK are trademarks or registered trademarks of Oracle and/or
 its affiliates.

@@ -12,6 +12,8 @@ libffi 3.4.6, inside libjnidispatch               libffi-LICENSE (MIT)
 fontconfig and expat, linked into Java's font
 code (libfontmanager)                             fontconfig-COPYING,
                                                   expat-COPYING (MIT-style)
+ARMEABISupport 1.08 (Resources), GCCSDK's
+build                                             ARMEABISupport-COPYING (MIT)
 Noto Emoji (lib.fonts)                            lib.fonts.NotoEmoji-OFL
 
 The RISC OS port's changes to JOGL and JNA are in the port's source

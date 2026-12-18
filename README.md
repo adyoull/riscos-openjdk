@@ -154,7 +154,7 @@ later with the SONAME-by-leaf match (`RCD=` names the checkout).
          java.prefs-libs java.management-libs jdk.management-libs java.desktop-libs
     ../port/ro-mixed-link.sh       # -> romixed/bin/java, romixed/lib/...
 
-On RISC OS (needs SharedUnixLibrary 1.16+, ARMEABISupport 1.08+, VFPSupport,
+On RISC OS (needs SharedUnixLibrary 1.16+, ARMEABISupport 1.08+ (carried in !OpenJDK.Resources), VFPSupport,
 and a !SharedLibs with `ld-riscos/so/2` and SOManager; `!OpenJDK.Modules`
 loads or checks them all), tell the loader where the libraries are, by the
 program's leaf name:

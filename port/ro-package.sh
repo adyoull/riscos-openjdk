@@ -32,7 +32,7 @@ set -e
 J=${OPENJDK_WORK:-$HOME/openjdk-work}/jdk; P=$(cd "$(dirname "$0")" && pwd)
 M=$J/romixed; I=$J/roimg/image; D=$J/dist/'!OpenJDK'
 rm -rf $J/dist; mkdir -p "$D"
-for f in "$P"/riscos/'!OpenJDK'/*; do cp "$f" "$D/"; done
+for f in "$P"/riscos/'!OpenJDK'/*; do cp -r "$f" "$D/"; done
 mkdir -p "$D/bin" "$D/lib/server"
 cp $M/bin/java "$D/bin/java,e1f"
 for f in $M/lib/*.so; do cp $f "$D/lib/$(basename $f),e1f"; done
