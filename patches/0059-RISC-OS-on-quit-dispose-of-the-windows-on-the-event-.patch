@@ -1,0 +1,62 @@
+From b9820b7aba3af7b5b578b919beb43a2d695a822a Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 13:05:45 +0000
+Subject: [PATCH] RISC OS: on quit, dispose of the windows on the event thread
+ before exiting
+
+---
+ .../unix/classes/sun/awt/riscos/RToolkit.java | 33 ++++++++++++++++++-
+ 1 file changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 1bf298566..6d6db5005 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -115,12 +115,43 @@ public static boolean desktopAvailable() {
+     static void exitSoon() {
+         if (!quitting) {
+             quitting = true;
+-            Thread q = new Thread(() -> Runtime.getRuntime().exit(0), "RISC OS quit");
++            Thread q = new Thread(() -> {
++                closeWindowsFirst();
++                Runtime.getRuntime().exit(0);
++            }, "RISC OS quit");
+             q.setDaemon(true);
+             q.start();
+         }
+     }
+ 
++    /**
++     * Before the exit: dispose of the windows on the event thread, waiting
++     * at most 2 s for it. Components that hold native things let them go
++     * there, as they would on a window's close: JOGL's GLCanvas destroys its
++     * EGL context. Without this, the shutdown hooks closed the EGL display
++     * while the event thread could still be repainting a GLCanvas, and with
++     * MWC's cores running both at once a quit after moving WorldWind's globe
++     * printed "Error freeing OpenGL context ... 0x3008" (18 Dec).
++     */
++    private static void closeWindowsFirst() {
++        java.util.concurrent.FutureTask<Void> t = new java.util.concurrent.FutureTask<>(() -> {
++            for (java.awt.Window w : java.awt.Window.getWindows()) {
++                try {
++                    w.dispose();
++                } catch (Throwable e) {
++                    // carry on: the program is quitting anyway
++                }
++            }
++            return null;
++        });
++        try {
++            java.awt.EventQueue.invokeLater(t);
++            t.get(2, java.util.concurrent.TimeUnit.SECONDS);
++        } catch (Throwable e) {
++            // the event thread is busy or gone: exit regardless
++        }
++    }
++
+     private static volatile boolean closingAll;
+ 
+     /**
+-- 
+2.43.0
+

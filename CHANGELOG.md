@@ -3,6 +3,23 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 18 Dec 2026 (afternoon) — package 46: quitting a JOGL program under MWC (0059)
+
+- **0059 (toolkit):** on Message_Quit, the windows are disposed of on the
+  event thread (waiting at most 2 s) before Java exits. JOGL's GLCanvas then
+  destroys its EGL context there, as it does when a window closes. Before,
+  the shutdown hooks could close the EGL display while the event thread was
+  still repainting. With MWC on, once in three quits after moving
+  WorldWind's globe, the program printed "Error freeing OpenGL context ...
+  error code 0x3008" (it still quit, exit code 0). With 0059, quits straight
+  after moving and zooming the globe were clean, and SwingDemo still quits.
+- **Tested on the Pi with MWC 1.06:** WorldWind made by RiscJAR 0.12
+  (`!Globe2`), with MWC on. The globe draws, turns and zooms with 24 to 29
+  Java threads on the worker cores, no thread faults, and quits cleanly.
+- The User Guide's RiscJAR window, WorldWind, Info box and Java details
+  pictures were retaken for port 46. The guide has a new picture of the
+  start-up error box.
+
 ## 18 Dec 2026 — the heap fits the address space (0058), RiscJAR 0.12
 
 Release testing with MesaLibs 20.3.5-30 found Logisim and WorldWind, both
