@@ -11,6 +11,13 @@ UnixLib 5.0.3.14; OpenGL needs riscos-mesa's !MesaLibs 20.3.5-30 or later.
 Tested on a Raspberry Pi 4 (RISC OS 5.31) with MWC 1.06's worker cores off
 and on. The entries below are the work leading to it.
 
+ARMEABISupport 1.08 is included, in `!OpenJDK.Resources` (GCCSDK's build, MIT
+licence). `Modules` loads it when the computer has none, or has an older one
+that nothing is using yet. When !System has an older one (1.03, say),
+double-clicking !OpenJDK offers to copy 1.08 over it (`SysUpdate`), keeping
+the old one in `<Choices$Write>.OpenJDK`; Cancel isn't asked again for that
+version.
+
 ## 18 Dec 2026 (afternoon) — package 47: Java checks its modules wherever it starts
 
 - **`!OpenJDK.Modules`** (new Obey file) loads, or stops with a clear

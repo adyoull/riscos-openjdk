@@ -12,6 +12,9 @@
 | See !Help.
 Set OpenJDK$Dir <Obey$Dir>
 Run <OpenJDK$Dir>.!Boot
+| If !System has an older ARMEABISupport than the one !OpenJDK carries,
+| offer to update it (see SysUpdate; it asks first)
+IfThere <OpenJDK$Dir>.SysUpdate Then BASIC -quit <OpenJDK$Dir>.SysUpdate
 | The modules and libraries Java needs (see Modules)
 Obey <OpenJDK$Dir>.Modules
 | (!RunImage makes the class data sharing archive when it's missing or
