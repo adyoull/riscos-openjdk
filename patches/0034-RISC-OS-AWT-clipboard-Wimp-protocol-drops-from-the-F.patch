@@ -1,9 +1,9 @@
-From 87d64721c090ad12681a91851fdef70aa5f3bcb1 Mon Sep 17 00:00:00 2001
+From 2f00d24f4ad90ac3bbaeab8ceeed02faa0716429 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 21:21:31 +0000
-Subject: [PATCH] RISC OS AWT: clipboard (Wimp protocol), drops from the Filer
- and other programs, pointer shapes, iconised windows' sprite and name, Wimp
- messages and files natives
+Subject: [PATCH 34/59] RISC OS AWT: clipboard (Wimp protocol), drops from the
+ Filer and other programs, pointer shapes, iconised windows' sprite and name,
+ Wimp messages and files natives
 
 ---
  .../classes/sun/awt/riscos/RClipboard.java    | 227 ++++++++++++++++

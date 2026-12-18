@@ -1,8 +1,8 @@
-From 07f8107b9dd56f04ec9bb499b1a32668ee7a5c89 Mon Sep 17 00:00:00 2001
+From d86c90f34f63cbd58a813afb9246302814810306 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 18:53:02 +0000
-Subject: [PATCH] RISC OS AWT: the Wimp bars follow the scroll pane under the
- pointer, else the focused one, else the largest; all panes' Swing bars
+Subject: [PATCH 31/59] RISC OS AWT: the Wimp bars follow the scroll pane under
+ the pointer, else the focused one, else the largest; all panes' Swing bars
  squeezed
 
 ---

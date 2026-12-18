@@ -1,14 +1,13 @@
-From 4a840921c20488bc4582314d23e40bdbfe213829 Mon Sep 17 00:00:00 2001
+From dbeeb10ab08964dfd985ad5d7dfd6d319fb75d79 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 18:24:33 +0000
-Subject: [PATCH 16/20] RISC OS: ProcessBuilder with a bare command name
+Subject: [PATCH 16/59] RISC OS: ProcessBuilder with a bare command name
 
 UnixLib's execve hands a name without a path to the OS as a * command,
 which doesn't fail back when there is nothing to run. Look where the OS
 will (Alias$name, module commands, Run$Path) and fail with ENOENT, so
 Java throws "Cannot run program" as on Linux. PATH isn't searched: the
 OS doesn't use it.
-
 ---
  src/java.base/unix/native/libjava/childproc.c | 75 ++++++++++++++++++-
  1 file changed, 74 insertions(+), 1 deletion(-)

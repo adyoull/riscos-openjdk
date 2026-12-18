@@ -1,8 +1,8 @@
-From 9a4e934e81cf068b03283626854a41ed8ed57c46 Mon Sep 17 00:00:00 2001
+From 1b5661e7de1788edcfaa5825093093c62621d467 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 13:50:47 +0000
-Subject: [PATCH] RISC OS AWT: window-lock watchdog (a thread waiting 2 s says
- on stderr who holds the lock and where it was taken)
+Subject: [PATCH 44/59] RISC OS AWT: window-lock watchdog (a thread waiting 2 s
+ says on stderr who holds the lock and where it was taken)
 
 ---
  .../unix/native/libriscoswimp/riscos_wimp.c   | 49 ++++++++++++++++---

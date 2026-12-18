@@ -1,9 +1,9 @@
-From a6c08b1b5292ab489dcb6f36806ac3d09b9335e3 Mon Sep 17 00:00:00 2001
+From a709d1d0be2f3bacb1d88f6b0a46d8c1d5eac3f6 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 11:59:47 +0000
-Subject: [PATCH] RISC OS AWT: GL views for OpenGL libraries (riscos.glview
- desktop property): work area rectangle, re-entrant window lock, EGL surfaces
- plotted in redraws and updates
+Subject: [PATCH 40/59] RISC OS AWT: GL views for OpenGL libraries
+ (riscos.glview desktop property): work area rectangle, re-entrant window
+ lock, EGL surfaces plotted in redraws and updates
 
 ---
  .../unix/classes/sun/awt/riscos/RToolkit.java |  57 +++++++++

@@ -1,8 +1,8 @@
-From ecaf39338716fdd1805d4f7291d1b8df4b8e70f2 Mon Sep 17 00:00:00 2001
+From cdf9377bc6033707bd5bd2f619fc324508529fe7 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 20:53:58 +0000
-Subject: [PATCH] RISC OS: jna.boot.library.path defaults to the JDK's lib
- (JNA's native part is linked in)
+Subject: [PATCH 55/59] RISC OS: jna.boot.library.path defaults to the JDK's
+ lib (JNA's native part is linked in)
 
 ---
  .../share/classes/jdk/internal/util/SystemProps.java        | 6 ++++++

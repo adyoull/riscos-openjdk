@@ -1,7 +1,7 @@
-From 6eef7d520d7d66d4ccea0195536b531ee2e6f369 Mon Sep 17 00:00:00 2001
+From b40bcca11ec0f6c1b2bdef89625e109f06075987 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 10:26:51 +0000
-Subject: [PATCH 14/20] RISC OS: read Java$MWC once, straight away (UnixLib's
+Subject: [PATCH 14/59] RISC OS: read Java$MWC once, straight away (UnixLib's
  getenv buffer is reused)
 
 The launcher kept getenv("Java$MWC")'s pointer across pthread_create (the
@@ -10,7 +10,6 @@ bytes: one build went to the workers, the next didn't. Decide at once.
 
 Pi (MWC 0.46, UnixLib rc65): Par 2.28x with Java$MWC, 0.98x without;
 StackOverflowError and NPE on the workers pass (UnixLib$MWCFaults 1).
-
 ---
  src/java.base/unix/native/libjli/java_md.c | 12 ++++++++----
  1 file changed, 8 insertions(+), 4 deletions(-)

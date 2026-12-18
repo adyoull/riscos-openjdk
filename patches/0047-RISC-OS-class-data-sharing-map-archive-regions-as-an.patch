@@ -1,7 +1,7 @@
-From 004f192d05cacdf90742712befe0555f72959926 Mon Sep 17 00:00:00 2001
+From 1273e90b168070748b4c8ea613f210356908efab Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 16:09:53 +0000
-Subject: [PATCH 47/49] RISC OS: class data sharing: map archive regions as
+Subject: [PATCH 47/59] RISC OS: class data sharing: map archive regions as
  anonymous memory read from the file (no file mappings at a fixed place)
 
 ---

@@ -1,7 +1,7 @@
-From 7fa737b31e4fe3b2a193f3b5644ac21fce200b79 Mon Sep 17 00:00:00 2001
+From 815af4a0f0009db769cc4646ba66a4e6ad5ccdab Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 19:03:18 +0000
-Subject: [PATCH 17/20] RISC OS: networking (NetworkInterface, poll selector,
+Subject: [PATCH 17/59] RISC OS: networking (NetworkInterface, poll selector,
  no blocking socket calls)
 
 - NetworkInterface: interfaces and IPv4 addresses from UnixLib's getifaddrs,
@@ -12,7 +12,6 @@ Subject: [PATCH 17/20] RISC OS: networking (NetworkInterface, poll selector,
   stopped. Sockets are now always non-blocking underneath (as for virtual
   threads) and blocking operations wait in UnixLib's user-mode poll, at most
   100 ms at a time, so a close is seen.
-
 ---
  .../sun/nio/ch/DefaultSelectorProvider.java   |  15 ++-
  .../sun/nio/ch/DatagramChannelImpl.java       |   4 +-

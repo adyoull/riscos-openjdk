@@ -1,7 +1,7 @@
-From e2beb834598f68193291c3789def7eba9f4a7730 Mon Sep 17 00:00:00 2001
+From de46d972f76c63d8544db0e5536736a5d719b016 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 16:09:53 +0000
-Subject: [PATCH 49/49] RISC OS AWT: behave as RISC OS programs do: text in the
+Subject: [PATCH 49/59] RISC OS AWT: behave as RISC OS programs do: text in the
  machine's alphabet (Acorn Latin1 extras, UTF8), titles with the program's
  name and ' *' when modified, PreQuit and the icon bar's Quit close windows as
  their close icons would (Cancel stops a shut-down), Swing menu bars as Wimp

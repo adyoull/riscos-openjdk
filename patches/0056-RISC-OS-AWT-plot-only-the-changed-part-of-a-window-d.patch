@@ -1,8 +1,8 @@
-From e685050ea0a5d1d397569093190cf6a4353bffff Mon Sep 17 00:00:00 2001
+From ddc767ac8efd29f8ff20475b8fb0d32bee253d75 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 21:25:41 +0000
-Subject: [PATCH] RISC OS AWT: plot only the changed part of a window; don't
- idle while Java threads are busy
+Subject: [PATCH 56/59] RISC OS AWT: plot only the changed part of a window;
+ don't idle while Java threads are busy
 
 ---
  .../unix/native/libriscoswimp/riscos_wimp.c   | 66 +++++++++++++++----

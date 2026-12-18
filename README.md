@@ -113,8 +113,11 @@ logging, xml, charsets, zipfs, server, http, https, dns, javac; then the test di
 
 Needs the RISC OS cross toolchain (crossdev, GCC 10.2,
 `arm-riscos-gnueabihf`) with UnixLib 5.0.3.14 (released 17 Dec 2026; package 44 is linked with it), and a JDK 25 on the
-build machine. The scripts use `$OPENJDK_WORK/jdk` (source in `src/`, this
-`port/` beside it) and `/opt/rtc/tc`; change `J=` and `T=` at their tops.
+build machine. The scripts work in `$OPENJDK_WORK` (default
+`$HOME/openjdk-work`): the JDK in `jdk/` (source in `jdk/src/`, this
+repository's `port/` beside it), this repository as `riscos-openjdk/`, JOGL in
+`jogamp/` and JNA in `jna-src/`.
+The toolchain is in `/opt/rtc/tc`; change `T=` at the scripts' tops.
 
     git clone https://github.com/openjdk/jdk25u.git src
     cd src && git checkout -b riscos jdk-25.0.5-ga && git am ../patches/*.patch
@@ -201,6 +204,12 @@ cores.
   JavaFX or LWJGL; JNA needs 5.0 or later (port/jna). OpenGL is 2.1
   (compatibility).
   See `docs/real-app-issues.md`.
+
+## Credits
+
+The RISC OS port is by Andrew Youll. It was written with Anthropic's
+Claude as an AI coding assistant; Andrew directs the work and tests on a
+Raspberry Pi 4.
 
 ## Copyright and licence
 

@@ -1,8 +1,8 @@
-From a756a91dccfd4652c3e1a35ea79d87055abf25cf Mon Sep 17 00:00:00 2001
+From 55db2c940cb9dcfb4fe990a8a86fa56ccbffbf4e Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 18:00:03 +0000
-Subject: [PATCH] RISC OS AWT: keep copying after drawing (slow first paints on
- MWC workers were copied half done)
+Subject: [PATCH 28/59] RISC OS AWT: keep copying after drawing (slow first
+ paints on MWC workers were copied half done)
 
 ---
  .../classes/sun/awt/riscos/RWindowPeer.java   | 20 +++++++++++++++++--

@@ -1,7 +1,7 @@
-From c2dafa3bd40d3e501252ad76193b02f1f5eca5a8 Mon Sep 17 00:00:00 2001
+From 6658745bdbbdce91fd81256928eaf66bcd61f1a6 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 22:19:04 +0000
-Subject: [PATCH 19/20] RISC OS: java.desktop headless with fontconfig and the
+Subject: [PATCH 19/59] RISC OS: java.desktop headless with fontconfig and the
  desktop's fonts
 
 - libjsound isn't built (no ALSA); a RISC OS backend is to follow
@@ -10,7 +10,6 @@ Subject: [PATCH 19/20] RISC OS: java.desktop headless with fontconfig and the
   adds the riscos-gtk converter's OpenType copies of the desktop fonts and
   prefers Homerton/Trinity/Corpus for sans-serif/serif/monospace
 - CFF-flavoured OpenType accepted on RISC OS as on Linux
-
 ---
  make/modules/java.desktop/Lib.gmk             |  4 +++-
  .../unix/native/common/awt/fontpath.c         | 22 +++++++++++++++++--

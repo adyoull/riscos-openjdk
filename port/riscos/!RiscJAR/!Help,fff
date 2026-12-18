@@ -51,3 +51,6 @@ its windows when they are iconised.
 Copyright (c) 2026, Andrew Youll. GPLv2 with the Classpath Exception,
 as OpenJDK. The helper's source is riscjar-helper/RiscJARHelper.java in
 the RISC OS OpenJDK port.
+
+RiscJAR was written with Anthropic's Claude as an AI coding assistant;
+Andrew Youll directs the work and tests on a Raspberry Pi 4.

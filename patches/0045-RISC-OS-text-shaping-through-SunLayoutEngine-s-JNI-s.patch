@@ -1,7 +1,7 @@
-From 11ab80d6dd304c6300008bee2f03b5715d75f6ab Mon Sep 17 00:00:00 2001
+From 5a2819224aee5137b697ab6a9ad46c34f0a282dc Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 16:09:51 +0000
-Subject: [PATCH 45/49] RISC OS: text shaping through SunLayoutEngine's JNI
+Subject: [PATCH 45/59] RISC OS: text shaping through SunLayoutEngine's JNI
  shaper when the FFM native linker isn't there (JDK 25's HBShaper needs it;
  Logisim drew nothing but its canvas)
 

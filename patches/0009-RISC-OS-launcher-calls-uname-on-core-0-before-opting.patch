@@ -1,7 +1,7 @@
-From b15ce334b8a29e329c779720d16356f5125f4446 Mon Sep 17 00:00:00 2001
+From f92c2d6bd399d54c5463b137ac6cc73d6159dbbe Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 16:50:06 +0000
-Subject: [PATCH 09/20] RISC OS: launcher calls uname() on core 0 before opting
+Subject: [PATCH 09/59] RISC OS: launcher calls uname() on core 0 before opting
  in to MWC (port wraps uname)
 
 UnixLib's uname reads the CPU ID register after XOS_EnterOS, which a worker
@@ -10,7 +10,6 @@ core forwards to core 0, so the MRC is undefined on the worker. The port's
 
 Tested on the Pi 4 (MWC 0.44, UnixLib rc57) with Java$MWC=1: -version,
 Bench, Gc (77 safepoints) and Par (2.56x with 4 threads) all run.
-
 ---
  src/java.base/unix/native/libjli/java_md.c | 8 ++++++++
  1 file changed, 8 insertions(+)

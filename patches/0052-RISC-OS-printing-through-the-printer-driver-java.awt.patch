@@ -1,9 +1,9 @@
-From 88fa99ce0dbd0c8bba434a74a496022454accbc6 Mon Sep 17 00:00:00 2001
+From 18cff6dfa4e15f70e8e4e5435aba8cbe801761aa Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 20:11:09 +0000
-Subject: [PATCH] RISC OS: printing through the printer driver (java.awt.print,
- javax.print), dragging out of Java (java.awt.dnd), clipboard pictures (PNG,
- sprite, JPEG)
+Subject: [PATCH 52/59] RISC OS: printing through the printer driver
+ (java.awt.print, javax.print), dragging out of Java (java.awt.dnd), clipboard
+ pictures (PNG, sprite, JPEG)
 
 ---
  .../sun/print/PlatformPrinterJobProxy.java    |   3 +

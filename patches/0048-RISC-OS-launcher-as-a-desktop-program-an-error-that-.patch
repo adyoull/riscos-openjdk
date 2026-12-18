@@ -1,7 +1,7 @@
-From c311f15f49fd34d1fbc9c2efe79ef07d47144c2a Mon Sep 17 00:00:00 2001
+From 0ab6dd54f720a80229e7f76f04d8a101a98f7ad4 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 16:09:53 +0000
-Subject: [PATCH 48/49] RISC OS launcher: as a desktop program: an error that
+Subject: [PATCH 48/59] RISC OS launcher: as a desktop program: an error that
  ends main before any window is shown in an error box; a program still running
  a second after main ends becomes a background Wimp task (the toolkit takes it
  over); RISC OS paths for -XX:SharedArchiveFile and -XX:ErrorFile

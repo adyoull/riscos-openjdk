@@ -1,7 +1,7 @@
-From a2171a52051e0575084c57fe87124dfb8cc25828 Mon Sep 17 00:00:00 2001
+From 0d7a9b1cc09c5c9c6f68f835b9a815ffc998db53 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 16:09:52 +0000
-Subject: [PATCH 46/49] RISC OS: jdk.net builds (no SO_PEERCRED or
+Subject: [PATCH 46/59] RISC OS: jdk.net builds (no SO_PEERCRED or
  IP_MTU_DISCOVER in UnixLib: reported as unsupported)
 
 ---

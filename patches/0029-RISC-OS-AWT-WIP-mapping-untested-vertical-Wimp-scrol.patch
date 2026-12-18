@@ -1,8 +1,9 @@
-From 36257cbc6edd4cacfed03367552cac5210ee784f Mon Sep 17 00:00:00 2001
+From 7d5c9498ca5a53d2dccc62f2eea23b9dfd74244a Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 18:33:56 +0000
-Subject: [PATCH] RISC OS AWT (WIP, mapping untested): vertical Wimp scroll bar
- so the adjust-size icon shows; the bar drives the window's main JScrollPane
+Subject: [PATCH 29/59] RISC OS AWT (WIP, mapping untested): vertical Wimp
+ scroll bar so the adjust-size icon shows; the bar drives the window's main
+ JScrollPane
 
 ---
  .../unix/classes/sun/awt/riscos/RToolkit.java |  1 +

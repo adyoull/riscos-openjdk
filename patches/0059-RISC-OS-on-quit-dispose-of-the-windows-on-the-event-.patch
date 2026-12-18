@@ -1,8 +1,8 @@
-From b9820b7aba3af7b5b578b919beb43a2d695a822a Mon Sep 17 00:00:00 2001
+From a38d0ffc4f886461e5672b8795934777ed32b0b2 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 13:05:45 +0000
-Subject: [PATCH] RISC OS: on quit, dispose of the windows on the event thread
- before exiting
+Subject: [PATCH 59/59] RISC OS: on quit, dispose of the windows on the event
+ thread before exiting
 
 ---
  .../unix/classes/sun/awt/riscos/RToolkit.java | 33 ++++++++++++++++++-

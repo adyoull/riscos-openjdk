@@ -1,14 +1,13 @@
-From 1c8855c4d29d165a861788e9817ac6934ee99be8 Mon Sep 17 00:00:00 2001
+From 14d3455e11f12569e0591b77b97f3987d53e4d3b Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:05:01 +0000
-Subject: [PATCH 04/20] RISC OS M1: java -version and Hello run on the Pi
+Subject: [PATCH 04/59] RISC OS M1: java -version and Hello run on the Pi
  (interpreter, static)
 
 - static launcher: SetExecname from argv[0]/JAVA_HOME
 - sched_getcpu syscall fallback returns CPU 0
 - no stack guard pages (UnixLib thread stacks aren't mmap regions)
 - path separator ';' (RISC OS paths contain ':') in VM, launcher and path.separator
-
 ---
  src/hotspot/os/linux/os_linux.cpp             | 11 ++++++++++
  src/hotspot/os/linux/os_linux.inline.hpp      |  6 ++++++

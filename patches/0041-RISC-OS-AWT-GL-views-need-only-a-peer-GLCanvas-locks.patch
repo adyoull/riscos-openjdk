@@ -1,7 +1,7 @@
-From 52222bf3cb77c2ce7bbfcd6a76e67af477784264 Mon Sep 17 00:00:00 2001
+From b87047e48f8c905141e6612e15655289914f93ea Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 12:22:56 +0000
-Subject: [PATCH 41/42] RISC OS AWT: GL views need only a peer (GLCanvas locks
+Subject: [PATCH 41/59] RISC OS AWT: GL views need only a peer (GLCanvas locks
  in addNotify); riscos.awt.pollcs
 
 ---

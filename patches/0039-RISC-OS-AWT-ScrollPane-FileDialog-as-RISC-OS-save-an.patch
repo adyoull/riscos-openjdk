@@ -1,8 +1,8 @@
-From 1f79a624ce45c7f0ff6f0289c4cfe12bec244e3c Mon Sep 17 00:00:00 2001
+From ecd80cd4ca3f13b3265527fafddf1c7f4e2f9c84 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 08:21:57 +0000
-Subject: [PATCH] RISC OS AWT: ScrollPane, FileDialog as RISC OS save and load
- boxes; painting fixes
+Subject: [PATCH 39/59] RISC OS AWT: ScrollPane, FileDialog as RISC OS save and
+ load boxes; painting fixes
 
 ScrollPane: a heavyweight container with Swing JScrollBars along its
 edges, in step with its Adjustables; its child moves with them and is

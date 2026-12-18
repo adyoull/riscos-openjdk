@@ -1,7 +1,7 @@
-From e65ad29bc2f88daa284519802d797d1449bfbec8 Mon Sep 17 00:00:00 2001
+From cd627f1973b6060ec143de734bc83b6df0c25e5f Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 23:12:06 +0000
-Subject: [PATCH] RISC OS: mixed-linked build (conf riscos-mixed)
+Subject: [PATCH 21/59] RISC OS: mixed-linked build (conf riscos-mixed)
 
 The JDK's libraries as shared libraries loaded by ld-riscos/so/2, with
 UnixLib, libstdc++ and libgcc in the program (riscos-crossdev MIXED.md).
@@ -15,7 +15,6 @@ UnixLib, libstdc++ and libgcc in the program (riscos-crossdev MIXED.md).
 - os::jvm_path: <home>/lib/server/libjvm.so when mixed.
 - Lib.gmk: RISC OS jsound when the conf name says riscos (CC is the
   mixed-link wrapper).
-
 ---
  make/modules/java.desktop/Lib.gmk             |  5 +-
  src/hotspot/os/linux/os_linux.cpp             |  8 +-

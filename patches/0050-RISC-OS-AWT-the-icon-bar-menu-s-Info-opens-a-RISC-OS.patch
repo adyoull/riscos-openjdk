@@ -1,9 +1,9 @@
-From 4aa019d3ecf4ba13cfbbb4d3bf943808221f2297 Mon Sep 17 00:00:00 2001
+From 596c3d97c31b6de3d961530baf459906a452faeb Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 16:52:33 +0000
-Subject: [PATCH] RISC OS AWT: the icon bar menu's Info opens a RISC OS Info
- box (About this program: Name, Purpose, Author, Version, Java), as a submenu
- window; menu items can show a window as their submenu
+Subject: [PATCH 50/59] RISC OS AWT: the icon bar menu's Info opens a RISC OS
+ Info box (About this program: Name, Purpose, Author, Version, Java), as a
+ submenu window; menu items can show a window as their submenu
 
 ---
  .../unix/classes/sun/awt/riscos/RIconBar.java |  61 +++++++--

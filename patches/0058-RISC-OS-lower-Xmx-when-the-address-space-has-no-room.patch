@@ -1,8 +1,8 @@
-From 4d2326c06aa0816012b4ae088b7b94cd74256b13 Mon Sep 17 00:00:00 2001
+From d90d19c17d783f01c4f87fa671fea4a1c86fb5d6 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 11:30:31 +0000
-Subject: [PATCH] RISC OS: lower -Xmx when the address space has no room for
- the heap
+Subject: [PATCH 58/59] RISC OS: lower -Xmx when the address space has no room
+ for the heap
 
 ---
  src/java.base/unix/native/libjli/java_md.c | 136 +++++++++++++++++++++

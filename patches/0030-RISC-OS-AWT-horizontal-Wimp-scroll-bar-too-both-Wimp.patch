@@ -1,8 +1,8 @@
-From 28be7bedff6944adb8d4b8c0f15bf61176aea279 Mon Sep 17 00:00:00 2001
+From f99ebbc6d9a50f55a3b1105223cadac8617fb7a9 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 18:45:35 +0000
-Subject: [PATCH] RISC OS AWT: horizontal Wimp scroll bar too; both Wimp bars
- drive the main JScrollPane (tested)
+Subject: [PATCH 30/59] RISC OS AWT: horizontal Wimp scroll bar too; both Wimp
+ bars drive the main JScrollPane (tested)
 
 ---
  .../unix/classes/sun/awt/riscos/RToolkit.java |  2 +-

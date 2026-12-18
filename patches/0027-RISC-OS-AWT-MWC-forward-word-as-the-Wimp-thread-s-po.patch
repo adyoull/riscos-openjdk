@@ -1,8 +1,8 @@
-From b6b8e8dbfdd0e220e528cd4722b693140ad98426 Mon Sep 17 00:00:00 2001
+From d38ed5f3b07fca22577c8ab415c632a575e0565d Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 13:20:06 +0000
-Subject: [PATCH] RISC OS AWT: MWC forward word as the Wimp thread's poll word
- (workers' SWIs served at once)
+Subject: [PATCH 27/59] RISC OS AWT: MWC forward word as the Wimp thread's poll
+ word (workers' SWIs served at once)
 
 ---
  .../unix/native/libriscoswimp/riscos_wimp.c   | 64 ++++++++++++++++++-

@@ -1,8 +1,8 @@
-From 1811fb5e0a95a067f9410e8f30056a31e200d6fe Mon Sep 17 00:00:00 2001
+From c30c2f2cccd1c7b8e3f9f22e9fc890c9f59969d4 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 19:55:25 +0000
-Subject: [PATCH] RISC OS AWT: slab buttons; scroll bar strips composed into
- opaque images; Message_Quit exits on its own thread (never on the Wimp
+Subject: [PATCH 33/59] RISC OS AWT: slab buttons; scroll bar strips composed
+ into opaque images; Message_Quit exits on its own thread (never on the Wimp
  thread); press/release/paint tracing
 
 ---

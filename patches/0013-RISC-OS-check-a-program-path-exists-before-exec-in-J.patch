@@ -1,13 +1,12 @@
-From e06b697c8416a9f3a6b525672adc8b75b337e2b6 Mon Sep 17 00:00:00 2001
+From a95e6888ef8c6bf825f0689cb0c3ced3ac62f07a Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 08:03:26 +0000
-Subject: [PATCH 13/20] RISC OS: check a program path exists before exec in
+Subject: [PATCH 13/59] RISC OS: check a program path exists before exec in
  JDK_execvpe (also the execvp branch)
 
 Tested on the Pi with UnixLib rc63: ProcessBuilder passes in full on core 0
 and with Java$MWC (missing program -> IOException ENOENT); StackOverflowError
 on core 0: 1000 overflows, 20 threads.
-
 ---
  src/java.base/unix/native/libjava/childproc.c | 15 +++++++++++++++
  1 file changed, 15 insertions(+)

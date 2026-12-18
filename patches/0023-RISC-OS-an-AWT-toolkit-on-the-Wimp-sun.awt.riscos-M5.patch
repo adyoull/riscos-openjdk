@@ -1,8 +1,8 @@
-From c943e871e1e5ae46bbc5c990fa3f36027d1fe178 Mon Sep 17 00:00:00 2001
+From 489edd3caf401c4cd342847558ac50f1724ffc2c Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 10:03:50 +0000
-Subject: [PATCH] RISC OS: an AWT toolkit on the Wimp (sun.awt.riscos), M5
- stage 2
+Subject: [PATCH 23/59] RISC OS: an AWT toolkit on the Wimp (sun.awt.riscos),
+ M5 stage 2
 
 RToolkit (SunToolkit), RGraphicsEnvironment/Device/Config, RWindowPeer
 (top-level windows as Wimp windows drawn from a TYPE_INT_RGB backing image
@@ -12,7 +12,6 @@ Wimp layer, the core-0 Wimp thread attached to the JVM, one lock for the
 window table. PlatformGraphicsInfo chooses it on RISC OS (headless unless
 Wimp$State is desktop and libriscoswimp is there); libawt loads
 libawt_headless on RISC OS.
-
 ---
  .../classes/sun/awt/PlatformGraphicsInfo.java |  16 +
  .../classes/sun/awt/riscos/RDialogPeer.java   |  46 ++

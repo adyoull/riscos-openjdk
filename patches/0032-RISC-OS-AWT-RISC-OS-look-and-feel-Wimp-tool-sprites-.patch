@@ -1,9 +1,9 @@
-From 2d09e71217827d0a1a48ef42208b7733059d5fd7 Mon Sep 17 00:00:00 2001
+From fcbd56425a72102074efd1eb230210037dc1f72a Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 19:26:49 +0000
-Subject: [PATCH] RISC OS AWT: RISC OS look and feel (Wimp tool sprites for
- scroll bars, pool sprites for option/radio icons, Wimp palette); the default
- on the desktop; window Wimp bars removed
+Subject: [PATCH 32/59] RISC OS AWT: RISC OS look and feel (Wimp tool sprites
+ for scroll bars, pool sprites for option/radio icons, Wimp palette); the
+ default on the desktop; window Wimp bars removed
 
 ---
  .../sun/awt/riscos/RISCOSLookAndFeel.java     | 161 +++++

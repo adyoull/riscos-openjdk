@@ -1,7 +1,7 @@
-From 19ab0797ba5f54a2bc04d57a5e6527a9f62049e4 Mon Sep 17 00:00:00 2001
+From 0e1c9dd0b26d3258c003cc0c6bd53d31b9dc11c7 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 17:52:06 +0000
-Subject: [PATCH 15/20] RISC OS: fixes from code review
+Subject: [PATCH 15/59] RISC OS: fixes from code review
 
 - mntent token holds a zeroed FILE (feof/ferror macros read FILE fields)
 - os_linux: riscos_java_mwc_attr declared extern "C" (weak ref never resolved)
@@ -10,7 +10,6 @@ Subject: [PATCH 15/20] RISC OS: fixes from code review
 - launcher: errno carried back from the core-0 helper; relative argv[0]
 - ProcessImpl: POSIX_SPAWN->VFORK before pipes are made (CLOEXEC)
 - signals: RISCOS_JAVA_DEBUG read at init, not in the handler
-
 ---
  src/hotspot/cpu/arm/methodHandles_arm.cpp     |  5 +++
  src/hotspot/cpu/arm/vtableStubs_arm.cpp       |  6 ++++

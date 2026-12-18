@@ -1,12 +1,11 @@
-From 6a576b27f040f888b7263faac730ef4a78936e27 Mon Sep 17 00:00:00 2001
+From 337cb07166fda31a87c5d58470b7c12ebc935374 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Fri, 11 Dec 2026 22:01:44 +0000
-Subject: [PATCH 18/20] RISC OS: jdk.management's OperatingSystemImpl builds
+Subject: [PATCH 18/59] RISC OS: jdk.management's OperatingSystemImpl builds
  (treat as Linux; free memory from sysinfo)
 
 java.prefs, java.management, jdk.management and java.rmi natives are now
 linked into the static launcher; HotSpot is configured with 'management'.
-
 ---
  .../native/libmanagement_ext/OperatingSystemImpl.c | 14 +++++++++++---
  1 file changed, 11 insertions(+), 3 deletions(-)

@@ -1,8 +1,8 @@
-From 7c025fef157afe41577802892b7d5b7616a56c35 Mon Sep 17 00:00:00 2001
+From fe8e2c06880131440f11e1acce4157254b950bdc Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 20:34:59 +0000
-Subject: [PATCH] RISC OS printing: RasterPrinterJob's bands are bottom row
- first
+Subject: [PATCH 53/59] RISC OS printing: RasterPrinterJob's bands are bottom
+ row first
 
 ---
  .../unix/classes/sun/print/RISCOSPrinterJob.java          | 8 ++++++--

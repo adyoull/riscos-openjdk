@@ -1,7 +1,7 @@
-From 25bf650711bf4beda6cdef023cf1a1d6472fb5dc Mon Sep 17 00:00:00 2001
+From 6e5b97db0dca3c8de57fac0bb36b70640251c524 Mon Sep 17 00:00:00 2001
 From: Andrew Youll <adyoull@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 19:28:43 +0000
-Subject: [PATCH] RISC OS: java.awt.Desktop: open/edit with Filer_Run,
+Subject: [PATCH 51/59] RISC OS: java.awt.Desktop: open/edit with Filer_Run,
  browse/mail through AcornURI (started if need be) or URLOpen_<scheme>
 
 ---
