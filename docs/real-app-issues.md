@@ -203,14 +203,18 @@ Screenshots are in `OpenJDK/screenshots/` on HIKVISION.
 - **Also seen:** WorldWind logs "The operating system this program is running on is
   not recognized." (`AbstractFileStore`, from `Configuration.isXxxOS()`).
 
+## Iris: "Loading of file type 1000 not supported" (18 Dec)
+
+- **Not OpenJDK's:** Iris shows it when started by opening an HTML file, for a one-line page too (`Test.Apps.guide.plain`). The page itself loads.
+
 ## RA-18 A second copy of a RiscJAR application fails to start (17 Dec)
 
-- **Status:** open (RiscJAR).
+- **Status:** fixed 18 Dec (RiscJAR 0.11, !OpenJDK.TaskCheck). A made `!Run` runs `BASIC -quit <OpenJDK$Dir>.TaskCheck Name`, which sets `OpenJDK$Running` from TaskManager_EnumerateTasks; if it's 1, the `!Run` stops with "Name is already running". Tested on the Pi: `!Globe` double-clicked while running gives that box and the first copy runs on. TaskCheck has line numbers, because BASIC prints "Program renumbered" (a command window) for a text program without them.
 - **Seen:** `!Globe` (made by RiscJAR 0.10) double-clicked while it was already running: a command window "Cannot open <Wimp$ScrapDir>.OpenJDK.Globe_out for I/O redirection / Press SPACE". The running copy holds its output file open.
 - **Ideas:** the made `!Run` checks for its task first (as RISC OS applications usually do, so a second double-click does nothing or brings the first to the front), or the output names carry a number. Written up in the User Guide's problems chapter meanwhile.
 
 ## RA-19 "Filer may have gone wrong: Get_Rectangle not called correctly" as a javagl application started (17 Dec)
 
-- **Status:** open, seen once.
+- **Status:** closed 18 Dec: the test harness, not OpenJDK. TestAgent runs each command in a callback "inside whatever task is current" (its README). A `Filer_CloseDir` or `Filer_Run` run that way while the Filer is in its redraw loop changes the Filer's windows under it, and the Wimp then faults the Filer's next Wimp_GetRectangle. OpenJDK's launcher makes no redraw calls before its task exists (only Wimp_ReadSysInfo, ReportError, Initialise, PollIdle and CloseDown). Run Filer commands from TestAgent one at a time, with a pause.
 - **Seen:** one TestAgent batch quit RiscJAR (Message_Quit), closed two Filer windows (`Filer_CloseDir`) and started `!Globe` (javagl) by Filer_Run, with no pause between. The Filer stopped with Wimp error "Get_Rectangle not called correctly". Continue recovered it, and `!Globe` had started and ran normally. The same steps one at a time, and earlier runs of `!WorldWind`, gave no error.
 - **To look at:** a Java program runs inside the Filer's Wimp_StartTask until its own Wimp_Initialise. If anything in the launcher, the toolkit or JOGL makes a Wimp redraw call (Wimp_UpdateWindow / Wimp_GetRectangle) before that, the Wimp counts it as the Filer's. Check the order at start-up (RISCOS_JAVA_DEBUG, and a trace of Wimp SWIs before the task exists). It may instead be a Filer race in the quick batch.

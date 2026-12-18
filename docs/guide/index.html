@@ -60,7 +60,7 @@ pre code { background:none; padding:0; }
 <h1>OpenJDK and RiscJAR User Guide</h1>
 <p>Running Java programs on RISC OS, and making them into RISC OS applications</p>
 <p>Start here if you've never used Java before. If you have, the Technical Stuff boxes and Chapter 19 are for you.</p>
-<span class="badge">OpenJDK 25.0.5, RISC OS port 44 &middot; RiscJAR 0.10</span>
+<span class="badge">OpenJDK 25.0.5, RISC OS port 44 &middot; RiscJAR 0.11</span>
 </div>
 </header>
 <main>
@@ -340,7 +340,7 @@ java Hello</code></pre>
 <p>Hold Shift and double-click an application to look inside it. You'll find:</p>
 <table>
 <tr><th>File</th><th>What it is</th></tr>
-<tr><td><code>!Run</code></td><td>Checks that the Filer has seen !OpenJDK (and MesaLibs, for OpenGL), then starts Java.</td></tr>
+<tr><td><code>!Run</code></td><td>Checks that the Filer has seen !OpenJDK (and MesaLibs, for OpenGL) and that the application isn't already running, then starts Java.</td></tr>
 <tr><td><code>Args</code></td><td>What Java is given, one item a line: memory, options, the class path, the main class and the program's arguments. Edit it to change any of them.</td></tr>
 <tr><td><code>Name/jar</code> or <code>Files</code></td><td>The program: its JAR, or a copy of its whole directory.</td></tr>
 <tr><td><code>Lib</code></td><td>Any JARs you added (<a href="#ch9">Chapter 9</a>).</td></tr>
@@ -406,7 +406,7 @@ Set UnixLib$MWCFaults 1</code></pre>
 <tr><td>"Could not find or load main class"</td><td>The class path or main class is wrong. Check the main class's full name (with its package, such as <code>org.example.Main</code>), and that the class path is separated by <code>;</code>.</td></tr>
 <tr><td>"Insufficient memory for application"</td><td>Not enough free memory for the WimpSlot: 4000K for <code>java</code>, 8000K for <code>javagl</code>. Close something, or check the WimpSlot line.</td></tr>
 <tr><td><code>OutOfMemoryError</code></td><td>The program needs a bigger heap: raise Memory in RiscJAR, or <code>-Xmx</code> in <code>Args</code>.</td></tr>
-<tr><td>"Cannot open ...Name_out for I/O redirection"</td><td>The application is already running: a second copy can't write to the same output file. Use the one that's running.</td></tr>
+<tr><td>"Name is already running"</td><td>An application made by RiscJAR runs one copy at a time: use the one that's running (its icon is on the icon bar). Applications made by RiscJAR 0.10 instead stop with "Cannot open ...Name_out for I/O redirection"; make them again with RiscJAR 0.11 to get this message.</td></tr>
 <tr><td>An OpenGL program's view stays black</td><td>Update !MesaLibs to 20.3.5-30 or later, and check that Java details says OpenGL is found.</td></tr>
 <tr><td>The first start takes a long time</td><td>Java reads your fonts the first time (about 10 seconds), and a new application makes its class sharing archive as it ends. Later starts are quicker.</td></tr>
 <tr><td>An update seems to have made no difference</td><td>SOManager keeps the old libraries for 30 minutes (<a href="#ch2">Chapter 2</a>). Wait, or restart.</td></tr>

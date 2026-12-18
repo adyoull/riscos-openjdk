@@ -31,6 +31,15 @@ every poll. `Perf overhead`, busy loop with a quiet window: 250-320 to
 Java threads on the workers don't depend on the Wimp thread polling, so the
 idle problem never affected MWC runs.
 
+### RiscJAR 0.11: one copy at a time (18 Dec)
+
+- An application made by RiscJAR checks whether it's already running
+  (`!OpenJDK.TaskCheck`, from the Task Manager's list) and says
+  "Name is already running" in place of the command window "Cannot open
+  ..._out for I/O redirection" (RA-18). Tested on the Pi.
+- RA-19 (the Filer's Get_Rectangle error) was the test harness: TestAgent
+  runs Filer commands in callbacks inside the current task.
+
 ### User Guide
 
 - `docs/guide/index.html` (+19 pictures): the OpenJDK and RiscJAR User

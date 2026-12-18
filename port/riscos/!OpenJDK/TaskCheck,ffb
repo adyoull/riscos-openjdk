@@ -1,0 +1,42 @@
+10 REM >TaskCheck  Is a task of this name running?
+20 REM Copyright (c) 2026, Andrew Youll. GPLv2 + Classpath Exception, as OpenJDK.
+30 REM Used by applications RiscJAR makes, from their !Run:
+40 REM   BASIC -quit <OpenJDK$Dir>.TaskCheck Name
+50 REM sets OpenJDK$Running to 1 if the Task Manager lists a task called Name
+60 REM (case ignored), else to 0.
+70 ON ERROR SYS "OS_SetVarVal", "OpenJDK$Running", "0", 1, 0, 0 : END
+80 SYS "OS_GetEnv" TO c$
+90 REM the name is the last word of the command line
+100 WHILE RIGHT$(c$, 1) = " " : c$ = LEFT$(c$, LEN(c$) - 1) : ENDWHILE
+110 i% = LEN(c$)
+120 WHILE i% > 0 AND MID$(c$, i%, 1) <> " " : i% -= 1 : ENDWHILE
+130 want$ = FNlower(MID$(c$, i% + 1))
+140 found% = FALSE
+150 DIM buf% 16 * 32
+160 h% = 0
+170 REPEAT
+180   SYS "TaskManager_EnumerateTasks", h%, buf%, 16 * 32 TO h%, end%
+190   p% = buf%
+200   WHILE p% < end% AND NOT found%
+210     n$ = FNstr(p%!4)
+220     IF FNlower(n$) = want$ THEN found% = TRUE
+230     p% += 16
+240   ENDWHILE
+250 UNTIL h% < 0 OR found%
+260 IF found% THEN v$ = "1" ELSE v$ = "0"
+270 SYS "OS_SetVarVal", "OpenJDK$Running", v$, 1, 0, 0
+280 END
+290 
+300 DEF FNstr(p%)
+310 LOCAL s$
+320 WHILE ?p% >= 32 AND LEN(s$) < 64 : s$ += CHR$?p% : p% += 1 : ENDWHILE
+330 =s$
+340 
+350 DEF FNlower(s$)
+360 LOCAL i%, c%, r$
+370 FOR i% = 1 TO LEN(s$)
+380   c% = ASC(MID$(s$, i%, 1))
+390   IF c% >= 65 AND c% <= 90 THEN c% += 32
+400   r$ += CHR$c%
+410 NEXT
+420 =r$

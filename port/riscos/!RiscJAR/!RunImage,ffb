@@ -4,7 +4,7 @@ REM Drop a JAR, or a directory holding a Java application, on the icon bar
 REM icon. In the window: more JARs, a Sprite file or a picture for the icon,
 REM the main class, Java options, arguments, OpenGL. Drag the application
 REM icon to a directory display (or type a full path and click Save).
-version$ = "0.10 (17 Dec 2026)"
+version$ = "0.11 (18 Dec 2026)"
 DIM b% 1024, msgs% 32, vb% 256
 DIM nameb% 256, memb% 16, mainb% 128, optb% 256, argb% 256, infob% 128
 DIM nval% 32, mval% 32, sval% 16, savet% 8, mb% 32, mainl% 32, optl% 32, argl% 32
@@ -544,6 +544,12 @@ BPUT#f%, "| Java's options, the class path, the main class and the program's arg
 BPUT#f%, "Set " + var$ + "$Dir <Obey$Dir>"
 BPUT#f%, "IconSprites <" + var$ + "$Dir>.!Sprites"
 BPUT#f%, "If " + q$ + "<OpenJDK$Dir>" + q$ + "=" + q$ + q$ + " Then Error 0 " + app$ + " needs OpenJDK: open the directory that holds !OpenJDK, then try again"
+REM one copy at a time: a second would fail on its output files (and on the
+REM program's class sharing archive), so a double-click while it's running says so
+BPUT#f%, "Set OpenJDK$Running 0"
+BPUT#f%, "IfThere <OpenJDK$Dir>.TaskCheck Then BASIC -quit <OpenJDK$Dir>.TaskCheck " + app$
+BPUT#f%, "If " + q$ + "<OpenJDK$Running>" + q$ + "=" + q$ + "1" + q$ + " Then Error 0 " + app$ + " is already running"
+BPUT#f%, "Unset OpenJDK$Running"
 IF gl% THEN BPUT#f%, "If " + q$ + "<MesaLibs$Path>" + q$ + "=" + q$ + q$ + " Then Error 0 " + app$ + " needs MesaLibs for OpenGL: install it with PackMan"
 REM class data sharing (faster start-up): OpenJDK's own archive, made once
 REM in a TaskWindow of its own, and one for this program, made as it ends
