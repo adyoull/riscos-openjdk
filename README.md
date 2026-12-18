@@ -10,7 +10,9 @@ threads can run on the worker cores. What changed, newest first, is in
 `CHANGELOG.md`; problems found running real applications are in
 `docs/real-app-issues.md`.
 
-**Desktop (since 12 Dec; port build 42, 17 Dec).** Swing and AWT programs open
+**Release 25.0.5-riscos1 (18 Dec 2026, port build 47).** Download it from this repository's Releases page; `!OpenJDK.!Help` and the User Guide inside it explain installing and using it.
+
+**Desktop.** Swing and AWT programs open
 ordinary Wimp windows (toolkit `sun.awt.riscos`, natives in
 `libriscoswimp`), with a RISC OS look and feel. They behave as RISC OS
 programs do: Swing menu bars become Wimp menus on Menu; the clipboard works both ways and files
@@ -24,7 +26,7 @@ fallbacks. A program that has no window of its own gets an icon bar entry
 with an Info box and Quit, as SDL programs do. Class data sharing (CDS)
 cuts start-up by about a third. Tested with ImageJ, Logisim-evolution,
 Jython and NASA WorldWind Java (its 3D globe needs riscos-mesa
-20.3.5-30test3 or later).
+!MesaLibs 20.3.5-30 or later).
 
 **OpenGL.** `bin.javagl` is java linked with JOGL (`lib.jogl`), drawing
 through riscos-mesa's EGL (`!MesaLibs`) on the Pi 4's V3D. A GLCanvas in a
@@ -112,7 +114,7 @@ logging, xml, charsets, zipfs, server, http, https, dns, javac; then the test di
 ## Building
 
 Needs the RISC OS cross toolchain (crossdev, GCC 10.2,
-`arm-riscos-gnueabihf`) with UnixLib 5.0.3.14 (released 17 Dec 2026; package 44 is linked with it), and a JDK 25 on the
+`arm-riscos-gnueabihf`) with UnixLib 5.0.3.14 (released 17 Dec 2026; the release is linked with it), and a JDK 25 on the
 build machine. The scripts work in `$OPENJDK_WORK` (default
 `$HOME/openjdk-work`): the JDK in `jdk/` (source in `jdk/src/`, this
 repository's `port/` beside it), this repository as `riscos-openjdk/`, JOGL in
