@@ -3,7 +3,7 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
-## 18 Dec 2026 — RiscJAR 0.12: smaller heaps, start-up errors shown
+## 18 Dec 2026 — the heap fits the address space (0058), RiscJAR 0.12
 
 Release testing with MesaLibs 20.3.5-30 found Logisim and WorldWind, both
 made with `-Xmx384m`, failing to start: "Could not reserve enough space for
@@ -11,6 +11,17 @@ made with `-Xmx384m`, failing to start: "Could not reserve enough space for
 address space: about 25 dynamic areas left behind by video tests split it
 up, so no 384 MB piece was left. Both start at 256 MB.
 
+- **The launcher lowers `-Xmx` when there's no room for the heap (0058).**
+  Before the VM starts, `java` tries the heap's reservation the way the VM
+  makes it (an anonymous `PROT_NONE` mapping, plus 48 MB beside it for the
+  code cache). If that fails, it tries 32 MB less each time down to 32 MB,
+  uses the first size that fits, and says so on stderr. That covers an
+  explicit `-Xmx` or `-XX:MaxHeapSize=` and the 256 MB default; `-Xms` is
+  lowered to match. `-XX:MaxRAM...` turns it off, as does
+  `OpenJDK$HeapFit 0`. On the fragmented Pi: `-Xmx1800m` ran with 352 MB,
+  Logisim at `-Xmx384m` ran with 352 MB, and a second Java program running
+  beside another (clipboard paste, default heap) ran with 192 MB, with MWC
+  off and on. Before, each one stopped at once.
 - RiscJAR's memory is at most 256 MB (Java's own default without `-Xmx`,
   since C1-only HotSpot takes a quarter of its 1 GB MaxRAM).
 - If Java can't start, or the program stops with an error, the `!Run` RiscJAR

@@ -1,0 +1,181 @@
+From 4d2326c06aa0816012b4ae088b7b94cd74256b13 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 11:30:31 +0000
+Subject: [PATCH] RISC OS: lower -Xmx when the address space has no room for
+ the heap
+
+---
+ src/java.base/unix/native/libjli/java_md.c | 136 +++++++++++++++++++++
+ 1 file changed, 136 insertions(+)
+
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index b7996cabe..c30823237 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -40,6 +40,7 @@
+ #ifdef __riscos__
+ #include <pthread.h>
+ #include <errno.h>
++#include <sys/mman.h>
+ 
+ /* UnixLib rc62 (P100): thread stacks come from UnixLib's mmap area, so
+    HotSpot can MAP_FIXED and mprotect its own guard zones at their low end. */
+@@ -879,6 +880,139 @@ riscos_desktop_main_ended(JNIEnv *env, JavaVM *vm, int ret)
+     }
+ }
+ 
++/* The Java heap must be one unbroken piece of address space. Programs that
++   leave dynamic areas behind (video decoders, for example) split RISC OS's
++   address space up, and then a heap that fits in memory can still find no
++   room: the VM stops with "Could not reserve enough space for ... object
++   heap", and a second Java program running beside the first one fails the
++   same way. So before the VM starts, try the heap's reservation (as the VM
++   makes it: anonymous PROT_NONE mmap, with some room for the code cache
++   beside it), and if there's no room, lower -Xmx until there is, saying so
++   on stderr. The probe's UnixLib areas stay for the VM to use. */
++static long long
++riscos_size_arg(const char *v)
++{
++    char *e;
++    long long n = strtoll(v, &e, 10);
++    if (e == v || n < 0)
++        return -1;
++    switch (*e) {
++    case 'k': case 'K': n <<= 10; e++; break;
++    case 'm': case 'M': n <<= 20; e++; break;
++    case 'g': case 'G': n <<= 30; e++; break;
++    }
++    return *e == '\0' ? n : -1;
++}
++
++static int
++riscos_heap_room(size_t heap)
++{
++    const size_t slack = 16u << 20, side = 48u << 20;
++    void *a = mmap(NULL, heap + slack, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
++    void *b;
++    if (a == MAP_FAILED)
++        return 0;
++    b = mmap(NULL, side, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
++    munmap(a, heap + slack);
++    if (b == MAP_FAILED)
++        return 0;
++    munmap(b, side);
++    return 1;
++}
++
++static void
++riscos_fit_heap(int *pargc, char ***pargv)
++{
++    static const char *const two[] = { "-cp", "-classpath", "--class-path", "--add-exports",
++        "--add-opens", "--add-modules", "--add-reads", "--patch-module", "--limit-modules",
++        "--upgrade-module-path", "-p", "--module-path", "--source", "--describe-module", "-d", NULL };
++    char **argv = *pargv;
++    int argc = *pargc, i, k, end = argc;
++    long long want = 256LL << 20, v;
++    int given = 0;
++    size_t heap;
++    if (getenv("OpenJDK$HeapFit") != NULL && strcmp(getenv("OpenJDK$HeapFit"), "0") == 0)
++        return;
++    /* the launcher's options: up to -jar, -m or the main class */
++    for (i = 1; i < argc; i++) {
++        const char *o = argv[i];
++        if (o[0] != '-' || strcmp(o, "-jar") == 0 || strcmp(o, "-m") == 0 || strcmp(o, "--module") == 0
++            || strncmp(o, "--module=", 9) == 0) {
++            end = i;
++            break;
++        }
++        if (strncmp(o, "-Xmx", 4) == 0 && (v = riscos_size_arg(o + 4)) > 0) {
++            want = v;
++            given = 1;
++        } else if (strncmp(o, "-XX:MaxHeapSize=", 16) == 0 && (v = riscos_size_arg(o + 16)) > 0) {
++            want = v;
++            given = 1;
++        } else if (strncmp(o, "-XX:MaxRAM", 10) == 0) {
++            return;                 /* the program sizes its heap its own way */
++        }
++        for (k = 0; two[k] != NULL; k++)
++            if (strcmp(o, two[k]) == 0) {
++                i++;
++                break;
++            }
++    }
++    if (want > (1LL << 31) || want < (16LL << 20))
++        return;                     /* the VM reports what's wrong with it */
++    heap = (size_t) want;
++    if (riscos_heap_room(heap))
++        return;
++    /* step down 32 MB at a time; the smallest tried is 32 MB */
++    heap &= ~((size_t) (32u << 20) - 1);
++    for (;;) {
++        if (heap <= (32u << 20)) {
++            heap = 32u << 20;
++            if (!riscos_heap_room(heap))
++                return;             /* no room at all: the VM says so */
++            break;
++        }
++        if (riscos_heap_room(heap))
++            break;
++        heap -= 32u << 20;
++    }
++    fprintf(stderr, "OpenJDK: no room in the address space for a %lld MB Java heap; using %u MB "
++            "(other programs' dynamic areas have split it up: restarting the computer clears them)\n",
++            want >> 20, (unsigned) (heap >> 20));
++    {
++        char *mx = malloc(32), *ms = malloc(32);
++        if (mx == NULL || ms == NULL)
++            return;
++        snprintf(mx, 32, "-Xmx%um", (unsigned) (heap >> 20));
++        snprintf(ms, 32, "-Xms%um", (unsigned) (heap >> 20));
++        /* the size given, wherever it was given; -Xms no bigger than it */
++        for (i = 1; i < end; i++) {
++            const char *o = argv[i];
++            if (strncmp(o, "-Xmx", 4) == 0 || strncmp(o, "-XX:MaxHeapSize=", 16) == 0)
++                argv[i] = mx;
++            else if (strncmp(o, "-Xms", 4) == 0 && (v = riscos_size_arg(o + 4)) > (long long) heap)
++                argv[i] = ms;
++            else if (strncmp(o, "-XX:InitialHeapSize=", 20) == 0 && (v = riscos_size_arg(o + 20)) > (long long) heap)
++                argv[i] = ms;
++            for (k = 0; two[k] != NULL; k++)
++                if (strcmp(o, two[k]) == 0) {
++                    i++;
++                    break;
++                }
++        }
++        if (!given) {
++            /* no -Xmx: put one first */
++            char **n = malloc((argc + 2) * sizeof(char *));
++            if (n == NULL)
++                return;
++            n[0] = argv[0];
++            n[1] = mx;
++            for (i = 1; i <= argc; i++)
++                n[i + 1] = argv[i];     /* argv[argc] is NULL */
++            *pargv = n;
++            *pargc = argc + 1;
++        }
++    }
++}
++
+ /* RISC OS start-up, for the static launcher and the mixed-linked one alike. */
+ static void
+ riscos_launcher_setup(char ***pargv)
+@@ -960,6 +1094,7 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+         // 'jvmcfg' are not used by the caller for static builds. Simply return.
+ #ifdef __riscos__
+         riscos_launcher_setup(pargv);
++        riscos_fit_heap(pargc, pargv);
+ #endif
+         return;
+     }
+@@ -983,6 +1118,7 @@ CreateExecutionEnvironment(int *pargc, char ***pargv,
+        were loaded with the program by ld-riscos, so there is nothing to set
+        and nothing to re-exec; the rest is as on Linux. */
+     riscos_launcher_setup(pargv);
++    riscos_fit_heap(pargc, pargv);
+ #else
+     SetExecname(*pargv);
+ #endif
+-- 
+2.43.0
+

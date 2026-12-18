@@ -222,7 +222,7 @@ java Hello</code></pre>
 <h4>Memory</h4>
 <p>Java keeps its objects in a <b>heap</b>, in a dynamic area of its own, not in the WimpSlot. Its size is set with <code>-Xmx</code>: <code>-Xmx128m</code> lets the heap grow to 128 MB. If a program stops with <code>OutOfMemoryError</code>, give it more.</p>
 <pre><code>java -Xmx256m -jar app.jar</code></pre>
-<p>Keep it to 256 MB or less. The heap must fit in one unbroken piece of address space, and programs that leave dynamic areas behind (video players, for example) split that space up. Java then stops at once with &ldquo;Could not reserve enough space for &hellip; object heap&rdquo;. Without <code>-Xmx</code>, Java uses 256 MB.</p>
+<p>Keep it to 256 MB or less. The heap must fit in one unbroken piece of address space, and programs that leave dynamic areas behind (video players, for example) split that space up. Java then uses a smaller heap, as big as fits, and says so in its error output: &ldquo;OpenJDK: no room in the address space for a 384 MB Java heap; using 352 MB&rdquo;. Without <code>-Xmx</code>, Java asks for 256 MB, and lowers that too if it has to. Restarting the computer gives the whole address space back.</p>
 
 <h3 class="chapter" id="ch5"><span>5</span> Programs with windows</h3>
 <p>Java programs with windows (made with Java's AWT or Swing) run as Wimp tasks. Start them from an Obey file, or let RiscJAR make an application of them (<a href="#part3">Part III</a>), rather than from a TaskWindow:</p>
@@ -406,7 +406,8 @@ Set UnixLib$MWCFaults 1</code></pre>
 <tr><td>"Name needs OpenJDK: open the directory that holds !OpenJDK"</td><td>The Filer hasn't seen !OpenJDK since the computer started. Open its directory, or put it where your boot sequence looks (<a href="#ch2">Chapter 2</a>).</td></tr>
 <tr><td>"Could not find or load main class"</td><td>The class path or main class is wrong. Check the main class's full name (with its package, such as <code>org.example.Main</code>), and that the class path is separated by <code>;</code>.</td></tr>
 <tr><td>"Insufficient memory for application"</td><td>Not enough free memory for the WimpSlot: 4000K for <code>java</code>, 8000K for <code>javagl</code>. Close something, or check the WimpSlot line.</td></tr>
-<tr><td>&ldquo;Could not reserve enough space for &hellip; object heap&rdquo;, or &ldquo;Name stopped with an error&rdquo;</td><td>Java couldn&rsquo;t find one piece of address space big enough for the heap. Lower <code>-Xmx</code> in <code>Args</code> (256 MB or less), or restart the computer to clear dynamic areas other programs left behind.</td></tr>
+<tr><td>&ldquo;OpenJDK: no room in the address space for a &hellip; Java heap&rdquo;</td><td>Other programs&rsquo; dynamic areas have split the address space up, so Java runs with a smaller heap. If the program then runs out of memory, restart the computer to clear them.</td></tr>
+<tr><td>&ldquo;Name stopped with an error&rdquo;</td><td>Java couldn&rsquo;t start, or the program ended with an error. What it printed is in the two files the message names.</td></tr>
 <tr><td><code>OutOfMemoryError</code></td><td>The program needs a bigger heap: raise Memory in RiscJAR, or <code>-Xmx</code> in <code>Args</code>.</td></tr>
 <tr><td>"Name is already running"</td><td>An application made by RiscJAR runs one copy at a time: use the one that's running (its icon is on the icon bar). Applications made by RiscJAR 0.10 instead stop with "Cannot open ...Name_out for I/O redirection"; make them again with RiscJAR 0.11 to get this message.</td></tr>
 <tr><td>An OpenGL program's view stays black</td><td>Update !MesaLibs to 20.3.5-30 or later, and check that Java details says OpenGL is found.</td></tr>
