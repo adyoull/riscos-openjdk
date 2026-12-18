@@ -1,0 +1,48 @@
+From 9e073b5572d66bb44259a79c321d5ca37b87a064 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 15:35:27 +0000
+Subject: [PATCH] RISC OS: no committing a thread's stack guard zone (it is
+ UnixLib's stack already)
+
+---
+ src/hotspot/os/linux/os_linux.cpp | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/src/hotspot/os/linux/os_linux.cpp b/src/hotspot/os/linux/os_linux.cpp
+index dffdbc53c..2b68ce58e 100644
+--- a/src/hotspot/os/linux/os_linux.cpp
++++ b/src/hotspot/os/linux/os_linux.cpp
+@@ -3738,6 +3738,17 @@ static address get_stack_commited_bottom(address bottom, size_t size) {
+ // mapping. This only affects the main/primordial thread
+ 
+ bool os::pd_create_stack_guard_pages(char* addr, size_t size) {
++#ifdef __riscos__
++  // A thread's stack on RISC OS is UnixLib's: memory that's already there,
++  // so the guard zone needs no committing. Committing it is an mmap with
++  // MAP_FIXED over the stack, which UnixLib can't do when the stack came
++  // from ARMEABISupport (when its own area was full); the VM then stopped
++  // with "insufficient memory ... committing reserved memory" as it
++  // started (seen on 18 Dec with the address space fragmented).
++  if (!os::is_primordial_thread()) {
++    return true;
++  }
++#endif
+   if (os::is_primordial_thread()) {
+     // As we manually grow stack up to bottom inside create_attached_thread(),
+     // it's likely that os::Linux::initial_thread_stack_bottom is mapped and
+@@ -3777,6 +3788,12 @@ bool os::remove_stack_guard_pages(char* addr, size_t size) {
+     return ::munmap(addr, size) == 0;
+   }
+ 
++#ifdef __riscos__
++  // the guard zone is part of UnixLib's stack (see pd_create_stack_guard_pages):
++  // give it back to the stack as it was
++  os::unguard_memory(addr, size);
++  return true;
++#endif
+   return os::uncommit_memory(addr, size);
+ }
+ 
+-- 
+2.43.0
+

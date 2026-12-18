@@ -1,0 +1,12 @@
+| LinkServer for !OpenJDK: JDKLink's server, riscos.jdklink.Server, which
+| gives programs linked with libjdklink (GNU Octave, for one) Java in a task
+| of its own. libjdklink starts it with Wimp_StartTask when a program first
+| asks for Java, having written the options and the port to
+| <Wimp$ScrapDir>.OpenJDK.LinkArgs, and sets OpenJDK$LinkPort. One server
+| serves every such program; quit it (OpenJDKLink) from the Task Manager.
+| Copyright (c) 2026, Andrew Youll. Licensed as OpenJDK: GPLv2 with the
+| Classpath Exception (see the files in legal).
+Obey <OpenJDK$Dir>.Modules
+WimpSlot -min 4000K -max 4000K
+CDir <Wimp$ScrapDir>.OpenJDK
+<OpenJDK$Dir>.bin.java @<Wimp$ScrapDir>.OpenJDK.LinkArgs ><Wimp$ScrapDir>.OpenJDK.Link_out 2><Wimp$ScrapDir>.OpenJDK.Link_err

@@ -60,7 +60,7 @@ public final class Server {
         EXC_CLEAR = 27, EXC_DESCRIBE = 28, THROW = 29, THROW_NEW = 30, ALLOC_OBJECT = 31,
         TO_REFLECTED_METHOD = 34, FROM_REFLECTED_METHOD = 35, FROM_REFLECTED_FIELD = 36,
         TO_REFLECTED_FIELD = 37, GET_REF_TYPE = 38, DEFINE_CLASS = 40, GET_MODULE = 41,
-        BYE = 43;
+        BYE = 43, ARRAY_INFO = 44;
 
     // CALL kinds
     static final int K_VIRTUAL = 0, K_NONVIRTUAL = 1, K_STATIC = 2, K_NEW = 3;
@@ -96,6 +96,7 @@ public final class Server {
         final Map<Integer, Integer> kinds = new HashMap<>();     // 1 local, 2 global, 3 weak
         final List<Member> members = new ArrayList<>();          // method and field ids (index + 1)
         final List<String> sigs = new ArrayList<>();
+        final Map<String, Integer> memberIds = new HashMap<>();  // the same member keeps its id
         int next = 1;
         Throwable pending;
         boolean raised;          // this operation left an exception pending
@@ -284,8 +285,13 @@ public final class Server {
             try { o.setAccessible(true); } catch (RuntimeException e) { /* public access only */ }
         }
         int member(Member m, String sig) {
+            String key = m.getDeclaringClass().getName() + "." + m.getName() + sig
+                + (m instanceof Field ? "F" : "M") + System.identityHashCode(m.getDeclaringClass());
+            Integer id = memberIds.get(key);
+            if (id != null) return id;
             members.add(m);
             sigs.add(sig);
+            memberIds.put(key, members.size());
             return members.size();
         }
 
@@ -635,6 +641,14 @@ public final class Server {
                 Method d = ClassLoader.class.getDeclaredMethod("defineClass", String.class, byte[].class, int.class, int.class);
                 d.setAccessible(true);
                 putI(ref(d.invoke(loader, name.isEmpty() ? null : name.replace('/', '.'), b, 0, n)));
+                break;
+            }
+            case ARRAY_INFO: {
+                Object a = obj(q.getInt());
+                Class<?> c = a.getClass().getComponentType();
+                if (c == null) throw new IllegalArgumentException("jdklink: not an array");
+                putB(c.isPrimitive() ? desc(c).charAt(0) : 'L');
+                putI(Array.getLength(a));
                 break;
             }
             case GET_MODULE:

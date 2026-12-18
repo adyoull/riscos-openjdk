@@ -3,6 +3,28 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 18 Dec 2026 (evening) — JDKLink's client, libjdklink (port build 49, not released)
+
+- **libjdklink.so** (`port/jdklink`): JNI for a program that doesn't hold a
+  Java VM, for GNU Octave first. `JNI_CreateJavaVM` connects to JDKLink's
+  server, starting it (`!OpenJDK.LinkServer`, task OpenJDKLink) if
+  `OpenJDK$LinkPort` doesn't answer; every JNI function is then a request
+  over a loopback socket. Without !OpenJDK it returns `JNI_ERR`, and
+  `jdklink_error()` says why. Native methods in the program
+  (`RegisterNatives`) aren't called from Java yet.
+- The server: ids for the same method or field are reused, and
+  `ARRAY_INFO` (op 44) tells an array's type for `GetPrimitiveArrayCritical`.
+  It ships as `!OpenJDK.lib.jdklink/jar`.
+- `test/jdklinktest.c`: 39 checks of the JNI calls Octave makes, and more.
+  All pass on Linux and on the Pi 4, mixed-linked, both with the server
+  already running and with libjdklink starting it.
+- **0060 (HotSpot):** a thread's stack guard zone isn't committed on RISC OS
+  (the stack is UnixLib's memory already). Committing it is an mmap with
+  MAP_FIXED, which fails when UnixLib took the stack from ARMEABISupport;
+  then Java stopped as it started with "insufficient memory … committing
+  reserved memory". Seen twice in four server starts on a busy Pi; with
+  0060, every start worked.
+
 ## 25.0.5-riscos1.1 (18 Dec 2026)
 
 Port build 48: 25.0.5-riscos1 with the ARMEABISupport module included.

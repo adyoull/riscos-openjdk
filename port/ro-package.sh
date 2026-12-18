@@ -59,6 +59,9 @@ fi
   mkdir -p "$D/$(dirname "$f")"
   cp "$I/$f" "$D/$f,$t"
 done
+# JDKLink's server (port/jdklink: build.sh), for programs linked with libjdklink
+JL=$P/jdklink/out/jdklink.jar
+if [ -f $JL ]; then cp $JL "$D/lib/jdklink.jar,ffd"; fi
 # Licences of the parts that aren't OpenJDK (JOGL, GlueGen, JNA, libffi,
 # fontconfig, expat): legal.riscos-port
 mkdir -p "$D/legal/riscos-port"
