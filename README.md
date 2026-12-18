@@ -10,7 +10,7 @@ threads can run on the worker cores. What changed, newest first, is in
 `CHANGELOG.md`; problems found running real applications are in
 `docs/real-app-issues.md`.
 
-**Release 25.0.5-riscos1 (18 Dec 2026, port build 47).** Download it from this repository's Releases page; `!OpenJDK.!Help` and the User Guide inside it explain installing and using it.
+**Release 25.0.5-riscos1.1 (18 Dec 2026, port build 48).** Download it from this repository's Releases page; `!OpenJDK.!Help` and the User Guide inside it explain installing and using it.
 
 **Desktop.** Swing and AWT programs open
 ordinary Wimp windows (toolkit `sun.awt.riscos`, natives in

@@ -3,13 +3,9 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
-## 25.0.5-riscos1 (18 Dec 2026): the first release
+## 25.0.5-riscos1.1 (18 Dec 2026)
 
-Port build 47: OpenJDK 25.0.5 (jdk-25.0.5-ga) with patches 0001–0059,
-RiscJAR 0.13, the User Guide, JOGL 2.5 and JNA's native library. Linked with
-UnixLib 5.0.3.14; OpenGL needs riscos-mesa's !MesaLibs 20.3.5-30 or later.
-Tested on a Raspberry Pi 4 (RISC OS 5.31) with MWC 1.06's worker cores off
-and on. The entries below are the work leading to it.
+Port build 48: 25.0.5-riscos1 with the ARMEABISupport module included.
 
 ARMEABISupport 1.08 is included, in `!OpenJDK.Resources` (GCCSDK's build, MIT
 licence). `Modules` loads it when the computer has none, or has an older one
@@ -17,6 +13,14 @@ that nothing is using yet. When !System has an older one (1.03, say),
 double-clicking !OpenJDK offers to copy 1.08 over it (`SysUpdate`), keeping
 the old one in `<Choices$Write>.OpenJDK`; Cancel isn't asked again for that
 version.
+
+## 25.0.5-riscos1 (18 Dec 2026): the first release
+
+Port build 47: OpenJDK 25.0.5 (jdk-25.0.5-ga) with patches 0001–0059,
+RiscJAR 0.13, the User Guide, JOGL 2.5 and JNA's native library. Linked with
+UnixLib 5.0.3.14; OpenGL needs riscos-mesa's !MesaLibs 20.3.5-30 or later.
+Tested on a Raspberry Pi 4 (RISC OS 5.31) with MWC 1.06's worker cores off
+and on. The entries below are the work leading to it.
 
 ## 18 Dec 2026 (afternoon) — package 47: Java checks its modules wherever it starts
 
