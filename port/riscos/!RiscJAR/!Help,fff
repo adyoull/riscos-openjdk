@@ -1,4 +1,4 @@
-RiscJAR 0.11 (18 Dec 2026)
+RiscJAR 0.12 (18 Dec 2026)
 Makes a RISC OS application from a Java program: one JAR, or a whole Java
 application directory (the program's JARs, in lib and so on).
 
@@ -13,7 +13,8 @@ application directory (the program's JARs, in lib and so on).
    - drop a Sprite file to use its first sprite as the icon (and a sprite
      called sm<name> as the small one), or a PNG, JPEG, GIF or BMP picture,
      which RiscJAR makes into the icons;
-   - change the name (it must start with !) and the Java memory (MB);
+   - change the name (it must start with !) and the Java memory (MB,
+     at most 256: Java needs its heap in one piece of address space);
    - type the main class, if RiscJAR didn't find it (a JAR's manifest
      names it as Main-Class; for a directory, its documentation or start
      script does);
@@ -32,6 +33,9 @@ it. It needs !OpenJDK: open the directory that holds !OpenJDK first, so
 the Filer has seen it. Its Args file holds what Java is given, one item a
 line (memory, options, class path, main class, arguments): edit it to
 change them.
+
+If Java can't start, or the program stops with an error, an error box
+says so and names the files that hold what it printed.
 
 A program with windows is a task of its own, with an icon on the icon
 bar; what it prints goes to files in <Wimp$ScrapDir>.OpenJDK named after

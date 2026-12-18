@@ -60,7 +60,7 @@ pre code { background:none; padding:0; }
 <h1>OpenJDK and RiscJAR User Guide</h1>
 <p>Running Java programs on RISC OS, and making them into RISC OS applications</p>
 <p>Start here if you've never used Java before. If you have, the Technical Stuff boxes and Chapter 19 are for you.</p>
-<span class="badge">OpenJDK 25.0.5, RISC OS port 44 &middot; RiscJAR 0.11</span>
+<span class="badge">OpenJDK 25.0.5, RISC OS port 44 &middot; RiscJAR 0.12</span>
 </div>
 </header>
 <main>
@@ -221,7 +221,8 @@ java Hello</code></pre>
 
 <h4>Memory</h4>
 <p>Java keeps its objects in a <b>heap</b>, in a dynamic area of its own, not in the WimpSlot. Its size is set with <code>-Xmx</code>: <code>-Xmx128m</code> lets the heap grow to 128 MB. If a program stops with <code>OutOfMemoryError</code>, give it more.</p>
-<pre><code>java -Xmx384m -jar app.jar</code></pre>
+<pre><code>java -Xmx256m -jar app.jar</code></pre>
+<p>Keep it to 256 MB or less. The heap must fit in one unbroken piece of address space, and programs that leave dynamic areas behind (video players, for example) split that space up. Java then stops at once with &ldquo;Could not reserve enough space for &hellip; object heap&rdquo;. Without <code>-Xmx</code>, Java uses 256 MB.</p>
 
 <h3 class="chapter" id="ch5"><span>5</span> Programs with windows</h3>
 <p>Java programs with windows (made with Java's AWT or Swing) run as Wimp tasks. Start them from an Obey file, or let RiscJAR make an application of them (<a href="#part3">Part III</a>), rather than from a TaskWindow:</p>
@@ -307,7 +308,7 @@ java Hello</code></pre>
 <p>The new application holds a copy of the whole directory, in <code>Files</code>, and all its JARs are on the class path.</p>
 <h4>The main class</h4>
 <p>Every Java program starts at its <b>main class</b>. A JAR usually names it in its manifest (as <code>Main-Class</code>), and RiscJAR fills it in. If the field stays empty, you need to type it: look in the program's documentation, or its start-up script (<code>run.sh</code> or <code>start.bat</code>: it's the name after the class path, something like <code>org.example.app.Main</code>).</p>
-<figure><img src="images/riscjar-filled.png" alt="RiscJAR's window filled in"><figcaption>The name changed to !Globe, Java memory set to 384 MB, WorldWind's main class typed in, and a picture dropped on the window for the icon.</figcaption></figure>
+<figure><img src="images/riscjar-filled.png" alt="RiscJAR's window filled in"><figcaption>The name changed to !Globe, Java memory set to 256 MB, WorldWind's main class typed in, and a picture dropped on the window for the icon.</figcaption></figure>
 <h4>Adding more JARs</h4>
 <p>If a program needs JARs that aren't in its directory (or you started from one JAR that needs others), drag them onto RiscJAR's <b>window</b>. They go into the application's <code>Lib</code> directory and onto its class path. The bottom line counts them.</p>
 <div class="box rem"><b class="label">REMEMBER</b>Dropping a JAR on RiscJAR's <b>icon</b> starts again with that program. Dropping it on the <b>window</b> adds it to the program you're making.</div>
@@ -327,7 +328,7 @@ java Hello</code></pre>
 <h3 class="chapter" id="ch11"><span>11</span> The other choices in RiscJAR's window</h3>
 <table>
 <tr><th>Choice</th><th>What it does</th></tr>
-<tr><td>Memory (MB)</td><td>The most memory the program's Java heap may use (<code>-Xmx</code>). 128 MB suits most programs; big ones (image and map programs) want 256 to 512.</td></tr>
+<tr><td>Memory (MB)</td><td>The most memory the program's Java heap may use (<code>-Xmx</code>). 128 MB suits most programs; big ones (image and map programs) want 256, the most RiscJAR allows.</td></tr>
 <tr><td>Main class</td><td>Where the program starts (<a href="#ch9">Chapter 9</a>).</td></tr>
 <tr><td>Java options</td><td>Anything else to give Java, for example <code>-Dsun.java2d.uiScale=2</code> to draw everything twice the size.</td></tr>
 <tr><td>Arguments</td><td>What to give the program itself, as if typed after its name on a command line.</td></tr>
@@ -405,6 +406,7 @@ Set UnixLib$MWCFaults 1</code></pre>
 <tr><td>"Name needs OpenJDK: open the directory that holds !OpenJDK"</td><td>The Filer hasn't seen !OpenJDK since the computer started. Open its directory, or put it where your boot sequence looks (<a href="#ch2">Chapter 2</a>).</td></tr>
 <tr><td>"Could not find or load main class"</td><td>The class path or main class is wrong. Check the main class's full name (with its package, such as <code>org.example.Main</code>), and that the class path is separated by <code>;</code>.</td></tr>
 <tr><td>"Insufficient memory for application"</td><td>Not enough free memory for the WimpSlot: 4000K for <code>java</code>, 8000K for <code>javagl</code>. Close something, or check the WimpSlot line.</td></tr>
+<tr><td>&ldquo;Could not reserve enough space for &hellip; object heap&rdquo;, or &ldquo;Name stopped with an error&rdquo;</td><td>Java couldn&rsquo;t find one piece of address space big enough for the heap. Lower <code>-Xmx</code> in <code>Args</code> (256 MB or less), or restart the computer to clear dynamic areas other programs left behind.</td></tr>
 <tr><td><code>OutOfMemoryError</code></td><td>The program needs a bigger heap: raise Memory in RiscJAR, or <code>-Xmx</code> in <code>Args</code>.</td></tr>
 <tr><td>"Name is already running"</td><td>An application made by RiscJAR runs one copy at a time: use the one that's running (its icon is on the icon bar). Applications made by RiscJAR 0.10 instead stop with "Cannot open ...Name_out for I/O redirection"; make them again with RiscJAR 0.11 to get this message.</td></tr>
 <tr><td>An OpenGL program's view stays black</td><td>Update !MesaLibs to 20.3.5-30 or later, and check that Java details says OpenGL is found.</td></tr>

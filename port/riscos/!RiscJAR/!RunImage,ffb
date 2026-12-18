@@ -4,7 +4,7 @@ REM Drop a JAR, or a directory holding a Java application, on the icon bar
 REM icon. In the window: more JARs, a Sprite file or a picture for the icon,
 REM the main class, Java options, arguments, OpenGL. Drag the application
 REM icon to a directory display (or type a full path and click Save).
-version$ = "0.11 (18 Dec 2026)"
+version$ = "0.12 (18 Dec 2026)"
 DIM b% 1024, msgs% 32, vb% 256
 DIM nameb% 256, memb% 16, mainb% 128, optb% 256, argb% 256, infob% 128
 DIM nval% 32, mval% 32, sval% 16, savet% 8, mb% 32, mainl% 32, optl% 32, argl% 32
@@ -479,6 +479,9 @@ IF var$ = "" THEN var$ = "JavaApp"
 SYS "OS_File", 17, dest$ TO t%
 IF t% <> 0 THEN PROCreport(dest$ + " already exists.") : ENDPROC
 mem% = VAL($memb%) : IF mem% < 16 THEN mem% = 128
+REM at most 256 MB: Java needs its heap in one piece of address space, and a
+REM bigger one may not fit once other programs' dynamic areas have split it up
+IF mem% > 256 THEN mem% = 256
 tw% = FNison(11) : gl% = FNison(12)
 main$ = $mainb%
 WHILE LEFT$(main$, 1) = " " : main$ = MID$(main$, 2) : ENDWHILE
@@ -525,6 +528,8 @@ cds$ = "-XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=<Choices$Write>.OpenJ
 f% = OPENOUT(dest$ + ".Args")
 BPUT#f%, "-Xmx" + STR$mem% + "m"
 BPUT#f%, cds$
+REM JOGL loads its own libraries: allow it, so Java doesn't warn about it
+IF gl% THEN BPUT#f%, "--enable-native-access=ALL-UNNAMED"
 IF NOT tw% THEN BPUT#f%, "-Driscos.taskname=" + app$ : BPUT#f%, "-Driscos.sprite=" + LEFT$(low$, 7)
 IF $optb% <> "" THEN BPUT#f%, $optb%
 IF usejar% THEN
@@ -567,6 +572,9 @@ ELSE
   REM what it prints goes to OpenJDK's own directory in !Scrap
   BPUT#f%, "CDir <Wimp$ScrapDir>.OpenJDK"
   BPUT#f%, java$ + " @<" + var$ + "$Dir>.Args ><Wimp$ScrapDir>.OpenJDK." + var$ + "_out 2><Wimp$ScrapDir>.OpenJDK." + var$ + "_err"
+  REM if Java couldn't start, or the program stopped with an error, say so
+  REM (otherwise the reason is only in the files in !Scrap)
+  BPUT#f%, "If " + q$ + "<Sys$ReturnCode>" + q$ + "<>" + q$ + "0" + q$ + " Then Error 0 " + app$ + " stopped with an error: what it printed is in <Wimp$ScrapDir>.OpenJDK." + var$ + "_out and _err"
 ENDIF
 CLOSE#f%
 SYS "OS_File", 18, dest$ + ".!Run", &FEB

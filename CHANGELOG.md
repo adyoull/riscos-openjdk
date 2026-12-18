@@ -3,6 +3,23 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 18 Dec 2026 — RiscJAR 0.12: smaller heaps, start-up errors shown
+
+Release testing with MesaLibs 20.3.5-30 found Logisim and WorldWind, both
+made with `-Xmx384m`, failing to start: "Could not reserve enough space for
+393216 KB object heap". There was plenty of free memory. The problem was
+address space: about 25 dynamic areas left behind by video tests split it
+up, so no 384 MB piece was left. Both start at 256 MB.
+
+- RiscJAR's memory is at most 256 MB (Java's own default without `-Xmx`,
+  since C1-only HotSpot takes a quarter of its 1 GB MaxRAM).
+- If Java can't start, or the program stops with an error, the `!Run` RiscJAR
+  makes now shows an error box naming the files in
+  `<Wimp$ScrapDir>.OpenJDK`. Before, the application just didn't appear.
+- OpenGL applications get `--enable-native-access=ALL-UNNAMED`, so JOGL's
+  library loading no longer prints Java's restricted-method warnings.
+- The user guide says to keep `-Xmx` at 256 MB or less, and explains the error.
+
 ## 17 Dec 2026 (evening) — performance
 
 Benchmarks are `tests/Perf.java` (`cpu`, `start`, `repaint`, `overhead`).
