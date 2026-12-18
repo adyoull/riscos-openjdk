@@ -5,12 +5,16 @@
 | Copyright (c) 2026, Andrew Youll. Licensed as OpenJDK: GPLv2 with the
 | Classpath Exception (see the files in legal).
 |
+| Each module is loaded only if none is: a loaded module in use can't be
+| replaced (it says "There are still clients"), so an older one gets an
+| error asking for the newer one and a restart.
+|
 | UnixLib's shared part (Java is built with UnixLib 5.0.3.14)
-RMEnsure SharedUnixLibrary 1.16 IfThere System:Modules.SharedULib Then RMLoad System:Modules.SharedULib
-RMEnsure SharedUnixLibrary 1.16 Error OpenJDK needs SharedUnixLibrary 1.16 or later. Install it with PackMan.
+RMEnsure SharedUnixLibrary 0 IfThere System:Modules.SharedULib Then RMLoad System:Modules.SharedULib
+RMEnsure SharedUnixLibrary 1.16 Error OpenJDK needs SharedUnixLibrary 1.16 or later. Install it with PackMan (then restart the computer if an older one is loaded).
 | Memory, threads' stacks and mmap
-RMEnsure ARMEABISupport 1.08 IfThere System:Modules.ARMEABISupport Then RMLoad System:Modules.ARMEABISupport
-RMEnsure ARMEABISupport 1.08 Error OpenJDK needs ARMEABISupport 1.08 or later. Install it with PackMan.
+RMEnsure ARMEABISupport 0 IfThere System:Modules.ARMEABISupport Then RMLoad System:Modules.ARMEABISupport
+RMEnsure ARMEABISupport 1.08 Error OpenJDK needs ARMEABISupport 1.08 or later. Install it with PackMan (then restart the computer if an older one is loaded).
 | Floating point: Java is built for hard float, and each thread's VFP
 | registers are kept by VFPSupport (in RISC OS 5's ROM)
 RMEnsure VFPSupport 0 IfThere System:Modules.VFPSupport Then RMLoad System:Modules.VFPSupport
@@ -25,6 +29,6 @@ If "<OpenJDK$SO2>" = "" Then Error OpenJDK needs a !SharedLibs with ld-riscos/so
 Unset OpenJDK$SO2
 | !SharedLibs loads SOManager when the first ELF program runs (its
 | SOM1stRun); load it now the same way, so a missing one is reported here
-RMEnsure SOManager 2.10 IfThere SharedLibs:SOManager Then RMLoad SharedLibs:SOManager
-RMEnsure SOManager 2.10 Error OpenJDK needs the SOManager module (2.10 or later) from !SharedLibs. Install SharedLibs with PackMan.
+RMEnsure SOManager 0 IfThere SharedLibs:SOManager Then RMLoad SharedLibs:SOManager
+RMEnsure SOManager 2.10 Error OpenJDK needs the SOManager module (2.10 or later) from !SharedLibs. Install SharedLibs with PackMan (then restart the computer if an older one is loaded).
 Unset Alias$SOMRun
