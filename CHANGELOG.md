@@ -14,6 +14,12 @@ double-clicking !OpenJDK offers to copy 1.08 over it (`SysUpdate`), keeping
 the old one in `<Choices$Write>.OpenJDK`; Cancel isn't asked again for that
 version.
 
+Tested on the Pi with a 1.03 copy standing in for !System's (Continue: the
+file became 1.08 and the old one went to Choices; Cancel: the file was left
+and the question wasn't asked again), and with a loaded module in use that
+was too old for a test copy of Modules: its own error, not "There are still
+clients".
+
 ## 25.0.5-riscos1 (18 Dec 2026): the first release
 
 Port build 47: OpenJDK 25.0.5 (jdk-25.0.5-ga) with patches 0001–0059,
