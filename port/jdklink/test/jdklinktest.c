@@ -3,10 +3,18 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <sys/time.h>
 #include <jni.h>
+#include "../jdklink.h"
+#ifdef __riscos__
+#include <kernel.h>
+#include <swis.h>
+/* "desktop": a Wimp task outside a TaskWindow, as GNU Octave's desktop is;
+   the wait hook polls the Wimp once */
+static int wimp_block[64];
+static void poll_once(void) { _swix(Wimp_Poll, _INR(0, 1), 0, wimp_block); }
+#endif
 
-extern const char *jdklink_error(void);
-extern const char *jdklink_version(void);
 
 static int pass, fail, num;
 static void check(int ok, const char *what) { num++; if (ok) pass++; else fail++; printf("%s %d %s\n", ok ? "ok" : "FAIL", num, what); fflush(stdout); }
@@ -19,6 +27,14 @@ int main(int argc, char **argv)
     o[0].optionString = cp; o[1].optionString = "-Xrs"; o[2].optionString = "-Xmx64m";
     a.version = JNI_VERSION_1_6; a.nOptions = 3; a.options = o; a.ignoreUnrecognized = JNI_FALSE;
     printf("jdklink %s\n", jdklink_version());
+#ifdef __riscos__
+    if (argc > 2 && strcmp(argv[2], "desktop") == 0) {
+        static const int messages[] = { 0 };
+        _swix(Wimp_Initialise, _INR(0, 3), 380, 0x4B534154, "JDKLink test", messages);
+        jdklink_set_wait_hook(poll_once);
+        printf("desktop task, with a wait hook\n");
+    }
+#endif
     if (JNI_CreateJavaVM(&vm, (void **) &env, &a) != 0) { printf("no Java: %s\n", jdklink_error()); return 1; }
     check(1, "JNI_CreateJavaVM");
     { JNIEnv *e2 = NULL; check((*vm)->GetEnv(vm, (void **) &e2, JNI_VERSION_1_6) == 0 && e2 == env, "GetEnv 1.6"); }
@@ -161,8 +177,24 @@ int main(int argc, char **argv)
     {
         jmethodID abs = (*env)->GetStaticMethodID(env, math, "abs", "(I)I");
         long t = 0;
+        struct timeval t0, t1;
+        gettimeofday(&t0, NULL);
         for (int i = 0; i < 2000; i++) t += (*env)->CallStaticIntMethod(env, math, abs, -i);
+        gettimeofday(&t1, NULL);
         check(t == 1999000L, "2000 calls");
+        long us = (t1.tv_sec - t0.tv_sec) * 1000000L + (t1.tv_usec - t0.tv_usec);
+        printf("  2000 calls: %ld ms, %ld us a call\n", us / 1000, us / 2000);
+    }
+    {
+        /* a long call (about a second of work): the server's task must keep
+           running it, not give it a slice now and then */
+        struct timeval t0, t1;
+        jmethodID pr = (*env)->GetStaticMethodID(env, lt, "primes", "(I)I");
+        gettimeofday(&t0, NULL);
+        jint n = (*env)->CallStaticIntMethod(env, lt, pr, 2000000);
+        gettimeofday(&t1, NULL);
+        check(n == 148933, "a long call (primes below 2000000)");
+        printf("  long call: %ld ms\n", ((t1.tv_sec - t0.tv_sec) * 1000000L + (t1.tv_usec - t0.tv_usec)) / 1000);
     }
     check((*vm)->DestroyJavaVM(vm) == 0, "DestroyJavaVM");
     printf("jdklinktest: %d passed, %d failed\n", pass, fail);

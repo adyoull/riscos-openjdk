@@ -1,0 +1,192 @@
+From c7587b46caba85cab8b4258abbd9ba83f3938e23 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 17:30:23 +0000
+Subject: [PATCH] RISC OS: a wake-up word for JDKLink's server task
+
+The launcher's background poller polled every 20 ms, so an idle server
+(JDKLink's, for GNU Octave) kept core 0 busy and a request waited for the
+task's next turn. A server can now claim a poll word in the RMA
+(riscos_task_word, its address in OpenJDK$LinkWord) and count the requests
+it serves (riscos_task_busy), through libriscoswimp's natives for
+riscos.jdklink.Server. The task then sleeps in Wimp_PollIdle until a client
+writes the word (or 50 cs), stays in until the request has been served,
+yielding to the Java threads, and polls with no deadline while a long
+request is still running. Programs without a word poll as before.
+---
+ src/java.base/unix/native/libjli/java_md.c    | 102 ++++++++++++++++--
+ .../unix/native/libriscoswimp/riscos_wimp.c   |  22 ++++
+ 2 files changed, 115 insertions(+), 9 deletions(-)
+
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index c30823237..7eaf79105 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -39,6 +39,7 @@
+ #include <unistd.h>
+ #ifdef __riscos__
+ #include <pthread.h>
++#include <sched.h>
+ #include <errno.h>
+ #include <sys/mman.h>
+ 
+@@ -717,17 +718,68 @@ ro_exit_thread(void *unused)
+     return NULL;
+ }
+ 
+-/* The background poller: the desktop gets a turn every 20 ms; between
+-   turns the program's threads run (none of them do while the task is
+-   paged out). */
++/* A server's wake-up word and work count (JDKLink's server, through
++   libriscoswimp's natives for riscos.jdklink.Server). A client writes a
++   non-zero value to the word, which is in the RMA (its address is in
++   OpenJDK$LinkWord), after sending a request; the Wimp then gives this task
++   its turn at once (poll word, high priority), the server's threads serve
++   the request, counting it in ro_busy, and the task polls again as soon as
++   it's done. Between requests the task sleeps in Wimp_PollIdle. */
++static volatile int *ro_word;
++static volatile int ro_busy;
++static volatile int ro_done;    /* requests served (a request can start and end between two looks at ro_busy) */
++
++JNIEXPORT int *
++riscos_task_word(void)
++{
++    if (ro_word == NULL) {
++        _kernel_swi_regs r;
++        char v[16];
++        r.r[0] = 6;                             /* OS_Module 6: claim (RMA) */
++        r.r[3] = 4;
++        if (_kernel_swi(0x1E, &r, &r) != NULL)
++            return NULL;
++        *(volatile int *)r.r[2] = 0;
++        snprintf(v, sizeof v, "%d", r.r[2]);
++        r.r[0] = (int)"OpenJDK$LinkWord";
++        r.r[1] = (int)v;
++        r.r[2] = (int)strlen(v);
++        r.r[3] = 0;
++        r.r[4] = 0;
++        _kernel_swi(0x24, &r, &r);              /* OS_SetVarVal */
++        ro_word = (volatile int *)atoi(v);      /* (never freed: clients may still write it) */
++    }
++    return (int *)ro_word;
++}
++
++JNIEXPORT void
++riscos_task_busy(int delta)
++{
++    __atomic_add_fetch(&ro_busy, delta, __ATOMIC_SEQ_CST);
++    if (delta < 0)
++        __atomic_add_fetch(&ro_done, 1, __ATOMIC_SEQ_CST);
++}
++
++static int
++ro_now(void)
++{
++    _kernel_swi_regs t;
++    _kernel_swi(RO_OS_ReadMonotonicTime, &t, &t);
++    return t.r[0];
++}
++
++/* The background poller. Without a wake-up word: the desktop gets a turn
++   every 20 ms, and between turns the program's threads run (none of them
++   do while the task is paged out). With one (a server): see above. */
+ static void *
+ ro_poll_thread(void *unused)
+ {
+     int block[64];
++    int woken = 0, done0 = 0;
+     (void)unused;
+     for (;;) {
+-        _kernel_swi_regs r, t;
+-        int vfp;
++        _kernel_swi_regs r;
++        int vfp, t0;
+         pthread_mutex_lock(&ro_task_lock);
+         if (ro_task_state != 1) {
+             /* the toolkit takes the task over */
+@@ -737,17 +789,49 @@ ro_poll_thread(void *unused)
+             return NULL;
+         }
+         pthread_mutex_unlock(&ro_task_lock);
+-        usleep(20000);
+-        _kernel_swi(RO_OS_ReadMonotonicTime, &t, &t);
+-        r.r[0] = 0;
++        if (ro_word == NULL) {
++            usleep(20000);
++        } else {
++            /* the server's threads run: after a wake-up, until a request
++               has been taken and served; otherwise a moment for Java's own
++               threads. Never more than 10 cs at a time. */
++            t0 = ro_now();
++            if (woken) {
++                /* until the request sent before the wake-up has been served */
++                /* (sched_yield: usleep rounds up to a whole centisecond) */
++                while ((ro_done == done0 || ro_busy > 0) && ro_now() - t0 < 10)
++                    sched_yield();
++            } else {
++                usleep(1000);
++                while (ro_busy > 0 && ro_now() - t0 < 10)
++                    usleep(200);
++            }
++        }
++        woken = 0;
+         r.r[1] = (int)block;
+-        r.r[2] = t.r[0];
++        if (ro_word == NULL) {
++            r.r[0] = 0;
++            r.r[2] = ro_now();
++        } else {
++            /* sleep until a client's word, or half a second (Java's own
++               threads); while a long request is still being served, only
++               until the other tasks have had their turn */
++            r.r[0] = (1 << 22) | (1 << 23);
++            r.r[2] = ro_now() + (ro_busy > 0 ? 0 : 50);
++            r.r[3] = (int)ro_word;
++            done0 = ro_done;
++        }
+         vfp = ro_vfp_mine();
+         if (_kernel_swi(RO_Wimp_PollIdle, &r, &r) != NULL) {
+             ro_vfp_reclaim(vfp);
+             continue;
+         }
+         ro_vfp_reclaim(vfp);
++        if (r.r[0] == 13 && ro_word != NULL) {      /* Poll_Word_NonZero */
++            *ro_word = 0;
++            woken = 1;
++            continue;
++        }
+         if ((r.r[0] == 17 || r.r[0] == 18) && block[4] == 0) {      /* Message_Quit */
+             static int quitting;
+             if (!quitting) {
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index 61229d3b8..7ba62188d 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -1256,3 +1256,25 @@ JNIEXPORT jintArray JNICALL Java_sun_awt_riscos_RWimp_pollStats(JNIEnv *env, jcl
+     (*env)->SetIntArrayRegion(env, a, 0, 4, v);
+   return a;
+ }
++
++/* ---- JDKLink's server (riscos.jdklink.Server) ----
++   The launcher's background poller sleeps in Wimp_PollIdle between
++   requests; a client wakes it through a poll word in the RMA, and the
++   server counts the requests it is serving, so the task polls again as soon
++   as they're done (java_md.c, riscos_task_word/riscos_task_busy). */
++JNIEXPORT jint JNICALL
++Java_riscos_jdklink_Server_nativeWord(JNIEnv *env, jclass cls)
++{
++    extern int *riscos_task_word(void) __attribute__((weak));
++    (void)env; (void)cls;
++    return riscos_task_word != NULL ? (jint)(intptr_t)riscos_task_word() : 0;
++}
++
++JNIEXPORT void JNICALL
++Java_riscos_jdklink_Server_nativeBusy(JNIEnv *env, jclass cls, jint delta)
++{
++    extern void riscos_task_busy(int) __attribute__((weak));
++    (void)env; (void)cls;
++    if (riscos_task_busy != NULL)
++        riscos_task_busy(delta);
++}
+-- 
+2.43.0
+

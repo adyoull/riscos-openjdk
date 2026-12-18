@@ -3,6 +3,29 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 18 Dec 2026 (late) — JDKLink 1.1: the wait hook, and speed (port build 50, not released)
+
+From GNU Octave's handoff: a desktop Octave took about 50 ms a JNI call, and
+an idle OpenJDKLink kept core 0 at 97–99%.
+
+- **libjdklink 1.1**: `jdklink_set_wait_hook` (Octave's patch): a desktop
+  program's hook is called while libjdklink waits, and the socket is
+  non-blocking. After each request libjdklink writes the server's wake-up
+  word (`OpenJDK$LinkWord`).
+- **0061 (launcher, libriscoswimp)**: a Java program's background poller can
+  have a wake-up word. JDKLink's server claims one (RMA, never freed) and
+  counts the requests it is serving; its task then sleeps in
+  `Wimp_PollIdle` (up to 50 cs, or until the word is written) instead of
+  polling every 20 ms, and after a wake-up stays in, yielding to the Java
+  threads (`sched_yield`, not `usleep`, which rounds up to a centisecond)
+  until the request has been served. While a request is still running it
+  polls with no deadline, so a long call isn't slowed.
+- Measured on the Pi 4 (mixed-linked, `jdklinktest`): a call 50.2 ms →
+  0.445 ms from a desktop task, 0.30 ms from a TaskWindow; a 5 s call
+  37.9 s with an earlier try at this → 4.9 s; an idle server costs about 2%
+  of core 0 (a 3 s count loop in a TaskWindow: 7.30 million with no server,
+  7.18 million with the idle server). 40/40 checks.
+
 ## 18 Dec 2026 (evening) — JDKLink's client, libjdklink (port build 49, not released)
 
 - **libjdklink.so** (`port/jdklink`): JNI for a program that doesn't hold a

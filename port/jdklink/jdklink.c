@@ -58,6 +58,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -71,7 +72,7 @@
 #include <unixlib/local.h>
 #endif
 
-#define JDKLINK_VERSION "1.0"
+#define JDKLINK_VERSION "1.1"
 #define PROTOCOL 1
 
 #define EXPORT __attribute__((visibility("default")))
@@ -167,12 +168,51 @@ static uint32_t get_u32(void)
 static uint64_t get_u64(void) { uint64_t a = get_u32(); return a | (uint64_t) get_u32() << 32; }
 static void *get_ref(void) { return (void *) (uintptr_t) get_u32(); }
 
+/* A program that is a Wimp task outside a TaskWindow (GNU Octave's desktop)
+   must let other tasks run while it waits, or the server (a task of its
+   own) never gets the processor to answer. It gives a hook that polls the
+   Wimp once; with one set, the socket is non-blocking and every wait calls
+   it. Without one, waits block (fine in a TaskWindow). */
+static void (*wait_hook)(void);
+
+/* The server's wake-up word (RISC OS): written after each request, so the
+   Wimp gives the server's task its turn at once (OpenJDK$LinkWord holds its
+   address; servers before port build 50 have none). */
+static volatile int *link_word;
+static void wake_server(void) { if (link_word) *link_word = 1; }
+
+static void wait_a_moment(void)
+{
+    if (wait_hook) {
+        wait_hook();
+    } else {
+        struct timespec t = { 0, 10000000L };
+        nanosleep(&t, NULL);
+    }
+}
+
+static void set_nonblocking(int fd)
+{
+    int on = 1;
+    if (fd >= 0 && wait_hook) ioctl(fd, FIONBIO, &on);
+}
+
+EXPORT void jdklink_set_wait_hook(void (*hook)(void))
+{
+    wait_hook = hook;
+    set_nonblocking(L.fd);
+}
+
 static int write_all(const void *p, size_t n)
 {
     const char *c = p;
     while (n) {
         ssize_t w = send(L.fd, c, n, 0);
-        if (w < 0) { if (errno == EINTR) continue; return -1; }
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EWOULDBLOCK || errno == EAGAIN) { wait_a_moment(); continue; }
+            return -1;
+        }
         c += w;
         n -= (size_t) w;
     }
@@ -183,7 +223,11 @@ static int read_all(void *p, size_t n)
     char *c = p;
     while (n) {
         ssize_t r = recv(L.fd, c, n, 0);
-        if (r < 0) { if (errno == EINTR) continue; return -1; }
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EWOULDBLOCK || errno == EAGAIN) { wait_a_moment(); continue; }
+            return -1;
+        }
         if (r == 0) return -1;
         c += r;
         n -= (size_t) r;
@@ -211,6 +255,7 @@ static int rpc(void)
     n = (uint32_t) (L.on - 4);
     L.out[0] = n; L.out[1] = n >> 8; L.out[2] = n >> 16; L.out[3] = n >> 24;
     if (write_all(L.out, L.on) < 0) goto gone;
+    wake_server();
     if (read_all(h, 5) < 0) goto gone;
     n = (uint32_t) h[0] | (uint32_t) h[1] << 8 | (uint32_t) h[2] << 16 | (uint32_t) h[3] << 24;
     if (n < 1) goto gone;
@@ -1192,6 +1237,7 @@ static void add_class_path_entry(const char *p, size_t n, char ***v, int *count)
     (*v)[(*count)++] = s;
 }
 #define CP_SEP ":"
+static void find_link_word(void) { }
 
 #else /* RISC OS */
 
@@ -1266,7 +1312,17 @@ static int connect_server(const JavaVMInitArgs *args)
     for (i = 0; i < 600; i++) {
         fd = try_connect(port);
         if (fd >= 0) return fd;
-        sleep_cs(10);
+        if (wait_hook) {
+            /* 10 cs, letting other tasks (the server) run */
+            unsigned t0, t;
+            _swix(OS_ReadMonotonicTime, _OUT(0), &t0);
+            do {
+                wait_hook();
+                _swix(OS_ReadMonotonicTime, _OUT(0), &t);
+            } while (t - t0 < 10);
+        } else {
+            sleep_cs(10);
+        }
     }
     set_error("Java's link server didn't answer: see <Wimp$ScrapDir>.OpenJDK.Link_err");
     return -1;
@@ -1288,6 +1344,16 @@ static void add_class_path_entry(const char *p, size_t n, char ***v, int *count)
     (*v)[(*count)++] = s;
 }
 #define CP_SEP ";"
+
+static void find_link_word(void)
+{
+    char buf[32];
+    link_word = NULL;
+    if (read_var("OpenJDK$LinkWord", buf, sizeof buf) > 0) {
+        unsigned long a = strtoul(buf, NULL, 10);
+        if (a >= 0x1000) link_word = (volatile int *) a;
+    }
+}
 
 #endif
 
@@ -1324,6 +1390,8 @@ EXPORT jint JNICALL JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *argp)
         return JNI_ERR;
     }
     L.fd = fd;
+    set_nonblocking(fd);
+    find_link_word();
     L.broken = 0;
     L.exc = 0;
 

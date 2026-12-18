@@ -65,8 +65,26 @@ public final class Server {
     // CALL kinds
     static final int K_VIRTUAL = 0, K_NONVIRTUAL = 1, K_STATIC = 2, K_NEW = 3;
 
+    // On RISC OS the task sleeps in Wimp_PollIdle between requests: a client
+    // wakes it through a poll word (its address is in OpenJDK$LinkWord), and
+    // the requests being served are counted, so the task polls again as soon
+    // as they're done. Both natives are in libriscoswimp (the launcher's
+    // poller does the rest).
+    static boolean wake;
+    static native int nativeWord();
+    static native void nativeBusy(int delta);
+    static void busy(int d) { if (wake) nativeBusy(d); }
+
     public static void main(String[] a) throws Exception {
         int port = Integer.parseInt(a[0]);
+        if ("RISC OS".equals(System.getProperty("os.name"))) {
+            try {
+                System.load(System.getProperty("java.home") + "/lib/libriscoswimp.so");
+                wake = nativeWord() != 0;
+            } catch (Throwable e) {
+                System.err.println("jdklink: no wake-up word (" + e + "): requests wait for the task's turn");
+            }
+        }
         ServerSocket ss = new ServerSocket(port, 16, InetAddress.getLoopbackAddress());
         Thread t = new Thread(() -> {
             for (;;) {
@@ -111,6 +129,8 @@ public final class Server {
                 byte[] buf = new byte[256];
                 for (;;) {
                     int len = Integer.reverseBytes(in.readInt());
+                    busy(1);
+                    try {
                     if (len > buf.length) buf = new byte[Math.max(len, buf.length * 2)];
                     in.readFully(buf, 0, len);
                     ByteBuffer q = ByteBuffer.wrap(buf, 0, len).order(ByteOrder.LITTLE_ENDIAN);
@@ -127,6 +147,9 @@ public final class Server {
                         rb.clear();
                     }
                     reply();
+                    } finally {
+                        busy(-1);
+                    }
                 }
             } catch (EOFException e) {
                 // the program went away

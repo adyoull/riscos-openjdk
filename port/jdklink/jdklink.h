@@ -14,6 +14,12 @@ extern "C" {
     for example "Java needs !OpenJDK: install it, or open the directory that
     holds it, then try again". */
 const char *jdklink_error(void);
+/** For a program that is a Wimp task outside a TaskWindow: HOOK is called
+    over and over while libjdklink waits (for the server to start, and for
+    each reply), and must let other tasks run, for example by calling
+    Wimp_Poll once with null events enabled. Set it before JNI_CreateJavaVM.
+    The hook must not make JNI calls. (1.1) */
+void jdklink_set_wait_hook(void (*hook)(void));
 /** libjdklink's version, such as "1.0". */
 const char *jdklink_version(void);
 #ifdef __cplusplus
