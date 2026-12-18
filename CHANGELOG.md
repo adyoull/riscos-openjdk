@@ -3,6 +3,23 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 18 Dec 2026 (afternoon) — package 47: Java checks its modules wherever it starts
+
+- **`!OpenJDK.Modules`** (new Obey file) loads, or stops with a clear
+  error naming, everything Java needs:
+  - SharedUnixLibrary 1.16 or later;
+  - ARMEABISupport **1.08** or later (before, any version passed);
+  - **VFPSupport** (not checked before; in RISC OS 5's ROM);
+  - PThreadTicker if installed;
+  - !SharedLibs with ld-riscos/so/2 and the **SOManager** module (before,
+    only the file was checked).
+- `!OpenJDK.!Run`, the `java`/`javac`/... commands and the `!Run` of every
+  application made by **RiscJAR 0.13** run it before Java starts. Before,
+  only `!OpenJDK.!Run` checked anything, so starting a RiscJAR application
+  or `java` first after the computer started relied on another program
+  having loaded the modules.
+- !Help, the README and the user guide list the minimum versions.
+
 ## 18 Dec 2026 (afternoon) — package 46: quitting a JOGL program under MWC (0059)
 
 - **0059 (toolkit):** on Message_Quit, the windows are disposed of on the

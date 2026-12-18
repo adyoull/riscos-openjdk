@@ -1,4 +1,4 @@
-RiscJAR 0.12 (18 Dec 2026)
+RiscJAR 0.13 (18 Dec 2026)
 Makes a RISC OS application from a Java program: one JAR, or a whole Java
 application directory (the program's JARs, in lib and so on).
 

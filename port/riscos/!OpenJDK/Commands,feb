@@ -6,15 +6,16 @@
 | Classpath Exception (see the files in legal).
 |
 | Each command is bin.java with the JDK tool's own main class (as the JDK's
-| own launchers do), after making the WimpSlot big enough. Use them in a
+| own launchers do), after Modules has checked what Java needs and the
+| WimpSlot is made big enough. Use them in a
 | TaskWindow or an Obey file.
-SetMacro Alias$java        WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java %%*0
-SetMacro Alias$javac       WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java --add-modules ALL-DEFAULT -m jdk.compiler/com.sun.tools.javac.Main %%*0
-SetMacro Alias$serialver   WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.compiler/sun.tools.serialver.SerialVer %%*0
-SetMacro Alias$jar         WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.jartool/sun.tools.jar.Main %%*0
-SetMacro Alias$jarsigner   WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.jartool/sun.security.tools.jarsigner.Main %%*0
-SetMacro Alias$keytool     WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m java.base/sun.security.tools.keytool.Main %%*0
-SetMacro Alias$rmiregistry WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m java.rmi/sun.rmi.registry.RegistryImpl %%*0
+SetMacro Alias$java        Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java %%*0
+SetMacro Alias$javac       Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java --add-modules ALL-DEFAULT -m jdk.compiler/com.sun.tools.javac.Main %%*0
+SetMacro Alias$serialver   Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.compiler/sun.tools.serialver.SerialVer %%*0
+SetMacro Alias$jar         Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.jartool/sun.tools.jar.Main %%*0
+SetMacro Alias$jarsigner   Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.jartool/sun.security.tools.jarsigner.Main %%*0
+SetMacro Alias$keytool     Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m java.base/sun.security.tools.keytool.Main %%*0
+SetMacro Alias$rmiregistry Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m java.rmi/sun.rmi.registry.RegistryImpl %%*0
 | jshell runs what you type in its own VM (--execution local): its usual
 | second VM needs the debug agent, which isn't in this port
-SetMacro Alias$jshell      WimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.jshell/jdk.internal.jshell.tool.JShellToolProvider --execution local %%*0
+SetMacro Alias$jshell      Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.jshell/jdk.internal.jshell.tool.JShellToolProvider --execution local %%*0

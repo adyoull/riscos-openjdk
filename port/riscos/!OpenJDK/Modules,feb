@@ -1,0 +1,27 @@
+| Modules for !OpenJDK: loads, or asks for, the modules and libraries Java
+| needs. !Run, the commands (see Commands) and the !Run of each application
+| made by RiscJAR run this before Java starts, so Java works whichever is
+| used first after the computer starts.
+| Copyright (c) 2026, Andrew Youll. Licensed as OpenJDK: GPLv2 with the
+| Classpath Exception (see the files in legal).
+|
+| UnixLib's shared part (Java is built with UnixLib 5.0.3.14)
+RMEnsure SharedUnixLibrary 1.16 IfThere System:Modules.SharedULib Then RMLoad System:Modules.SharedULib
+RMEnsure SharedUnixLibrary 1.16 Error OpenJDK needs SharedUnixLibrary 1.16 or later. Install it with PackMan.
+| Memory, threads' stacks and mmap
+RMEnsure ARMEABISupport 1.08 IfThere System:Modules.ARMEABISupport Then RMLoad System:Modules.ARMEABISupport
+RMEnsure ARMEABISupport 1.08 Error OpenJDK needs ARMEABISupport 1.08 or later. Install it with PackMan.
+| Floating point: Java is built for hard float, and each thread's VFP
+| registers are kept by VFPSupport (in RISC OS 5's ROM)
+RMEnsure VFPSupport 0 IfThere System:Modules.VFPSupport Then RMLoad System:Modules.VFPSupport
+RMEnsure VFPSupport 0 Error OpenJDK needs the VFPSupport module, which RISC OS 5 has in ROM.
+| Threads switch more smoothly with UnixLib's ticker, if it's installed
+RMEnsure PThreadTicker 0.01 IfThere System:Modules.PThrTicker Then RMLoad System:Modules.PThrTicker
+| Shared libraries: !SharedLibs (ld-riscos/so/2 and the SOManager module)
+If "<SharedLibs$Dir>" = "" Then IfThere Boot:Resources.!SharedLibs.!Boot Then Run Boot:Resources.!SharedLibs.!Boot
+RMEnsure SOManager 0 If "<SharedLibs$Dir>" <> "" Then IfThere <SharedLibs$Dir>.!Run Then Run <SharedLibs$Dir>.!Run
+RMEnsure SOManager 0 Error OpenJDK needs the SOManager module from !SharedLibs. Install SharedLibs with PackMan.
+Unset OpenJDK$SO2
+IfThere SharedLibs:lib.ld-riscos-eabihf/so Then Set OpenJDK$SO2 1
+If "<OpenJDK$SO2>" = "" Then Error OpenJDK needs a !SharedLibs with ld-riscos/so/2 (GCCSDK 8 or later) in !Boot.Resources. Install SharedLibs with PackMan.
+Unset OpenJDK$SO2

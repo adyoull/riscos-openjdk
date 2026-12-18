@@ -12,16 +12,8 @@
 | See !Help.
 Set OpenJDK$Dir <Obey$Dir>
 Run <OpenJDK$Dir>.!Boot
-RMEnsure SharedUnixLibrary 1.16 IfThere System:Modules.SharedULib Then RMLoad System:Modules.SharedULib
-RMEnsure SharedUnixLibrary 1.16 Error OpenJDK needs SharedUnixLibrary 1.16 or later. Install it with PackMan.
-RMEnsure ARMEABISupport 0 IfThere System:Modules.ARMEABISupport Then RMLoad System:Modules.ARMEABISupport
-RMEnsure ARMEABISupport 0 Error OpenJDK needs the ARMEABISupport module. Install it with PackMan.
-RMEnsure PThreadTicker 0.01 IfThere System:Modules.PThrTicker Then RMLoad System:Modules.PThrTicker
-If "<SharedLibs$Dir>" = "" Then IfThere Boot:Resources.!SharedLibs.!Boot Then Run Boot:Resources.!SharedLibs.!Boot
-Unset OpenJDK$SO2
-IfThere SharedLibs:lib.ld-riscos-eabihf/so Then Set OpenJDK$SO2 1
-If "<OpenJDK$SO2>" = "" Then Error OpenJDK needs a !SharedLibs with ld-riscos/so/2 (GCCSDK 8 or later) in !Boot.Resources.
-Unset OpenJDK$SO2
+| The modules and libraries Java needs (see Modules)
+Obey <OpenJDK$Dir>.Modules
 | (!RunImage makes the class data sharing archive when it's missing or
 | older than lib.modules)
 | The icon bar icon (BBC BASIC; one copy)

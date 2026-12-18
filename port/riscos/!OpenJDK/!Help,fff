@@ -9,8 +9,16 @@ java.management, java.rmi, java.prefs, java.scripting, javac
 
 Needs
 -----
-  SharedUnixLibrary 1.16 or later, ARMEABISupport, and a !SharedLibs with
-  ld-riscos/so/2 (GCCSDK 8 or later) in !Boot.Resources: PackMan has them.
+  SharedUnixLibrary 1.16 or later, ARMEABISupport 1.08 or later, and a
+  !SharedLibs with ld-riscos/so/2 (GCCSDK 8 or later) and its SOManager
+  module in !Boot.Resources: PackMan has them. VFPSupport too, which RISC
+  OS 5 has in ROM.
+
+  !OpenJDK.Modules loads these, or says which is missing. Double-clicking
+  !OpenJDK runs it, and so do the java and javac commands below and every
+  application RiscJAR makes. If you run <OpenJDK$Dir>.bin.java yourself
+  straight after starting the computer, run !OpenJDK once first (or
+  *Obey <OpenJDK$Dir>.Modules).
 
 Running Java
 ------------
