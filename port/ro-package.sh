@@ -59,6 +59,10 @@ fi
   mkdir -p "$D/$(dirname "$f")"
   cp "$I/$f" "$D/$f,$t"
 done
+# Licences of the parts that aren't OpenJDK (JOGL, GlueGen, JNA, libffi,
+# fontconfig, expat): legal.riscos-port
+mkdir -p "$D/legal/riscos-port"
+for f in "$P"/riscos/legal-extra/*.txt; do b=$(basename "$f" .txt); cp "$f" "$D/legal/riscos-port/$b,fff"; done
 # Java's own fonts (lib/fonts): Noto Emoji (monochrome, SIL OFL 1.1; a
 # static Regular instance of google/fonts' NotoEmoji[wght]), the fallback for
 # emoji in Java's text (riscos_fcglue.c)
