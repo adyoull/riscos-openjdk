@@ -309,7 +309,7 @@ REM JDKLink's server (OpenJDKLink): it writes <Wimp$ScrapDir>.OpenJDK.Link_statu
 DEF PROClinkrows
 LOCAL s$, a%, l%
 PROCrow("Java link (OpenJDKLink)", "")
-IF FNtask("OpenJDKLink") = 0 THEN PROCrow("Status:", "Not running: it starts when a program (GNU Octave, say) asks for Java") : ENDPROC
+IF FNtask("OpenJDKLink") = 0 THEN PROCrow("Status:", "Not running (it starts when a program asks for Java)") : ENDPROC
 IF FNstatus("port") = "" THEN PROCrow("Status:", "Running") : ENDPROC
 PROCrow("Status:", "Running since " + FNstatus("started") + ", port " + FNstatus("port"))
 s$ = FNstatus("programs")

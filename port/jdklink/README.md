@@ -50,13 +50,22 @@ stopped"; the program can start it again with DestroyJavaVM, then
 JNI_CreateJavaVM. No Java exception can be made pending then: there is no
 Java left to make one.
 
-## Waiting, and speed (1.1)
+## Waiting, and speed (1.1, 1.3)
 - A Wimp task outside a TaskWindow (a desktop program such as Octave's GUI)
   calls `jdklink_set_wait_hook(hook)` before `JNI_CreateJavaVM`. libjdklink
   calls the hook over and over while it waits for the server to start and
   for each reply; the hook lets the desktop run (one `Wimp_Poll` with null
   events, say) and makes no JNI calls. The socket is non-blocking, so a
   desktop program never stops in a read.
+- (1.3) `jdklink_set_wait_hook2(hook)` is the same, but the hook is told how
+  long the current wait has lasted, in centiseconds (from when the request
+  was sent, or the server was started). A desktop program can then poll at
+  once while a wait is short and rest (Wimp_PollIdle with a deadline of a
+  few cs) once it's long, so a long Java call doesn't keep core 0 busy.
+- (1.3) `jdklink_lost()` is non-zero once the server has gone (it was quit,
+  or stopped): calls then fail until DestroyJavaVM and a new
+  JNI_CreateJavaVM. `jdklink_error()` says so too, with the words "link
+  server was quit".
 - The server's task sleeps in `Wimp_PollIdle` between requests, with a poll
   word in the RMA (its address is in `OpenJDK$LinkWord`). After sending a
   request, libjdklink writes the word, so the Wimp gives the server its turn

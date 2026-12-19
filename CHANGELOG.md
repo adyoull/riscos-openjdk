@@ -27,7 +27,10 @@ messages, and JDKLink 1.2.
   its heap (from `<Wimp$ScrapDir>.OpenJDK.Link_status`, which the server
   writes). !OpenJDK's menu has **Quit OpenJDKLink** (shaded when it isn't
   running), which asks first while programs use it.
-- **JDKLink 1.2** and its server (0061, 0062, **0064**): below. While every
+- **JDKLink 1.2** and its server (0061, 0062, **0064**): below. The SDK's
+  **libjdklink 1.3** adds `jdklink_set_wait_hook2` (the hook is told how
+  long the wait has lasted, so a desktop program can rest during long
+  calls) and `jdklink_lost()` (GNU Octave asked for both). While every
   request being served is waiting (Thread.sleep, a dialog), the server's
   task rests (core 0: 97% → 9% during such a call); a request that computes
   still runs at full speed. libjdklink waits for a server that is still

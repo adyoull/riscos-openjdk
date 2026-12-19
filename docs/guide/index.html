@@ -156,6 +156,7 @@ pre code { background:none; padding:0; }
 <tr><td>Licences...</td><td>Opens the <code>legal</code> directory: the licences of OpenJDK and what it includes.</td></tr>
 <tr><td>Help</td><td>Opens <code>!Help</code>, a short summary.</td></tr>
 <tr><td>User guide</td><td>Opens this guide in your web browser.</td></tr>
+<tr><td>Quit OpenJDKLink</td><td>Quits OpenJDKLink, which other programs use for Java (<a href="#ch6">Chapter 6</a>). It's shaded when OpenJDKLink isn't running, and asks first while a program is using it.</td></tr>
 <tr><td>Quit</td><td>Removes the icon. Java programs carry on running.</td></tr>
 </table>
 <figure><img src="images/info-box.png" alt="The Info box"><figcaption>The Info box: the OpenJDK version and the RISC OS port number.</figcaption></figure>
@@ -280,6 +281,7 @@ java Hello</code></pre>
 <li>It quits by itself two minutes after the last program using it has gone. To keep it longer, set <code>OpenJDK$LinkLinger</code> to the seconds to wait (0 keeps it until you quit it).</li>
 <li>If you quit it from the Task Manager, or shut the desktop down, while a program is using it, it asks first: "Java is in use by: Octave. Quit Java anyway?". If you go ahead, that program loses Java until it starts it again.</li>
 <li>It writes which programs used it, and when they finished, to <code>&lt;Wimp$ScrapDir&gt;.OpenJDK.Link_log</code>.</li>
+<li><b>Java details</b> (<a href="#ch3">Chapter 3</a>) shows whether it's running and since when, the programs using it, how many requests it has answered and how long each took in Java, and how much memory its Java heap is using. <b>Quit OpenJDKLink</b> on !OpenJDK's menu quits it.</li>
 </ul>
 
 <h3 class="chapter" id="ch7"><span>7</span> Programs that use OpenGL</h3>
@@ -389,7 +391,7 @@ Set UnixLib$MWCFaults 1</code></pre>
 <table>
 <tr><th>Where</th><th>What</th></tr>
 <tr><td><code>&lt;Wimp$ScrapDir&gt;.OpenJDK</code></td><td>What programs made by RiscJAR print (<code>Name_out</code>, <code>Name_err</code>); Java's crash reports (<code>hs_err_pid<i>number</i>/log</code>); <code>Info</code>, saved from Java details. It's made when needed, and emptied with the rest of !Scrap.</td></tr>
-<tr><td><code>&lt;Wimp$ScrapDir&gt;.OpenJDK</code>, more</td><td>What programs started with <code>javaw</code> print (<code>javaw0_out</code>, <code>javaw0_err</code>, numbered 0 to 7); OpenJDKLink's log (<code>Link_log</code>) and output (<code>Link_out</code>, <code>Link_err</code>); RiscJAR's helper's messages (<code>RiscJAR.Helper_out</code>, <code>Helper_err</code>), if it couldn't read a JAR.</td></tr>
+<tr><td><code>&lt;Wimp$ScrapDir&gt;.OpenJDK</code>, more</td><td>What programs started with <code>javaw</code> print (<code>javaw0_out</code>, <code>javaw0_err</code>, numbered 0 to 7); OpenJDKLink's log (<code>Link_log</code>), status (<code>Link_status</code>, for Java details) and output (<code>Link_out</code>, <code>Link_err</code>); RiscJAR's helper's messages (<code>RiscJAR.Helper_out</code>, <code>Helper_err</code>), if it couldn't read a JAR.</td></tr>
 <tr><td><code>&lt;Choices$Write&gt;.OpenJDK.CDS</code></td><td>The class sharing archives of applications made by RiscJAR.</td></tr>
 <tr><td><code>Choices:OpenJDK.FontCache</code></td><td>What Java has learnt about your fonts.</td></tr>
 <tr><td><code>!OpenJDK.lib.server.classes/jsa</code></td><td>OpenJDK's own class sharing archive.</td></tr>

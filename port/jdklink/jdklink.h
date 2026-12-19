@@ -20,6 +20,17 @@ const char *jdklink_error(void);
     Wimp_Poll once with null events enabled. Set it before JNI_CreateJavaVM.
     The hook must not make JNI calls. (1.1) */
 void jdklink_set_wait_hook(void (*hook)(void));
+/** (1.3) As jdklink_set_wait_hook, but HOOK is told how long the current
+    wait has lasted, in centiseconds (from when the request was sent, or
+    the server was started). A desktop program can then poll at once while
+    a wait is short and rest (Wimp_PollIdle with a deadline) once it's
+    long. It takes the place of a hook set with jdklink_set_wait_hook. */
+void jdklink_set_wait_hook2(void (*hook)(unsigned waited_cs));
+/** (1.3) Non-zero once the connection to JDKLink's server is lost (it was
+    quit, or stopped). Calls then fail (NULL or 0) until DestroyJavaVM and
+    a new JNI_CreateJavaVM; jdklink_error() says so, with the words "link
+    server was quit". */
+int jdklink_lost(void);
 /** libjdklink's version, such as "1.0". */
 const char *jdklink_version(void);
 #ifdef __cplusplus

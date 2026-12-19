@@ -73,7 +73,7 @@
 #include <unixlib/local.h>
 #endif
 
-#define JDKLINK_VERSION "1.2"
+#define JDKLINK_VERSION "1.3"
 #define PROTOCOL 1
 
 #define EXPORT __attribute__((visibility("default")))
@@ -175,6 +175,30 @@ static void *get_ref(void) { return (void *) (uintptr_t) get_u32(); }
    Wimp once; with one set, the socket is non-blocking and every wait calls
    it. Without one, waits block (fine in a TaskWindow). */
 static void (*wait_hook)(void);
+/* (1.3) the same, told how long this wait has lasted (centiseconds, from
+   when the request was sent or the server was started), so it can rest
+   (Wimp_PollIdle with a deadline) once a wait is a long one */
+static void (*wait_hook2)(unsigned waited_cs);
+static unsigned wait_start;
+
+static unsigned now_cs(void)
+{
+#ifndef JDKLINK_HOST
+    unsigned t;
+    _swix(OS_ReadMonotonicTime, _OUT(0), &t);
+    return t;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned) (ts.tv_sec * 100 + ts.tv_nsec / 10000000L);
+#endif
+}
+
+static void call_hook(void)
+{
+    if (wait_hook2) wait_hook2(now_cs() - wait_start);
+    else if (wait_hook) wait_hook();
+}
 
 /* The server's wake-up word (RISC OS): written after each request, so the
    Wimp gives the server's task its turn at once (OpenJDK$LinkWord holds its
@@ -184,8 +208,8 @@ static void wake_server(void) { if (link_word) *link_word = 1; }
 
 static void wait_a_moment(void)
 {
-    if (wait_hook) {
-        wait_hook();
+    if (wait_hook || wait_hook2) {
+        call_hook();
     } else {
         struct timespec t = { 0, 10000000L };
         nanosleep(&t, NULL);
@@ -195,13 +219,30 @@ static void wait_a_moment(void)
 static void set_nonblocking(int fd)
 {
     int on = 1;
-    if (fd >= 0 && wait_hook) ioctl(fd, FIONBIO, &on);
+    if (fd >= 0 && (wait_hook || wait_hook2)) ioctl(fd, FIONBIO, &on);
 }
 
 EXPORT void jdklink_set_wait_hook(void (*hook)(void))
 {
     wait_hook = hook;
     set_nonblocking(L.fd);
+}
+
+/** (1.3) As jdklink_set_wait_hook, but the hook is told how long the
+    current wait has lasted, in centiseconds; it takes the place of a hook
+    set with jdklink_set_wait_hook. */
+EXPORT void jdklink_set_wait_hook2(void (*hook)(unsigned waited_cs))
+{
+    wait_hook2 = hook;
+    set_nonblocking(L.fd);
+}
+
+/** (1.3) Non-zero once the connection to the server is lost (it was quit,
+    or stopped): calls then fail until DestroyJavaVM and a new
+    JNI_CreateJavaVM. */
+EXPORT int jdklink_lost(void)
+{
+    return L.broken;
 }
 
 static int write_all(const void *p, size_t n)
@@ -255,6 +296,7 @@ static int rpc(void)
     if (L.fd < 0 || L.broken) goto gone;
     n = (uint32_t) (L.on - 4);
     L.out[0] = n; L.out[1] = n >> 8; L.out[2] = n >> 16; L.out[3] = n >> 24;
+    wait_start = now_cs();
     if (write_all(L.out, L.on) < 0) goto gone;
     wake_server();
     if (read_all(h, 5) < 0) goto gone;
@@ -1301,13 +1343,11 @@ static int write_args(const JavaVMInitArgs *args, int port)
 /* CS centiseconds, letting other tasks (the server) run */
 static void wait_cs(unsigned cs)
 {
-    if (wait_hook) {
-        unsigned t0, t;
-        _swix(OS_ReadMonotonicTime, _OUT(0), &t0);
+    if (wait_hook || wait_hook2) {
+        unsigned t0 = now_cs();
         do {
-            wait_hook();
-            _swix(OS_ReadMonotonicTime, _OUT(0), &t);
-        } while (t - t0 < cs);
+            call_hook();
+        } while (now_cs() - t0 < cs);
     } else {
         sleep_cs(cs);
     }
@@ -1334,6 +1374,8 @@ static int connect_server(const JavaVMInitArgs *args)
     char buf[256];
     int fd, port, i;
     _kernel_oserror *e;
+
+    wait_start = now_cs();
 
     if (read_var("OpenJDK$Dir", buf, sizeof buf) == 0) {
         set_error("Java needs !OpenJDK: install it, or open the directory that holds it, then try again");
