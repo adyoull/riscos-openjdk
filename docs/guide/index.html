@@ -197,6 +197,7 @@ java Hello</code></pre>
 <table>
 <tr><th>Command</th><th>What it does</th></tr>
 <tr><td><code>java</code></td><td>Runs a Java program.</td></tr>
+<tr><td><code>javaw</code></td><td>Runs a Java program with windows as a desktop task of its own, which a program in a TaskWindow can't be (<a href="#ch5">Chapter 5</a>).</td></tr>
 <tr><td><code>javac</code></td><td>Compiles Java source code into class files.</td></tr>
 <tr><td><code>jar</code></td><td>Makes and unpacks JAR files.</td></tr>
 <tr><td><code>jshell</code></td><td>Java's interactive shell.</td></tr>
@@ -272,6 +273,14 @@ java Hello</code></pre>
 <figure><img src="images/java-print-test-page.png" alt="A page printed from Java"><figcaption>A test page printed from Java through the PDF printer driver.</figcaption></figure>
 <h4>Sound</h4>
 <p>Java plays sound through SharedSoundBuffer (or DigitalRenderer). It can't record yet.</p>
+<h4>Other programs that use Java (OpenJDKLink)</h4>
+<p>Some RISC OS programs use Java for part of their work without being Java programs themselves: GNU Octave, for one. They do it through <b>OpenJDKLink</b>, a task that !OpenJDK starts the first time such a program asks for Java, and that you'll see in the Task Manager. One OpenJDKLink serves every program that uses it, with its own memory, so those programs don't grow, and they still run (without Java) on a computer that hasn't got !OpenJDK.</p>
+<ul>
+<li>It sleeps when nothing is asking it for anything, so it takes almost no time from the computer.</li>
+<li>It quits by itself two minutes after the last program using it has gone. To keep it longer, set <code>OpenJDK$LinkLinger</code> to the seconds to wait (0 keeps it until you quit it).</li>
+<li>If you quit it from the Task Manager, or shut the desktop down, while a program is using it, it asks first: "Java is in use by: Octave. Quit Java anyway?". If you go ahead, that program loses Java until it starts it again.</li>
+<li>It writes which programs used it, and when they finished, to <code>&lt;Wimp$ScrapDir&gt;.OpenJDK.Link_log</code>.</li>
+</ul>
 
 <h3 class="chapter" id="ch7"><span>7</span> Programs that use OpenGL</h3>
 <p>Some Java programs draw with OpenGL, through a library called <b>JOGL</b>: 3D viewers, games, map programs such as NASA WorldWind. OpenJDK includes JOGL 2.5, made for RISC OS, and draws through riscos-mesa: on the graphics chip of a Raspberry Pi 4, in software elsewhere.</p>
@@ -380,6 +389,7 @@ Set UnixLib$MWCFaults 1</code></pre>
 <table>
 <tr><th>Where</th><th>What</th></tr>
 <tr><td><code>&lt;Wimp$ScrapDir&gt;.OpenJDK</code></td><td>What programs made by RiscJAR print (<code>Name_out</code>, <code>Name_err</code>); Java's crash reports (<code>hs_err_pid<i>number</i>/log</code>); <code>Info</code>, saved from Java details. It's made when needed, and emptied with the rest of !Scrap.</td></tr>
+<tr><td><code>&lt;Wimp$ScrapDir&gt;.OpenJDK</code>, more</td><td>What programs started with <code>javaw</code> print (<code>javaw0_out</code>, <code>javaw0_err</code>, numbered 0 to 7); OpenJDKLink's log (<code>Link_log</code>) and output (<code>Link_out</code>, <code>Link_err</code>); RiscJAR's helper's messages (<code>RiscJAR.Helper_out</code>, <code>Helper_err</code>), if it couldn't read a JAR.</td></tr>
 <tr><td><code>&lt;Choices$Write&gt;.OpenJDK.CDS</code></td><td>The class sharing archives of applications made by RiscJAR.</td></tr>
 <tr><td><code>Choices:OpenJDK.FontCache</code></td><td>What Java has learnt about your fonts.</td></tr>
 <tr><td><code>!OpenJDK.lib.server.classes/jsa</code></td><td>OpenJDK's own class sharing archive.</td></tr>
@@ -392,7 +402,7 @@ Set UnixLib$MWCFaults 1</code></pre>
 <h3 class="chapter" id="ch17"><span>17</span> Ten commands worth knowing</h3>
 <ol>
 <li><code>java -version</code>: is Java there, and which?</li>
-<li><code>java -jar app.jar</code>: run a program from its JAR.</li>
+<li><code>java -jar app.jar</code>: run a program from its JAR (<code>javaw -jar app.jar</code> if it has windows and you're in a TaskWindow).</li>
 <li><code>java -cp a.jar;b.jar Main</code>: run a program whose JARs you name.</li>
 <li><code>java -Xmx256m ...</code>: give a program more memory.</li>
 <li><code>javac Hello.java</code>: compile your own program.</li>
@@ -407,6 +417,7 @@ Set UnixLib$MWCFaults 1</code></pre>
 <table>
 <tr><th>What you see</th><th>What to do</th></tr>
 <tr><td>"Name needs OpenJDK: open the directory that holds !OpenJDK"</td><td>The Filer hasn't seen !OpenJDK since the computer started. Open its directory, or put it where your boot sequence looks (<a href="#ch2">Chapter 2</a>).</td></tr>
+<tr><td>&ldquo;a Java program with windows can&rsquo;t start in a TaskWindow&rdquo; (or, before 25.0.5-riscos1.2, &ldquo;Wimp_Initialise failed&rdquo;)</td><td>RISC OS doesn&rsquo;t let a program in a TaskWindow open desktop windows. Type <code>javaw</code> in place of <code>java</code> (<a href="#ch5">Chapter 5</a>), or make the program an application with RiscJAR.</td></tr>
 <tr><td>"Could not find or load main class"</td><td>The class path or main class is wrong. Check the main class's full name (with its package, such as <code>org.example.Main</code>), and that the class path is separated by <code>;</code>.</td></tr>
 <tr><td>"Insufficient memory for application"</td><td>Not enough free memory for the WimpSlot: 4000K for <code>java</code>, 8000K for <code>javagl</code>. Close something, or check the WimpSlot line.</td></tr>
 <tr><td>&ldquo;OpenJDK: no room in the address space for a &hellip; Java heap&rdquo;</td><td>Other programs&rsquo; dynamic areas have split the address space up, so Java runs with a smaller heap. If the program then runs out of memory, restart the computer to clear them.</td></tr>
@@ -448,6 +459,8 @@ Set UnixLib$MWCFaults 1</code></pre>
 <tr><th>Variable</th><th>Meaning</th></tr>
 <tr><td><code>OpenJDK$Dir</code></td><td>Where !OpenJDK is (set when the Filer sees it).</td></tr>
 <tr><td><code>OpenJDK$MWC</code></td><td>1: Java's threads go to the Pi 4's other cores (<a href="#ch14">Chapter 14</a>).</td></tr>
+<tr><td><code>OpenJDK$LinkLinger</code></td><td>How many seconds OpenJDKLink waits after the last program using it has gone before it quits (120 if unset; 0: until it's quit). <a href="#ch6">Chapter 6</a>.</td></tr>
+<tr><td><code>OpenJDK$LinkPort</code>, <code>OpenJDK$LinkWord</code></td><td>Set by OpenJDKLink while it runs; leave them alone.</td></tr>
 <tr><td><code>RiscJAR$Dir</code></td><td>Where !RiscJAR is.</td></tr>
 <tr><td><code>Name$Dir</code></td><td>Where an application made by RiscJAR is.</td></tr>
 </table>
