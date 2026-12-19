@@ -26,8 +26,8 @@
 # mixed-linked build (ro-mixed-link.sh: romixed/), the runtime image
 # (ro-image.sh: roimg/image) and port/riscos/!OpenJDK (!Boot, !Run, !Help,
 # !Sprites). Output: $J/dist/!OpenJDK with RISC OS filetypes as ,xxx
-# suffixes, and $J/dist/OpenJDK-riscos.zip of it (unzip on RISC OS with
-# SparkFS or InfoZip, which take the ,xxx types).
+# suffixes, and $J/dist/OpenJDK-riscos.zip of it, with the types in the
+# zip's RISC OS extra fields (for SparkFS and InfoZip).
 set -e
 J=${OPENJDK_WORK:-$HOME/openjdk-work}/jdk; P=$(cd "$(dirname "$0")" && pwd)
 M=$J/romixed; I=$J/roimg/image; D=$J/dist/'!OpenJDK'
@@ -88,5 +88,9 @@ if [ -f "$P"/../docs/guide/index.html ]; then
 fi
 # RiscJAR, the JAR-to-application utility, goes beside it
 if [ -d "$P"/riscos/'!RiscJAR' ]; then cp -r "$P"/riscos/'!RiscJAR' $J/dist/; fi
-( cd $J/dist && rm -f OpenJDK-riscos.zip && zip -qr OpenJDK-riscos.zip '!OpenJDK' $( [ -d '!RiscJAR' ] && echo '!RiscJAR' ) )
+# The zip carries RISC OS filetypes in each entry's Acorn extra field
+# (tools/mkrozip.py, as riscos-mesa's): NAME,xxx is stored as NAME of type
+# xxx, which SparkFS and InfoZip for RISC OS both unpack. (A plain zip of
+# the ,xxx names unpacks as Data files under SparkFS.)
+( cd $J/dist && rm -f OpenJDK-riscos.zip && python3 "$P"/tools/mkrozip.py OpenJDK-riscos.zip '!OpenJDK' $( [ -d '!RiscJAR' ] && echo '!RiscJAR' ) )
 du -sh "$D"; find "$D" -type f | wc -l; ls -la $J/dist/OpenJDK-riscos.zip

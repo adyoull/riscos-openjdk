@@ -1193,8 +1193,17 @@ static jint JNICALL DestroyJavaVM(JavaVM *v)
 {
     (void) v;
     if (L.fd >= 0) {
+        /* (1.3) BYE without waiting for the reply: a program may call this
+           as it quits, when it no longer lets the desktop run (and the
+           server couldn't answer). The frame is 5 bytes; the server logs a
+           clean sign-off when it reads it. */
         begin(BYE);
-        rpc();
+        if (!L.broken) {
+            uint32_t n = (uint32_t) (L.on - 4);
+            L.out[0] = n; L.out[1] = n >> 8; L.out[2] = n >> 16; L.out[3] = n >> 24;
+            (void) send(L.fd, L.out, L.on, 0);
+            wake_server();
+        }
         close(L.fd);
         L.fd = -1;
         end();

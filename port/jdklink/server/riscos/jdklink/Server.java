@@ -366,7 +366,12 @@ public final class Server {
                     rb.clear();
                     raised = false;
                     requests++;
-                    if (op == BYE) { clean = true; reply(); break; }
+                    if (op == BYE) {
+                        // (libjdklink 1.3 doesn't wait for this reply, and may be gone)
+                        clean = true;
+                        try { reply(); } catch (IOException e) { }
+                        break;
+                    }
                     long t0 = System.nanoTime();
                     try {
                         handle(op, q);

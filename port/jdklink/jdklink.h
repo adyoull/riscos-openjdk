@@ -31,6 +31,9 @@ void jdklink_set_wait_hook2(void (*hook)(unsigned waited_cs));
     a new JNI_CreateJavaVM; jdklink_error() says so, with the words "link
     server was quit". */
 int jdklink_lost(void);
+/* (1.3) DestroyJavaVM sends BYE and closes the connection without waiting
+   for a reply, so a program can call it as it quits, even once it no longer
+   polls the Wimp; the server's log then says "clean". */
 /** libjdklink's version, such as "1.0". */
 const char *jdklink_version(void);
 #ifdef __cplusplus

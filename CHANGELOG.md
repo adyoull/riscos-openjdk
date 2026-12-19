@@ -16,6 +16,14 @@ messages, and JDKLink 1.2.
   and keeps what the program prints in `<Wimp$ScrapDir>.OpenJDK.javaw<n>_out`
   and `_err`; and java in a TaskWindow now says to use javaw or RiscJAR
   (**0063**). Any other start-up failure gives Wimp_Initialise's own error.
+- **The zip carries RISC OS filetypes** in each entry's Acorn extra field
+  (`port/tools/mkrozip.py`, riscos-mesa's tool). The zips of riscos1 and
+  riscos1.1 only had `,xxx` in the names, so SparkFS unpacked every file as
+  Data with its suffix kept, and !OpenJDK didn't work (found by GNU Octave's
+  tests on the ARMx6).
+- **DestroyJavaVM sends BYE without waiting for the reply** (libjdklink 1.3),
+  so a program can sign off as it quits even when it no longer polls the
+  Wimp; the server logs "clean".
 - **RiscJAR 0.14** keeps its helper's messages (in
   `<Wimp$ScrapDir>.OpenJDK.RiscJAR.Helper_out` and `_err`), which went with
   its TaskWindow before.
