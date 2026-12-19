@@ -1,0 +1,14 @@
+| Javaw for !OpenJDK: java as a desktop task of its own, for programs with
+| windows. RISC OS doesn't let a program in a TaskWindow become a desktop
+| task, so the javaw command starts this with WimpTask. The program's output
+| goes to <Wimp$ScrapDir>.OpenJDK.javaw<n>_out and _err (n counts 0 to 7).
+| Copyright (c) 2026, Andrew Youll. Licensed as OpenJDK: GPLv2 with the
+| Classpath Exception (see the files in legal).
+Obey <OpenJDK$Dir>.Modules
+WimpSlot -min 4000K
+CDir <Wimp$ScrapDir>.OpenJDK
+If "<OpenJDK$Javaw>"="" Then Set OpenJDK$Javaw 7
+SetEval OpenJDK$Javaw (OpenJDK$Javaw + 1) MOD 8
+Set OpenJDK$JavawOut <Wimp$ScrapDir>.OpenJDK.javaw<OpenJDK$Javaw>
+<OpenJDK$Dir>.bin.java %*0 ><OpenJDK$JavawOut>_out 2><OpenJDK$JavawOut>_err
+If "<Sys$ReturnCode>"<>"0" Then Error 0 Java stopped with an error: see <OpenJDK$JavawOut>_err

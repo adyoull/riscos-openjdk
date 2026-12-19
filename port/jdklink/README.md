@@ -23,8 +23,32 @@ uses it, and still starts on a machine without !OpenJDK.
 - Without !OpenJDK (`OpenJDK$Dir` unset), or if the server can't start,
   `JNI_CreateJavaVM` returns `JNI_ERR`, and `jdklink_error()` (in
   `jdklink.h`) says why, for the program to show.
-- The server keeps running when programs disconnect. Quit OpenJDKLink from
-  the Task Manager.
+- The server quits by itself 2 minutes after the last program goes (or
+  `OpenJDK$LinkLinger` seconds, read when it starts; 0 keeps it until it's
+  quit), unsetting `OpenJDK$LinkPort`; the next program starts it again.
+  It can also be quit from the Task Manager, or at a desktop shutdown:
+  while programs are connected, it first asks "Java is in use by: Octave.
+  Quit Java anyway?", and Cancel stops the quit (it objects to
+  Message_PreQuit).
+
+## Who is connected: Link_log (1.2)
+libjdklink 1.2 tells the server the program's name and task handle (its
+Wimp task's, a TaskWindow's for a program in one, otherwise the program's
+own name). The server writes one line per event to
+`<Wimp$ScrapDir>.OpenJDK.Link_log`, new each time it starts:
+
+    18:20:05 start: port 54200, quits 120 s after the last program goes
+    18:20:07 connect Octave (&54E03A10), 1 connected
+    18:41:12 disconnect Octave: clean (DestroyJavaVM), 3,412 requests, 0 connected
+    18:43:12 no programs for 120 s
+    18:43:12 quit
+
+A program that ends without DestroyJavaVM is "lost". If the server is quit
+while a program is connected, the program's next JNI call fails (results
+are NULL or 0), and `jdklink_error()` says "Java's link server was quit, or
+stopped"; the program can start it again with DestroyJavaVM, then
+JNI_CreateJavaVM. No Java exception can be made pending then: there is no
+Java left to make one.
 
 ## Waiting, and speed (1.1)
 - A Wimp task outside a TaskWindow (a desktop program such as Octave's GUI)

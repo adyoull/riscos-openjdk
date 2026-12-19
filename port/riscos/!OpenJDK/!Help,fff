@@ -47,7 +47,7 @@ Commands
 When the Filer sees !OpenJDK it also sets up the usual Java commands, so
 that scripts and programs that expect them work:
 
-  java  javac  jar  jarsigner  keytool  serialver  rmiregistry  jshell
+  java  javaw  javac  jar  jarsigner  keytool  serialver  rmiregistry  jshell
 
 so in a TaskWindow, for example:
 
@@ -72,8 +72,15 @@ The Java heap is in a dynamic area: set its size with -Xmx (for example
 
 Windows (AWT and Swing)
 -----------------------
-Java programs with windows (AWT and Swing) run as Wimp tasks: start them
-from an Obey file, not in a TaskWindow, for example
+Java programs with windows (AWT and Swing) run as Wimp tasks. RISC OS
+doesn't let a program in a TaskWindow become one, so in a TaskWindow use
+javaw in place of java:
+
+  *javaw -jar /ADFS::HardDisc4/$/MyJava/app.jar
+
+javaw starts the program as a desktop task of its own; what it prints goes
+to <Wimp$ScrapDir>.OpenJDK.javaw0_out and _err (the number counts up to 7).
+Or make it an application with RiscJAR, or start it from an Obey file:
 
   WimpSlot -min 4000K -max 4000K
   <OpenJDK$Dir>.bin.java -jar /ADFS::HardDisc4/$/MyJava/app.jar

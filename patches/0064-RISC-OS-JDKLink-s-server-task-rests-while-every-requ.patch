@@ -1,0 +1,91 @@
+From d35444bd532920fc276d8e397c8f27251f302a86 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 08:44:30 +0000
+Subject: [PATCH] RISC OS: JDKLink's server task rests while every request is
+ waiting
+
+While a request was being served the task polled with no deadline, so a
+call that only waits (Thread.sleep, a dialog, Object.wait) kept core 0 at
+97%. The server now says when every request thread is waiting
+(riscos_task_blocked, through libriscoswimp); the task then polls with a
+10 cs deadline. A request that computes still runs at full speed.
+---
+ src/java.base/unix/native/libjli/java_md.c    | 23 +++++++++++++++----
+ .../unix/native/libriscoswimp/riscos_wimp.c   |  9 ++++++++
+ 2 files changed, 27 insertions(+), 5 deletions(-)
+
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index 49ab656cd..8191678a7 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -752,10 +752,22 @@ riscos_task_word(void)
+     return (int *)ro_word;
+ }
+ 
++/* Set by the server while every request being served is waiting (sleeping,
++   blocked, in Object.wait): the task then rests between turns instead of
++   spinning on core 0 for threads that have nothing to do. */
++static volatile int ro_blocked;
++
++JNIEXPORT void
++riscos_task_blocked(int blocked)
++{
++    ro_blocked = blocked;
++}
++
+ JNIEXPORT void
+ riscos_task_busy(int delta)
+ {
+-    __atomic_add_fetch(&ro_busy, delta, __ATOMIC_SEQ_CST);
++    if (__atomic_add_fetch(&ro_busy, delta, __ATOMIC_SEQ_CST) == delta && delta > 0)
++        ro_blocked = 0;                         /* a new request: running until told otherwise */
+     if (delta < 0)
+         __atomic_add_fetch(&ro_done, 1, __ATOMIC_SEQ_CST);
+ }
+@@ -869,11 +881,11 @@ ro_poll_thread(void *unused)
+             if (woken) {
+                 /* until the request sent before the wake-up has been served */
+                 /* (sched_yield: usleep rounds up to a whole centisecond) */
+-                while ((ro_done == done0 || ro_busy > 0) && ro_now() - t0 < 10)
++                while ((ro_done == done0 || (ro_busy > 0 && !ro_blocked)) && ro_now() - t0 < 10)
+                     sched_yield();
+             } else {
+                 usleep(1000);
+-                while (ro_busy > 0 && ro_now() - t0 < 10)
++                while (ro_busy > 0 && !ro_blocked && ro_now() - t0 < 10)
+                     usleep(200);
+             }
+         }
+@@ -885,9 +897,10 @@ ro_poll_thread(void *unused)
+         } else {
+             /* sleep until a client's word, or half a second (Java's own
+                threads); while a long request is still being served, only
+-               until the other tasks have had their turn */
++               until the other tasks have had their turn (10 cs while
++               every request is waiting) */
+             r.r[0] = (1 << 22) | (1 << 23);
+-            r.r[2] = ro_now() + (ro_busy > 0 ? 0 : 50);
++            r.r[2] = ro_now() + (ro_busy <= 0 ? 50 : ro_blocked ? 10 : 0);
+             r.r[3] = (int)ro_word;
+             done0 = ro_done;
+         }
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index 887697b73..62b970005 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -1319,3 +1319,12 @@ Java_riscos_jdklink_Server_nativeLinkEnd(JNIEnv *env, jclass cls, jint port)
+     if (riscos_task_link_end != NULL)
+         riscos_task_link_end(port);
+ }
++
++JNIEXPORT void JNICALL
++Java_riscos_jdklink_Server_nativeBlocked(JNIEnv *env, jclass cls, jint blocked)
++{
++    extern void riscos_task_blocked(int) __attribute__((weak));
++    (void)env; (void)cls;
++    if (riscos_task_blocked != NULL)
++        riscos_task_blocked(blocked);
++}
+-- 
+2.43.0
+

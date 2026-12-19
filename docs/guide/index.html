@@ -225,7 +225,9 @@ java Hello</code></pre>
 <p>Keep it to 256 MB or less. The heap must fit in one unbroken piece of address space, and programs that leave dynamic areas behind (video players, for example) split that space up. Java then uses a smaller heap, as big as fits, and says so in its error output: &ldquo;OpenJDK: no room in the address space for a 384 MB Java heap; using 352 MB&rdquo;. Without <code>-Xmx</code>, Java asks for 256 MB, and lowers that too if it has to. Restarting the computer gives the whole address space back.</p>
 
 <h3 class="chapter" id="ch5"><span>5</span> Programs with windows</h3>
-<p>Java programs with windows (made with Java's AWT or Swing) run as Wimp tasks. Start them from an Obey file, or let RiscJAR make an application of them (<a href="#part3">Part III</a>), rather than from a TaskWindow:</p>
+<p>Java programs with windows (made with Java's AWT or Swing) run as Wimp tasks. RISC OS doesn't let a program in a TaskWindow become one, so in a TaskWindow start them with <code>javaw</code> in place of <code>java</code>:</p>
+<pre><code>javaw -jar baby/jar</code></pre>
+<p><code>javaw</code> starts the program as a desktop task of its own, and keeps what it prints in <code>&lt;Wimp$ScrapDir&gt;.OpenJDK.javaw0_out</code> and <code>_err</code> (the number counts up to 7, then starts again). Started with <code>java</code> in a TaskWindow, a program with windows stops with "a Java program with windows can't start in a TaskWindow". You can also let RiscJAR make an application of the program (<a href="#part3">Part III</a>), or start it from an Obey file:</p>
 <pre><code>WimpSlot -min 4000K -max 4000K
 &lt;OpenJDK$Dir&gt;.bin.java -Driscos.taskname=ImageJ -jar &lt;Obey$Dir&gt;.ij/jar</code></pre>
 <figure><img src="images/imagej-image-and-results.png" alt="ImageJ with an image and its Results table"><figcaption>ImageJ, the scientific image program, measuring an image.</figcaption></figure>

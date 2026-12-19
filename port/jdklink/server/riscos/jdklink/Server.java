@@ -75,33 +75,193 @@ public final class Server {
     static native void nativeBusy(int delta);
     static void busy(int d) { if (wake) nativeBusy(d); }
 
+    // The programs connected (the launcher asks before a desktop quit while
+    // there are any), and the end of a server that quits by itself (it
+    // unsets OpenJDK$LinkPort and OpenJDK$LinkWord if they're still its own).
+    // Also in libriscoswimp (1.2).
+    static boolean desk;
+    static native void nativeClients(String names);
+    static native void nativeLinkEnd(int port);
+    // While every request being served is waiting (sleeping, blocked,
+    // Object.wait), the task rests between turns instead of spinning on core 0.
+    static native void nativeBlocked(int blocked);
+    static boolean blockedHint;
+
+    // ---- the programs connected, the log, and quitting when unused ----
+    static final List<Conn> conns = new ArrayList<>();
+    static ServerSocket ss;
+    static int port;
+    static long linger;                 // ms; 0: never quit by itself
+    static long lingerFrom;             // when the last program went (0: in use, or never used)
+    static PrintStream log;
+
+    static synchronized void log(String what) {
+        if (log == null) return;
+        log.printf("%tT %s%n", new Date(), what);
+        log.flush();
+    }
+
+    static String names() {             // with conns locked
+        LinkedHashMap<String, Integer> n = new LinkedHashMap<>();
+        for (Conn c : conns) if (c.named) n.merge(c.name, 1, Integer::sum);
+        StringBuilder b = new StringBuilder();
+        for (Map.Entry<String, Integer> e : n.entrySet()) {
+            if (b.length() > 0) b.append(", ");
+            b.append(e.getKey());
+            if (e.getValue() > 1) b.append(" (").append(e.getValue()).append(')');
+        }
+        return b.toString();
+    }
+
+    static void tellDesktop() {         // with conns locked
+        if (desk) {
+            try { nativeClients(names()); } catch (Throwable e) { desk = false; }
+        }
+    }
+
+    // A connection counts from when it's accepted (so the server can't quit
+    // under a program that is just connecting); it's named and logged at HELLO.
+    static boolean accepted(Conn c) {
+        synchronized (conns) {
+            if (ss.isClosed()) return false;
+            conns.add(c);
+            lingerFrom = 0;
+            return true;
+        }
+    }
+
+    static void hello(Conn c) {
+        synchronized (conns) {
+            c.named = true;
+            tellDesktop();
+            log("connect " + c.who() + ", " + conns.size() + " connected");
+        }
+    }
+
+    static void disconnected(Conn c, boolean clean) {
+        synchronized (conns) {
+            if (!conns.remove(c)) return;
+            if (conns.isEmpty()) lingerFrom = System.currentTimeMillis();
+            tellDesktop();
+            if (c.named)
+                log("disconnect " + c.name + ": " + (clean ? "clean (DestroyJavaVM)" : "lost") + ", "
+                    + String.format("%,d", c.requests) + " requests, " + conns.size() + " connected");
+        }
+    }
+
     public static void main(String[] a) throws Exception {
-        int port = Integer.parseInt(a[0]);
-        if ("RISC OS".equals(System.getProperty("os.name"))) {
+        port = Integer.parseInt(a[0]);
+        boolean riscos = "RISC OS".equals(System.getProperty("os.name"));
+        if (riscos) {
             try {
                 System.load(System.getProperty("java.home") + "/lib/libriscoswimp.so");
                 wake = nativeWord() != 0;
             } catch (Throwable e) {
                 System.err.println("jdklink: no wake-up word (" + e + "): requests wait for the task's turn");
             }
+            try {
+                nativeClients("");
+                desk = true;
+            } catch (Throwable e) {
+                // an older libriscoswimp: no question at a desktop quit
+            }
         }
-        ServerSocket ss = new ServerSocket(port, 16, InetAddress.getLoopbackAddress());
+        // the log: <Wimp$ScrapDir>.OpenJDK.Link_log (UnixLib's /tmp), new each start
+        String lp = System.getProperty("jdklink.log",
+            riscos ? "/tmp/OpenJDK/Link_log" : System.getProperty("java.io.tmpdir") + "/jdklink.log");
+        try {
+            if (!lp.isEmpty()) log = new PrintStream(new FileOutputStream(lp), true, "UTF-8");
+        } catch (IOException e) {
+            System.err.println("jdklink: no log (" + e + ")");
+        }
+        // quits by itself this long after the last program goes (OpenJDK$LinkLinger, seconds)
+        linger = 120_000;
+        String lv = System.getProperty("jdklink.linger", "").trim();
+        if (lv.matches("[0-9]+")) linger = Long.parseLong(lv) * 1000;
+        log("start: port " + port + ", " + (linger == 0 ? "stays until quit"
+            : "quits " + linger / 1000 + " s after the last program goes"));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            synchronized (conns) {
+                log(conns.isEmpty() ? "quit" : "quit, with " + names() + " connected");
+            }
+            if (desk) {
+                try { nativeLinkEnd(port); } catch (Throwable e) { }
+            }
+        }));
+        ss = new ServerSocket(port, 16, InetAddress.getLoopbackAddress());
         Thread t = new Thread(() -> {
             for (;;) {
                 try {
                     Socket s = ss.accept();
                     s.setTcpNoDelay(true);
-                    Thread c = new Thread(() -> new Conn(s).run(), "jdklink-" + s.getPort());
+                    Conn cn = new Conn(s);
+                    if (!accepted(cn)) { s.close(); return; }
+                    Thread c = new Thread(cn::run, "jdklink-" + s.getPort());
                     c.setDaemon(true);
                     c.start();
                 } catch (IOException e) {
-                    System.err.println("jdklink: accept: " + e);
+                    if (!ss.isClosed()) System.err.println("jdklink: accept: " + e);
                     return;
                 }
             }
         }, "jdklink-accept");
         t.start();
+        if (desk) {
+            try {
+                nativeBlocked(0);
+                Thread m = new Thread(Server::blockedWatch, "jdklink-blocked");
+                m.setDaemon(true);
+                m.start();
+            } catch (Throwable e) {
+                // an older libriscoswimp
+            }
+        }
+        if (linger > 0) {
+            // A server that was started but never used also goes, in time.
+            synchronized (conns) { lingerFrom = System.currentTimeMillis(); }
+            Thread w = new Thread(Server::watch, "jdklink-linger");
+            w.setDaemon(true);
+            w.start();
+        }
         // main returns; the launcher keeps the task polling (-Driscos.task=early)
+    }
+
+    static void blockedWatch() {
+        for (;;) {
+            try { Thread.sleep(20); } catch (InterruptedException e) { return; }
+            boolean serving = false, running = false;
+            synchronized (conns) {
+                for (Conn c : conns) {
+                    if (!c.serving) continue;
+                    serving = true;
+                    Thread.State st = c.thread != null ? c.thread.getState() : Thread.State.RUNNABLE;
+                    if (st != Thread.State.WAITING && st != Thread.State.TIMED_WAITING && st != Thread.State.BLOCKED)
+                        running = true;
+                }
+            }
+            boolean b = serving && !running;
+            if (b != blockedHint) {
+                blockedHint = b;
+                nativeBlocked(b ? 1 : 0);
+            }
+        }
+    }
+
+    static void watch() {
+        for (;;) {
+            try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+            synchronized (conns) {
+                if (!conns.isEmpty() || lingerFrom == 0
+                    || System.currentTimeMillis() - lingerFrom < linger) continue;
+                // no program for a while: stop taking connections, then go
+                try { ss.close(); } catch (IOException e) { }
+                if (desk) {
+                    try { nativeLinkEnd(port); } catch (Throwable e) { }
+                }
+                log("no programs for " + linger / 1000 + " s");
+            }
+            System.exit(0);
+        }
     }
 
     // ---- one connected program ----
@@ -116,13 +276,23 @@ public final class Server {
         final List<String> sigs = new ArrayList<>();
         final Map<String, Integer> memberIds = new HashMap<>();  // the same member keeps its id
         int next = 1;
+        String name = "a program";      // (1.2: HELLO says)
+        int handle;
+        boolean named;                  // HELLO has been served
+        volatile boolean serving;       // a request is being served
+        Thread thread;
+        long requests;
         Throwable pending;
         boolean raised;          // this operation left an exception pending
         ByteBuffer rb = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
 
         Conn(Socket s) { sock = s; }
 
+        String who() { return handle != 0 ? name + String.format(" (&%08X)", handle) : name; }
+
         void run() {
+            boolean clean = false, said = false;
+            thread = Thread.currentThread();
             try {
                 in = new DataInputStream(new BufferedInputStream(sock.getInputStream(), 65536));
                 out = new BufferedOutputStream(sock.getOutputStream(), 65536);
@@ -130,6 +300,7 @@ public final class Server {
                 for (;;) {
                     int len = Integer.reverseBytes(in.readInt());
                     busy(1);
+                    serving = true;
                     try {
                     if (len > buf.length) buf = new byte[Math.max(len, buf.length * 2)];
                     in.readFully(buf, 0, len);
@@ -137,9 +308,11 @@ public final class Server {
                     int op = q.get() & 0xFF;
                     rb.clear();
                     raised = false;
-                    if (op == BYE) { reply(); break; }
+                    requests++;
+                    if (op == BYE) { clean = true; reply(); break; }
                     try {
                         handle(op, q);
+                        if (op == HELLO && !said) { said = true; hello(this); }
                     } catch (Throwable e) {
                         // a failure of the operation itself becomes the pending exception
                         pending = e;
@@ -148,6 +321,7 @@ public final class Server {
                     }
                     reply();
                     } finally {
+                        serving = false;
                         busy(-1);
                     }
                 }
@@ -158,6 +332,7 @@ public final class Server {
             } finally {
                 refs.clear();
                 try { sock.close(); } catch (IOException e) { }
+                disconnected(this, clean);
             }
         }
 
@@ -406,6 +581,11 @@ public final class Server {
                 if (!urls.isEmpty())
                     loader = new URLClassLoader(urls.toArray(new URL[0]), ClassLoader.getSystemClassLoader());
                 Thread.currentThread().setContextClassLoader(loader);
+                if (q.hasRemaining()) {             // libjdklink 1.2: the program's name and task handle
+                    String nm = str(q).trim();
+                    if (!nm.isEmpty()) name = nm;
+                    if (q.remaining() >= 4) handle = q.getInt();
+                }
                 putI(VERSION);
                 putI(0x00150000);       // JNI_VERSION_21 (JDK 25)
                 break;

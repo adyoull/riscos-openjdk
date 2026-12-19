@@ -22,3 +22,7 @@ $T-gcc -rdynamic -o $O/jdklinktest $O/jdklinktest.o -Wl,--no-as-needed $O/libjdk
 javac --release 21 -d $O $D/test/LinkTest.java
 $T-readelf -d $O/libjdklink.so | grep -E 'SONAME|NEEDED|TEXTREL' || true
 ls -la $O/libjdklink.so $O/jdklink.jar $O/jdklinktest
+# jdklinkhold: holds a connection (for testing the server's log and quit)
+$T-gcc -O2 -Wall -I$I -I$I/linux -c $D/test/jdklinkhold.c -o $O/jdklinkhold.o
+$T-gcc -rdynamic -o $O/jdklinkhold $O/jdklinkhold.o -Wl,--no-as-needed $O/libjdklink.so \
+  $(/opt/rtc/tc/bin/riscos-mixed-exports $O/libjdklink.so) -Wl,--hash-style=sysv

@@ -1,0 +1,148 @@
+From cdd0fa6c03bb8a46b471396ffed48640cd90930b Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 18:26:52 +0000
+Subject: [PATCH] RISC OS: JDKLink's server asks before a desktop quit, and can
+ unset its variables
+
+The launcher's background poller answers Message_PreQuit while JDKLink's
+server has programs connected (riscos_task_clients, told by the server
+through libriscoswimp): "Java is in use by: ... Quit Java anyway?", and
+objects to the quit on Cancel. riscos_task_link_end unsets OpenJDK$LinkPort
+and OpenJDK$LinkWord when a server quits by itself, if the port is still
+its own.
+---
+ src/java.base/unix/native/libjli/java_md.c    | 76 +++++++++++++++++++
+ .../unix/native/libriscoswimp/riscos_wimp.c   | 26 +++++++
+ 2 files changed, 102 insertions(+)
+
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index 7eaf79105..49ab656cd 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -760,6 +760,76 @@ riscos_task_busy(int delta)
+         __atomic_add_fetch(&ro_done, 1, __ATOMIC_SEQ_CST);
+ }
+ 
++/* The programs connected to a server, as it last told us (riscos_task_clients),
++   for the question at Message_PreQuit. */
++static pthread_mutex_t ro_clients_lock = PTHREAD_MUTEX_INITIALIZER;
++static char ro_clients[200];
++
++JNIEXPORT void
++riscos_task_clients(const char *names)
++{
++    pthread_mutex_lock(&ro_clients_lock);
++    snprintf(ro_clients, sizeof ro_clients, "%s", names != NULL ? names : "");
++    pthread_mutex_unlock(&ro_clients_lock);
++}
++
++/* A server that quits by itself: unsets OpenJDK$LinkPort and OpenJDK$LinkWord,
++   but only if the port is still its own (a new server may have set it). */
++JNIEXPORT void
++riscos_task_link_end(int port)
++{
++    _kernel_swi_regs r;
++    char v[16];
++    r.r[0] = (int)"OpenJDK$LinkPort";
++    r.r[1] = (int)v;
++    r.r[2] = sizeof v - 1;
++    r.r[3] = 0;
++    r.r[4] = 3;
++    if (_kernel_swi(0x23, &r, &r) != NULL)      /* OS_ReadVarVal */
++        return;
++    v[r.r[2]] = 0;
++    if (atoi(v) != port)
++        return;
++    r.r[0] = (int)"OpenJDK$LinkPort";
++    r.r[1] = 0;
++    r.r[2] = -1;
++    r.r[3] = 0;
++    r.r[4] = 0;
++    _kernel_swi(0x24, &r, &r);                  /* OS_SetVarVal: unset */
++    r.r[0] = (int)"OpenJDK$LinkWord";
++    r.r[1] = 0;
++    r.r[2] = -1;
++    r.r[3] = 0;
++    r.r[4] = 0;
++    _kernel_swi(0x24, &r, &r);
++}
++
++/* Message_PreQuit while programs use the server: ask; on Cancel, object. */
++static void
++ro_prequit(int *block)
++{
++    struct { int num; char msg[252]; } err;
++    _kernel_swi_regs r;
++    pthread_mutex_lock(&ro_clients_lock);
++    if (ro_clients[0] == 0) {
++        pthread_mutex_unlock(&ro_clients_lock);
++        return;
++    }
++    err.num = 0;
++    snprintf(err.msg, sizeof err.msg, "Java is in use by: %s. Quit Java anyway?", ro_clients);
++    pthread_mutex_unlock(&ro_clients_lock);
++    r.r[0] = (int)&err;
++    r.r[1] = 1 | 2 | 16;                        /* OK, Cancel, no "Error from" */
++    r.r[2] = (int)ro_name;
++    if (_kernel_swi(RO_Wimp_ReportError, &r, &r) != NULL || r.r[1] != 2)
++        return;
++    block[3] = block[2];                        /* acknowledge: the quit stops */
++    r.r[0] = 19;
++    r.r[1] = (int)block;
++    r.r[2] = block[1];
++    _kernel_swi(0x400E7, &r, &r);               /* Wimp_SendMessage */
++}
++
+ static int
+ ro_now(void)
+ {
+@@ -832,6 +902,12 @@ ro_poll_thread(void *unused)
+             woken = 1;
+             continue;
+         }
++        if ((r.r[0] == 17 || r.r[0] == 18) && block[4] == 8) {      /* Message_PreQuit */
++            int vfp2 = ro_vfp_mine();
++            ro_prequit(block);
++            ro_vfp_reclaim(vfp2);
++            continue;
++        }
+         if ((r.r[0] == 17 || r.r[0] == 18) && block[4] == 0) {      /* Message_Quit */
+             static int quitting;
+             if (!quitting) {
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index 7ba62188d..9551fbba4 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -1278,3 +1278,29 @@ Java_riscos_jdklink_Server_nativeBusy(JNIEnv *env, jclass cls, jint delta)
+     if (riscos_task_busy != NULL)
+         riscos_task_busy(delta);
+ }
++
++/* JDKLink's server: the programs connected (for the question at a desktop
++   quit), and its end when it quits by itself (java_md.c). */
++JNIEXPORT void JNICALL
++Java_riscos_jdklink_Server_nativeClients(JNIEnv *env, jclass cls, jstring names)
++{
++    extern void riscos_task_clients(const char *) __attribute__((weak));
++    const char *n;
++    (void)cls;
++    if (riscos_task_clients == NULL || names == NULL)
++        return;
++    n = (*env)->GetStringUTFChars(env, names, NULL);
++    if (n != NULL) {
++        riscos_task_clients(n);
++        (*env)->ReleaseStringUTFChars(env, names, n);
++    }
++}
++
++JNIEXPORT void JNICALL
++Java_riscos_jdklink_Server_nativeLinkEnd(JNIEnv *env, jclass cls, jint port)
++{
++    extern void riscos_task_link_end(int) __attribute__((weak));
++    (void)env; (void)cls;
++    if (riscos_task_link_end != NULL)
++        riscos_task_link_end(port);
++}
+-- 
+2.43.0
+

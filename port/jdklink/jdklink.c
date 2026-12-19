@@ -48,6 +48,7 @@
  * raised an exception), payload.
  */
 
+#define _GNU_SOURCE 1
 #include <errno.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -72,7 +73,7 @@
 #include <unixlib/local.h>
 #endif
 
-#define JDKLINK_VERSION "1.1"
+#define JDKLINK_VERSION "1.2"
 #define PROTOCOL 1
 
 #define EXPORT __attribute__((visibility("default")))
@@ -273,8 +274,10 @@ static int rpc(void)
     }
     return 0;
 gone:
-    if (!L.broken)
+    if (!L.broken) {
+        set_error("Java's link server was quit, or stopped: the program can start it again (DestroyJavaVM, then JNI_CreateJavaVM)");
         fprintf(stderr, "jdklink: the connection to Java (JDKLink's server) is lost\n");
+    }
     L.broken = 1;
     return -1;
 }
@@ -1239,6 +1242,12 @@ static void add_class_path_entry(const char *p, size_t n, char ***v, int *count)
 #define CP_SEP ":"
 static void find_link_word(void) { }
 
+static void client_identity(char *name, size_t len, int *handle)
+{
+    *handle = 0;
+    snprintf(name, len, "%s", program_invocation_short_name);
+}
+
 #else /* RISC OS */
 
 static int read_var(const char *name, char *buf, int len)
@@ -1277,9 +1286,46 @@ static int write_args(const JavaVMInitArgs *args, int port)
             fprintf(f, "%s\n", o);
         }
     }
-    fprintf(f, "-Driscos.task=early\n-Driscos.taskname=OpenJDKLink\n");
+    fprintf(f, "-Driscos.task=early\n-Driscos.taskname=OpenJDKLink\n--enable-native-access=ALL-UNNAMED\n");
+    {
+        /* (1.2) how long the server stays after the last program goes */
+        char lv[16];
+        if (read_var("OpenJDK$LinkLinger", lv, sizeof lv) > 0 && lv[strspn(lv, "0123456789")] == 0)
+            fprintf(f, "-Djdklink.linger=%s\n", lv);
+    }
     fprintf(f, "-cp\n<OpenJDK$Dir>.lib.jdklink/jar\nriscos.jdklink.Server\n%d\n", port);
     fclose(f);
+    return 0;
+}
+
+/* CS centiseconds, letting other tasks (the server) run */
+static void wait_cs(unsigned cs)
+{
+    if (wait_hook) {
+        unsigned t0, t;
+        _swix(OS_ReadMonotonicTime, _OUT(0), &t0);
+        do {
+            wait_hook();
+            _swix(OS_ReadMonotonicTime, _OUT(0), &t);
+        } while (t - t0 < cs);
+    } else {
+        sleep_cs(cs);
+    }
+}
+
+/* Is a task called OpenJDKLink running (a server, perhaps still quitting)? */
+static int server_task_present(void)
+{
+    int buf[64], next = 0, end, *p;
+    do {
+        if (_swix(0x42681 /* TaskManager_EnumerateTasks */, _INR(0, 2) | _OUT(0) | _OUT(1),
+                  next, buf, (int) sizeof buf, &next, &end) != NULL)
+            return 0;
+        for (p = buf; p + 4 <= (int *) end; p += 4)
+            if (p[1] != 0 && strncmp((const char *) p[1], "OpenJDKLink", 11) == 0
+                && ((const char *) p[1])[11] < 32)
+                return 1;
+    } while (next >= 0);
     return 0;
 }
 
@@ -1298,6 +1344,16 @@ static int connect_server(const JavaVMInitArgs *args)
         fd = try_connect(atoi(buf));
         if (fd >= 0) return fd;
     }
+    /* (1.2) A server still quitting holds its Link_out and Link_err open, and
+       a new one couldn't start ("Cannot open ... for I/O redirection"):
+       wait up to 15 s for it to go, or to answer again. */
+    for (i = 0; i < 150 && server_task_present(); i++) {
+        wait_cs(10);
+        if (read_var("OpenJDK$LinkPort", buf, sizeof buf) > 0) {
+            fd = try_connect(atoi(buf));
+            if (fd >= 0) return fd;
+        }
+    }
     /* start one, on a port of its own */
     port = 40000 + (int) (time(NULL) % 20000);
     if (write_args(args, port) < 0) return -1;
@@ -1312,17 +1368,7 @@ static int connect_server(const JavaVMInitArgs *args)
     for (i = 0; i < 600; i++) {
         fd = try_connect(port);
         if (fd >= 0) return fd;
-        if (wait_hook) {
-            /* 10 cs, letting other tasks (the server) run */
-            unsigned t0, t;
-            _swix(OS_ReadMonotonicTime, _OUT(0), &t0);
-            do {
-                wait_hook();
-                _swix(OS_ReadMonotonicTime, _OUT(0), &t);
-            } while (t - t0 < 10);
-        } else {
-            sleep_cs(10);
-        }
+        wait_cs(10);
     }
     set_error("Java's link server didn't answer: see <Wimp$ScrapDir>.OpenJDK.Link_err");
     return -1;
@@ -1354,6 +1400,25 @@ static void find_link_word(void)
         if (a >= 0x1000) link_word = (volatile int *) a;
     }
 }
+
+/* Who this program is, for the server's list and log: its Wimp task's
+   name and handle (a TaskWindow's, in a TaskWindow), else its own name. */
+static void client_identity(char *name, size_t len, int *handle)
+{
+    _kernel_swi_regs r;
+    *handle = 0;
+    name[0] = 0;
+    r.r[0] = 5;
+    if (_kernel_swi(Wimp_ReadSysInfo, &r, &r) == NULL && r.r[0] != 0) {
+        *handle = r.r[0];
+        r.r[0] = *handle;
+        if (_kernel_swi(0x42680, &r, &r) == NULL && r.r[0] != 0)   /* TaskManager_TaskNameFromHandle */
+            snprintf(name, len, "%s", (const char *) r.r[0]);
+    }
+    if (name[0] == 0)
+        snprintf(name, len, "%s", program_invocation_short_name ? program_invocation_short_name : "a program");
+}
+
 
 #endif
 
@@ -1413,6 +1478,14 @@ EXPORT jint JNICALL JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *argp)
     put_u32((uint32_t) ncp);
     for (i = 0; i < ncp; i++) { put_str(cp[i]); free(cp[i]); }
     free(cp);
+    {
+        /* (1.2) who we are; older servers don't read it */
+        char name[64];
+        int handle;
+        client_identity(name, sizeof name, &handle);
+        put_str(name);
+        put_u32((uint32_t) handle);
+    }
     if (rpc() != 0) {
         end();
         set_error("Java's link server didn't take the connection");

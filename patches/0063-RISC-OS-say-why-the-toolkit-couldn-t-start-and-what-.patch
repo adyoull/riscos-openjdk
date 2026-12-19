@@ -1,0 +1,90 @@
+From eefb3637f62f5c928a429d10901354b3bccf5328 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 07:19:37 +0000
+Subject: [PATCH] RISC OS: say why the toolkit couldn't start, and what to do
+ in a TaskWindow
+
+In a TaskWindow, RISC OS refuses Wimp_Initialise ("Window Manager is
+currently in use", &104), so a program with windows can't start there. The
+toolkit now keeps Wimp_Initialise's error (RWimp.initError) and, for &104,
+says to use javaw (which starts java as a desktop task of its own) or
+RiscJAR; for any other error it gives the error. Reported on the ROOL forum.
+---
+ .../unix/classes/sun/awt/riscos/RToolkit.java |  9 ++++++++-
+ .../unix/classes/sun/awt/riscos/RWimp.java    |  2 ++
+ .../unix/native/libriscoswimp/riscos_wimp.c   | 19 +++++++++++++++++--
+ 3 files changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 6d6db5005..beeef38db 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -97,7 +97,14 @@ public RToolkit() {
+             }
+         }
+         if (task == 0) {
+-            throw new AWTError("RISC OS: Wimp_Initialise failed");
++            String why = RWimp.initError();
++            if (why.startsWith("&104 ")) {
++                // In a TaskWindow, RISC OS doesn't let a program become a desktop task.
++                throw new AWTError("RISC OS: a Java program with windows can't start in a TaskWindow"
++                    + " (the Window Manager doesn't allow it). Use javaw in place of java"
++                    + " (javaw -jar program/jar), or make the program an application with RiscJAR");
++            }
++            throw new AWTError("RISC OS: Wimp_Initialise failed" + (why.isEmpty() ? "" : ": " + why));
+         }
+         trace("RToolkit: task " + Integer.toHexString(task));
+     }
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+index b533fd85e..f70f46560 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWimp.java
+@@ -68,6 +68,8 @@ static boolean desktopAvailable() {
+ 
+     private static native boolean desktop();
+     static native int init(String taskName);
++    /** Why init gave 0: "&104 Window Manager is currently in use", say ("" if it didn't). */
++    static native String initError();
+     static native int[] screen();
+     static native int createWindow(String title, int furniture, int w, int h);
+     static native void open(int handle, int x, int y, int w, int h, int behind);
+diff --git a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+index 9551fbba4..887697b73 100644
+--- a/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
++++ b/src/java.desktop/unix/native/libriscoswimp/riscos_wimp.c
+@@ -499,6 +499,15 @@ JNIEXPORT jboolean JNICALL Java_sun_awt_riscos_RWimp_desktop(JNIEnv *env, jclass
+   return s != NULL && strcmp(s, "desktop") == 0;
+ }
+ 
++static char init_error[256];
++
++/* String initError(): why init gave 0, as "&number message" ("" if it didn't) */
++JNIEXPORT jstring JNICALL Java_sun_awt_riscos_RWimp_initError(JNIEnv *env, jclass cls)
++{
++  (void)cls;
++  return (*env)->NewStringUTF(env, init_error);
++}
++
+ /* int init(String taskName): Wimp_Initialise; the task handle, or 0 */
+ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_init(JNIEnv *env, jclass cls, jstring name)
+ {
+@@ -535,8 +544,14 @@ JNIEXPORT jint JNICALL Java_sun_awt_riscos_RWimp_init(JNIEnv *env, jclass cls, j
+   r.r[1] = 0x4B534154;
+   r.r[2] = (int)tname;
+   r.r[3] = (int)messages;
+-  if (swi(Wimp_Initialise, &r) != NULL)
+-    return 0;
++  {
++    _kernel_oserror *e = swi(Wimp_Initialise, &r);
++    if (e != NULL)
++      {
++        snprintf(init_error, sizeof init_error, "&%X %s", (unsigned)e->errnum, e->errmess);
++        return 0;
++      }
++  }
+   task = r.r[1];
+   atexit(closedown);
+   return task;
+-- 
+2.43.0
+

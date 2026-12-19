@@ -3,6 +3,54 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 25.0.5-riscos1.2 (19 Dec 2026)
+
+Port build 52. Programs with windows from a TaskWindow, RiscJAR's helper's
+messages, and JDKLink 1.2.
+
+- **Programs with windows in a TaskWindow** (reported on the ROOL forum):
+  RISC OS doesn't let a program in a TaskWindow become a desktop task
+  (Wimp_Initialise: "Window Manager is currently in use", &104), so they
+  stopped with "RISC OS: Wimp_Initialise failed". There is now a **javaw**
+  command, which starts java as a desktop task of its own (with WimpTask)
+  and keeps what the program prints in `<Wimp$ScrapDir>.OpenJDK.javaw<n>_out`
+  and `_err`; and java in a TaskWindow now says to use javaw or RiscJAR
+  (**0063**). Any other start-up failure gives Wimp_Initialise's own error.
+- **RiscJAR 0.14** keeps its helper's messages (in
+  `<Wimp$ScrapDir>.OpenJDK.RiscJAR.Helper_out` and `_err`), which went with
+  its TaskWindow before.
+- **0060**, a thread's stack guard zone isn't committed on RISC OS: Java
+  sometimes stopped as it started with "insufficient memory … committing
+  reserved memory".
+- **JDKLink 1.2** and its server (0061, 0062, **0064**): below. While every
+  request being served is waiting (Thread.sleep, a dialog), the server's
+  task rests (core 0: 97% → 9% during such a call); a request that computes
+  still runs at full speed. libjdklink waits for a server that is still
+  quitting before starting another, and passes
+  `--enable-native-access=ALL-UNNAMED`.
+
+Tested on the Pi 4: Swing from a TaskWindow (the new error) and with javaw
+(the window opened); jdklinktest 40/40 (0.43 ms a call, a long call 4.8 s);
+the server's log, quitting 30 s after the last program, and the quit
+question (Cancel kept it, OK quit it and the program got
+"Java's link server was quit").
+
+## 18 Dec 2026 (night) — JDKLink 1.2: who's connected, a log, and quitting when unused (port build 51, not released)
+
+From GNU Octave's handoff (the owner: "How do you kill the link? Should it log what apps are using it and when they sign off?").
+
+- libjdklink 1.2 sends the program's name and task handle with HELLO
+  (older servers ignore them), passes `OpenJDK$LinkLinger` to a server it
+  starts, and when the server goes away `jdklink_error()` says so.
+- The server keeps a list of the programs connected and logs connects and
+  disconnects (clean or lost, with the number of requests) to
+  `<Wimp$ScrapDir>.OpenJDK.Link_log`. It quits 2 minutes (or
+  `OpenJDK$LinkLinger` seconds) after the last program goes, unsetting
+  `OpenJDK$LinkPort` and `OpenJDK$LinkWord` if they're still its own.
+- **0062 (launcher, libriscoswimp)**: Message_PreQuit: while programs are connected, the
+  task asks "Java is in use by: … Quit Java anyway?" and objects on Cancel.
+- `test/jdklinkhold.c` holds a connection, for testing these.
+
 ## 18 Dec 2026 (late) — JDKLink 1.1: the wait hook, and speed (port build 50, not released)
 
 From GNU Octave's handoff: a desktop Octave took about 50 ms a JNI call, and

@@ -4,7 +4,7 @@ REM Drop a JAR, or a directory holding a Java application, on the icon bar
 REM icon. In the window: more JARs, a Sprite file or a picture for the icon,
 REM the main class, Java options, arguments, OpenGL. Drag the application
 REM icon to a directory display (or type a full path and click Save).
-version$ = "0.13 (18 Dec 2026)"
+version$ = "0.14 (19 Dec 2026)"
 DIM b% 1024, msgs% 32, vb% 256
 DIM nameb% 256, memb% 16, mainb% 128, optb% 256, argb% 256, infob% 128
 DIM nval% 32, mval% 32, sval% 16, savet% 8, mb% 32, mainl% 32, optl% 32, argl% 32
@@ -324,7 +324,7 @@ OSCLI("CDir " + scr$)
 SYS "XOS_File", 6, scr$ + ".Info"
 o% = OPENOUT(scr$ + ".Run")
 BPUT#o%, "| RiscJAR's helper"
-BPUT#o%, jdk$ + ".bin.java -Djava.awt.headless=true -cp " + me$ + ".Helper/jar RiscJARHelper " + kind$ + " " + f$ + " " + scr$
+BPUT#o%, jdk$ + ".bin.java -Djava.awt.headless=true -cp " + me$ + ".Helper/jar RiscJARHelper " + kind$ + " " + f$ + " " + scr$ + " >" + scr$ + ".Helper_out 2>" + scr$ + ".Helper_err"
 CLOSE#o%
 SYS "OS_File", 18, scr$ + ".Run", &FEB
 SYS "XWimp_StartTask", "TaskWindow " + q$ + "Obey " + scr$ + ".Run" + q$ + " -wimpslot 4000K -name " + q$ + "RiscJAR: reading" + q$ + " -quit"
@@ -338,7 +338,7 @@ LOCAL scr$, f%, l$, k$, v$, i%, t%, err$, ok%
 scr$ = FNvar("Wimp$ScrapDir") + ".OpenJDK.RiscJAR"
 IF FNtype(scr$ + ".Info") < 0 THEN
   SYS "OS_ReadMonotonicTime" TO t%
-  IF t% - helptime% > 9000 THEN helpwait% = FALSE : PROCshowinfo : PROCreport("RiscJAR's helper didn't answer in 90 seconds. Type the main class yourself.")
+  IF t% - helptime% > 9000 THEN helpwait% = FALSE : PROCshowinfo : PROCreport("RiscJAR's helper didn't answer in 90 seconds (what it printed is in <Wimp$ScrapDir>.OpenJDK.RiscJAR.Helper_out and _err). Type the main class yourself.")
   ENDPROC
 ENDIF
 helpwait% = FALSE
