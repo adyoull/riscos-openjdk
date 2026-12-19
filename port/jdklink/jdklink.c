@@ -73,7 +73,7 @@
 #include <unixlib/local.h>
 #endif
 
-#define JDKLINK_VERSION "1.3"
+#define JDKLINK_VERSION "1.4"
 #define PROTOCOL 1
 
 #define EXPORT __attribute__((visibility("default")))
@@ -413,15 +413,83 @@ static jclass JNICALL DefineClass(JNIEnv *e, const char *name, jobject loader, c
     return r;
 }
 
+/* ---- (1.4) caches: classes by name, member IDs by (class, name, signature) ----
+   Each JNI call is a round trip, and programs such as GNU Octave look the
+   same classes and members up again and again. A class found by name stays
+   the same class for the connection (one class loader), and the server gives
+   a member the same ID every time, so both are kept here: FindClass returns
+   a global reference it keeps (DeleteLocalRef on it does nothing), and the
+   Get*ID calls on such a class are answered without asking the server.
+   Emptied by DestroyJavaVM; JDKLink$NoCache (or JDKLINK_NOCACHE) turns it off. */
+typedef struct { char *name; void *cls; } class_entry;
+typedef struct { void *cls; char *name, *sig; int isstatic, field; void *id; } member_entry;
+static pthread_mutex_t cache_mu = PTHREAD_MUTEX_INITIALIZER;
+static class_entry *ccache;
+static int nccache, cccache;
+static member_entry *mcache;
+static int nmcache, cmcache;
+static int cache_off = -1;
+
+static int caching(void)
+{
+    if (cache_off < 0)
+        cache_off = getenv("JDKLink$NoCache") != NULL || getenv("JDKLINK_NOCACHE") != NULL;
+    return !cache_off;
+}
+
+static int cached_class_handle(const void *o)
+{
+    int i, r = 0;
+    pthread_mutex_lock(&cache_mu);
+    for (i = 0; i < nccache && !r; i++) r = ccache[i].cls == o;
+    pthread_mutex_unlock(&cache_mu);
+    return r;
+}
+
+static void cache_clear(void)
+{
+    int i;
+    pthread_mutex_lock(&cache_mu);
+    for (i = 0; i < nccache; i++) free(ccache[i].name);
+    for (i = 0; i < nmcache; i++) { free(mcache[i].name); free(mcache[i].sig); }
+    nccache = nmcache = 0;
+    pthread_mutex_unlock(&cache_mu);
+}
+
+static void *new_ref(const void *o, int kind);
+static void delete_ref(const void *o);
+
 static jclass JNICALL FindClass(JNIEnv *e, const char *name)
 {
-    void *r = NULL;
+    void *r = NULL, *g;
+    int i;
     (void) e;
+    if (name != NULL && caching()) {
+        pthread_mutex_lock(&cache_mu);
+        for (i = 0; i < nccache; i++)
+            if (strcmp(ccache[i].name, name) == 0) { r = ccache[i].cls; break; }
+        pthread_mutex_unlock(&cache_mu);
+        if (r) return r;
+    }
     begin(FIND_CLASS);
     put_str(name);
-    if (rpc() == 0) r = local(get_ref());
+    if (rpc() == 0) r = get_ref();
     end();
-    return r;
+    if (r == NULL || name == NULL || !caching()) return local(r);
+    /* keep it: a global reference in place of the local one */
+    g = new_ref(r, 2);
+    if (g == NULL) return local(r);
+    delete_ref(r);
+    pthread_mutex_lock(&cache_mu);
+    if (nccache == cccache) {
+        cccache = cccache ? cccache * 2 : 32;
+        ccache = realloc(ccache, cccache * sizeof *ccache);
+    }
+    ccache[nccache].name = strdup(name);
+    ccache[nccache].cls = g;
+    nccache++;
+    pthread_mutex_unlock(&cache_mu);
+    return g;
 }
 
 static jmethodID from_reflected(int op, jobject o, int field)
@@ -577,6 +645,7 @@ static void *new_ref(const void *o, int kind)
 static void delete_ref(const void *o)
 {
     if (o == NULL) return;
+    if (cached_class_handle(o)) return;     /* (1.4) a cached class: kept */
     begin(DELETE_REF);
     put_ref(o);
     rpc();
@@ -645,6 +714,17 @@ static jobject JNICALL AllocObject(JNIEnv *e, jclass c)
 static void *get_id(int op, jclass c, const char *name, const char *sig, int isstatic, int field)
 {
     member *m = NULL;
+    int i, keep = c != NULL && name != NULL && sig != NULL && caching() && cached_class_handle(c);
+    if (keep) {
+        pthread_mutex_lock(&cache_mu);
+        for (i = 0; i < nmcache; i++) {
+            member_entry *x = &mcache[i];
+            if (x->cls == c && x->isstatic == isstatic && x->field == field
+                && strcmp(x->name, name) == 0 && strcmp(x->sig, sig) == 0) { m = x->id; break; }
+        }
+        pthread_mutex_unlock(&cache_mu);
+        if (m) return m;
+    }
     begin(op);
     put_ref(c);
     put_str(name);
@@ -652,6 +732,21 @@ static void *get_id(int op, jclass c, const char *name, const char *sig, int iss
     put_u8(isstatic);
     if (rpc() == 0) m = find_member(get_u32(), sig, isstatic, field);
     end();
+    if (m && keep) {
+        pthread_mutex_lock(&cache_mu);
+        if (nmcache == cmcache) {
+            cmcache = cmcache ? cmcache * 2 : 64;
+            mcache = realloc(mcache, cmcache * sizeof *mcache);
+        }
+        mcache[nmcache].cls = (void *) c;
+        mcache[nmcache].name = strdup(name);
+        mcache[nmcache].sig = strdup(sig);
+        mcache[nmcache].isstatic = isstatic;
+        mcache[nmcache].field = field;
+        mcache[nmcache].id = m;
+        nmcache++;
+        pthread_mutex_unlock(&cache_mu);
+    }
     return m;
 }
 static jmethodID JNICALL GetMethodID(JNIEnv *e, jclass c, const char *n, const char *s) { (void) e; return get_id(GET_METHOD_ID, c, n, s, 0, 0); }
@@ -1208,6 +1303,7 @@ static jint JNICALL DestroyJavaVM(JavaVM *v)
         L.fd = -1;
         end();
     }
+    cache_clear();      /* (1.4) the handles were the connection's */
     created = 0;
     L.exc = 0;
     L.broken = 0;

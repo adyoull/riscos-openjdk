@@ -196,6 +196,25 @@ int main(int argc, char **argv)
         check(n == 148933, "a long call (primes below 2000000)");
         printf("  long call: %ld ms\n", ((t1.tv_sec - t0.tv_sec) * 1000000L + (t1.tv_usec - t0.tv_usec)) / 1000);
     }
+    {
+        /* GNU Octave's pattern: each call looks its class and method up
+           again, and deletes the class's local ref (1.4 caches both) */
+        struct timeval t0, t1;
+        long t = 0, us;
+        int ok = 1;
+        gettimeofday(&t0, NULL);
+        for (int i = 0; i < 200; i++) {
+            jclass m = (*env)->FindClass(env, "java/lang/Math");
+            jmethodID a = m ? (*env)->GetStaticMethodID(env, m, "abs", "(I)I") : NULL;
+            if (a == NULL) { ok = 0; break; }
+            t += (*env)->CallStaticIntMethod(env, m, a, -i);
+            (*env)->DeleteLocalRef(env, m);
+        }
+        gettimeofday(&t1, NULL);
+        check(ok && t == 19900L, "200 lookups and calls, class deleted each time");
+        us = (t1.tv_sec - t0.tv_sec) * 1000000L + (t1.tv_usec - t0.tv_usec);
+        printf("  200 lookups and calls: %ld ms, %ld us each\n", us / 1000, us / 200);
+    }
     check((*vm)->DestroyJavaVM(vm) == 0, "DestroyJavaVM");
     printf("jdklinktest: %d passed, %d failed\n", pass, fail);
     return fail != 0;

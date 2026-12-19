@@ -76,6 +76,18 @@ Java left to make one.
 - With an older !OpenJDK (no `OpenJDK$LinkWord`), libjdklink 1.1 still
   works, at the older speed.
 
+## Caching (1.4)
+Each JNI call is a round trip, and some programs look the same things up
+over and over (GNU Octave asks for its classes and methods on every call).
+libjdklink 1.4 keeps:
+- **classes found by name:** FindClass returns a global reference that it
+  keeps for the connection, and DeleteLocalRef on it does nothing;
+- **method and field IDs** of those classes, by name and signature.
+A repeated FindClass, Get*MethodID or Get*FieldID then costs nothing, and
+neither does deleting the class's reference. The caches are emptied by
+DestroyJavaVM. Set `JDKLink$NoCache` (or `JDKLINK_NOCACHE`) to turn this
+off. `test/jdklinktest.c` check 40 times the pattern.
+
 ## What works
 All of JNI's object, class, method, field, string, array, reference and
 exception functions, the varargs (`...`), `V` and `A` call forms, local

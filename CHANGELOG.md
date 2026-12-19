@@ -3,6 +3,15 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 19 Dec 2026 (afternoon) — libjdklink 1.4: caching (SDK only)
+
+- **Classes by name and member IDs are cached** in libjdklink for the
+  connection: a repeated FindClass, Get*MethodID or Get*FieldID, and
+  DeleteLocalRef on a cached class, no longer cost a round trip. GNU
+  Octave asks for its classes and methods on every call (about 25 round
+  trips a `javaMethod`). `JDKLink$NoCache` turns it off. jdklinktest
+  check 40 runs that pattern: on Linux 311 → 63 µs a call.
+
 ## 25.0.5-riscos1.2 (19 Dec 2026)
 
 Port build 52. Programs with windows from a TaskWindow, RiscJAR's helper's

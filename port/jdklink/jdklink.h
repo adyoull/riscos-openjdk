@@ -34,6 +34,10 @@ int jdklink_lost(void);
 /* (1.3) DestroyJavaVM sends BYE and closes the connection without waiting
    for a reply, so a program can call it as it quits, even once it no longer
    polls the Wimp; the server's log then says "clean". */
+/* (1.4) FindClass and the Get*MethodID / Get*FieldID calls on a class found
+   by name are cached for the connection: FindClass's result is then a
+   global reference that DeleteLocalRef leaves alone. Set JDKLink$NoCache to
+   turn caching off. */
 /** libjdklink's version, such as "1.0". */
 const char *jdklink_version(void);
 #ifdef __cplusplus
