@@ -60,6 +60,7 @@
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #include <sys/stat.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -73,7 +74,7 @@
 #include <unixlib/local.h>
 #endif
 
-#define JDKLINK_VERSION "1.4"
+#define JDKLINK_VERSION "1.5"
 #define PROTOCOL 1
 
 #define EXPORT __attribute__((visibility("default")))
@@ -192,6 +193,28 @@ static unsigned now_cs(void)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (unsigned) (ts.tv_sec * 100 + ts.tv_nsec / 10000000L);
 #endif
+}
+
+/* (1.5) a trace of the connecting steps, when JDKLink$Trace (or
+   JDKLINK_TRACE) names a file: one line each, with the monotonic time */
+static FILE *trace_f;
+static int trace_on = -1;
+static void trace(const char *fmt, ...)
+{
+    va_list a;
+    if (trace_on < 0) {
+        const char *t = getenv("JDKLink$Trace");
+        if (t == NULL || !*t) t = getenv("JDKLINK_TRACE");
+        trace_f = (t && *t) ? fopen(t, "a") : NULL;
+        trace_on = trace_f != NULL;
+    }
+    if (!trace_on) return;
+    fprintf(trace_f, "%u ", now_cs());
+    va_start(a, fmt);
+    vfprintf(trace_f, fmt, a);
+    va_end(a);
+    fputc('\n', trace_f);
+    fflush(trace_f);
 }
 
 static void call_hook(void)
@@ -1346,9 +1369,44 @@ static int try_connect(int port)
     a.sin_family = AF_INET;
     a.sin_port = htons((unsigned short) port);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (connect(fd, (struct sockaddr *) &a, sizeof a) < 0) {
+    if (wait_hook || wait_hook2) {
+        /* (1.5) never wait inside connect() without letting the desktop run */
+        unsigned t0 = now_cs();
+        int on = 1, err = 0;
+        socklen_t el = sizeof err;
+        ioctl(fd, FIONBIO, &on);
+        if (connect(fd, (struct sockaddr *) &a, sizeof a) < 0) {
+            if (errno != EINPROGRESS && errno != EWOULDBLOCK && errno != EALREADY) {
+                trace("connect %d: refused (errno %d)", port, errno);
+                close(fd);
+                return -1;
+            }
+            for (;;) {
+                fd_set w;
+                struct timeval tv = { 0, 0 };
+                FD_ZERO(&w);
+                FD_SET(fd, &w);
+                if (select(fd + 1, NULL, &w, NULL, &tv) > 0) break;
+                if (now_cs() - t0 > 300) {
+                    trace("connect %d: no answer in 3 s", port);
+                    close(fd);
+                    return -1;
+                }
+                call_hook();
+            }
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &el) < 0 || err != 0) {
+                trace("connect %d: failed (error %d)", port, err);
+                close(fd);
+                return -1;
+            }
+        }
+        trace("connect %d: connected in %u cs", port, now_cs() - t0);
+    } else if (connect(fd, (struct sockaddr *) &a, sizeof a) < 0) {
+        trace("connect %d: refused (errno %d)", port, errno);
         close(fd);
         return -1;
+    } else {
+        trace("connect %d: connected", port);
     }
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
     return fd;
@@ -1458,6 +1516,51 @@ static void wait_cs(unsigned cs)
     }
 }
 
+/* (1.5) a number a running server wrote in its Link_status ("port=", "word=") */
+static unsigned long status_value(const char *key)
+{
+    char line[64];
+    unsigned long v = 0;
+    size_t n = strlen(key);
+    FILE *f = fopen("/<Wimp$ScrapDir>/OpenJDK/Link_status", "r");
+    if (f == NULL) return 0;
+    while (fgets(line, sizeof line, f))
+        if (strncmp(line, key, n) == 0) { v = strtoul(line + n, NULL, 10); break; }
+    fclose(f);
+    return v;
+}
+static int status_port(void) { return (int) status_value("port="); }
+
+/* A server already running: on OpenJDK$LinkPort, or (if that's missing or
+   stale) on the port its Link_status names, which then goes back in
+   OpenJDK$LinkPort. */
+static int try_running_server(void)
+{
+    char buf[32];
+    int fd, p = 0, sp;
+    if (read_var("OpenJDK$LinkPort", buf, sizeof buf) > 0) {
+        p = atoi(buf);
+        fd = try_connect(p);
+        if (fd >= 0) return fd;
+    }
+    sp = status_port();
+    if (sp > 0 && sp != p) {
+        fd = try_connect(sp);
+        if (fd >= 0) {
+            unsigned long w = status_value("word=");
+            snprintf(buf, sizeof buf, "%d", sp);
+            set_var("OpenJDK$LinkPort", buf);
+            if (w >= 0x1000 && read_var("OpenJDK$LinkWord", buf, sizeof buf) == 0) {
+                snprintf(buf, sizeof buf, "%lu", w);
+                set_var("OpenJDK$LinkWord", buf);
+            }
+            trace("found the server on port %d (its Link_status)", sp);
+            return fd;
+        }
+    }
+    return -1;
+}
+
 /* Is a task called OpenJDKLink running (a server, perhaps still quitting)? */
 static int server_task_present(void)
 {
@@ -1486,27 +1589,33 @@ static int connect_server(const JavaVMInitArgs *args)
         set_error("Java needs !OpenJDK: install it, or open the directory that holds it, then try again");
         return -1;
     }
+    trace("JNI_CreateJavaVM: connecting (libjdklink %s)", JDKLINK_VERSION);
     /* a server already running */
-    if (read_var("OpenJDK$LinkPort", buf, sizeof buf) > 0) {
-        fd = try_connect(atoi(buf));
+    fd = try_running_server();
+    if (fd >= 0) return fd;
+    /* (1.5) Never a second server while an OpenJDKLink task exists: it
+       would fail on the first one's open Link files, and its "Cannot open
+       ... for I/O redirection" window stopped the desktop. Wait up to 15 s
+       for it to answer (or to go: one still quitting), else say so. */
+    for (i = 0; i < 150 && server_task_present(); i++) {
+        if (i == 0) trace("an OpenJDKLink is running but didn't answer: waiting");
+        wait_cs(10);
+        fd = try_running_server();
         if (fd >= 0) return fd;
     }
-    /* (1.2) A server still quitting holds its Link_out and Link_err open, and
-       a new one couldn't start ("Cannot open ... for I/O redirection"):
-       wait up to 15 s for it to go, or to answer again. */
-    for (i = 0; i < 150 && server_task_present(); i++) {
-        wait_cs(10);
-        if (read_var("OpenJDK$LinkPort", buf, sizeof buf) > 0) {
-            fd = try_connect(atoi(buf));
-            if (fd >= 0) return fd;
-        }
+    if (server_task_present()) {
+        trace("still not answering after 15 s: not starting another");
+        set_error("Java's link server (OpenJDKLink) is running but isn't answering: quit it (from the Task Manager, or !OpenJDK's menu) and try again");
+        return -1;
     }
     /* start one, on a port of its own */
     port = 40000 + (int) (time(NULL) % 20000);
     if (write_args(args, port) < 0) return -1;
     snprintf(buf, sizeof buf, "%d", port);
     set_var("OpenJDK$LinkPort", buf);
+    trace("starting a server on port %d", port);
     e = _swix(Wimp_StartTask, _IN(0), "Run <OpenJDK$Dir>.LinkServer");
+    trace("Wimp_StartTask: %s", e ? e->errmess : "started");
     if (e) {
         set_error("can't start Java's link server: %s", e->errmess);
         return -1;
@@ -1517,7 +1626,8 @@ static int connect_server(const JavaVMInitArgs *args)
         if (fd >= 0) return fd;
         wait_cs(10);
     }
-    set_error("Java's link server didn't answer: see <Wimp$ScrapDir>.OpenJDK.Link_err");
+    trace("the new server didn't answer in 60 s");
+    set_error("Java's link server didn't answer: see the Link files in <Wimp$ScrapDir>.OpenJDK");
     return -1;
 }
 
@@ -1621,6 +1731,7 @@ EXPORT jint JNICALL JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *argp)
         if (*path) path++;
     }
 
+    trace("HELLO");
     begin(HELLO);
     put_u32((uint32_t) ncp);
     for (i = 0; i < ncp; i++) { put_str(cp[i]); free(cp[i]); }
@@ -1652,6 +1763,7 @@ EXPORT jint JNICALL JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *argp)
     L.jni_version = (jint) get_u32();
     end();
 
+    trace("Java started (server protocol %u)", (unsigned) PROTOCOL);
     created = 1;
     *pvm = &vm;
     *penv = &env;

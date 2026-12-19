@@ -391,7 +391,7 @@ Set UnixLib$MWCFaults 1</code></pre>
 <table>
 <tr><th>Where</th><th>What</th></tr>
 <tr><td><code>&lt;Wimp$ScrapDir&gt;.OpenJDK</code></td><td>What programs made by RiscJAR print (<code>Name_out</code>, <code>Name_err</code>); Java's crash reports (<code>hs_err_pid<i>number</i>/log</code>); <code>Info</code>, saved from Java details. It's made when needed, and emptied with the rest of !Scrap.</td></tr>
-<tr><td><code>&lt;Wimp$ScrapDir&gt;.OpenJDK</code>, more</td><td>What programs started with <code>javaw</code> print (<code>javaw0_out</code>, <code>javaw0_err</code>, numbered 0 to 7); OpenJDKLink's log (<code>Link_log</code>), status (<code>Link_status</code>, for Java details) and output (<code>Link_out</code>, <code>Link_err</code>); RiscJAR's helper's messages (<code>RiscJAR.Helper_out</code>, <code>Helper_err</code>), if it couldn't read a JAR.</td></tr>
+<tr><td><code>&lt;Wimp$ScrapDir&gt;.OpenJDK</code>, more</td><td>What programs started with <code>javaw</code> print (<code>javaw0_out</code>, <code>javaw0_err</code>, numbered 0 to 7); OpenJDKLink's log (<code>Link_log</code>), status (<code>Link_status</code>, for Java details) and output (<code>Link0_out</code>, <code>Link0_err</code>, numbered 0 to 3); RiscJAR's helper's messages (<code>RiscJAR.Helper_out</code>, <code>Helper_err</code>), if it couldn't read a JAR.</td></tr>
 <tr><td><code>&lt;Choices$Write&gt;.OpenJDK.CDS</code></td><td>The class sharing archives of applications made by RiscJAR.</td></tr>
 <tr><td><code>Choices:OpenJDK.FontCache</code></td><td>What Java has learnt about your fonts.</td></tr>
 <tr><td><code>!OpenJDK.lib.server.classes/jsa</code></td><td>OpenJDK's own class sharing archive.</td></tr>

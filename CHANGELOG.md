@@ -3,6 +3,24 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 19 Dec 2026 (afternoon) — libjdklink 1.5: no second server; LinkServer can't block
+
+GNU Octave found a desktop freeze on the ARMx6: with OpenJDKLink running
+but `OpenJDK$LinkPort` unset, libjdklink started a second server, whose
+LinkServer couldn't open the first one's `Link_out` ("Cannot open … for I/O
+redirection — Press SPACE"), and that window stopped the desktop for 90 s.
+
+- **libjdklink 1.5** never starts a second server while an OpenJDKLink task
+  exists: it tries `OpenJDK$LinkPort`, then the port (and wake-up word) in
+  `Link_status`, putting the variables back; after 15 s it fails with
+  "Java's link server (OpenJDKLink) is running but isn't answering: quit
+  it…". With a wait hook, `connect()` no longer blocks. `JDKLink$Trace`
+  (a file name) writes a trace of the connecting steps.
+- **LinkServer** writes to `Link<n>_out` and `Link<n>_err` (n 0–3), so a
+  server's open files can never stop another starting.
+- The server writes its wake-up word's address in `Link_status`, and a
+  connection that never says HELLO in 30 s no longer keeps it from quitting.
+
 ## 19 Dec 2026 (afternoon) — libjdklink 1.4: caching (SDK only)
 
 - **Classes by name and member IDs are cached** in libjdklink for the

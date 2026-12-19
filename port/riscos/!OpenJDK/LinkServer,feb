@@ -9,4 +9,9 @@
 Obey <OpenJDK$Dir>.Modules
 WimpSlot -min 4000K -max 4000K
 CDir <Wimp$ScrapDir>.OpenJDK
-<OpenJDK$Dir>.bin.java @<Wimp$ScrapDir>.OpenJDK.LinkArgs ><Wimp$ScrapDir>.OpenJDK.Link_out 2><Wimp$ScrapDir>.OpenJDK.Link_err
+| Its output goes to Link<n>_out and Link<n>_err, n counting 0 to 3, so that
+| one server's open files never stop another starting (a redirection that
+| fails puts up a "Press SPACE" window, which stops the desktop).
+If "<OpenJDK$LinkN>"="" Then Set OpenJDK$LinkN 3
+SetEval OpenJDK$LinkN (OpenJDK$LinkN + 1) MOD 4
+<OpenJDK$Dir>.bin.java @<Wimp$ScrapDir>.OpenJDK.LinkArgs ><Wimp$ScrapDir>.OpenJDK.Link<OpenJDK$LinkN>_out 2><Wimp$ScrapDir>.OpenJDK.Link<OpenJDK$LinkN>_err

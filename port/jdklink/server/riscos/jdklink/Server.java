@@ -71,6 +71,7 @@ public final class Server {
     // as they're done. Both natives are in libriscoswimp (the launcher's
     // poller does the rest).
     static boolean wake;
+    static int wordAddress;     // (for Link_status: a client can find the word if OpenJDK$LinkWord is lost)
     static native int nativeWord();
     static native void nativeBusy(int delta);
     static void busy(int d) { if (wake) nativeBusy(d); }
@@ -112,6 +113,7 @@ public final class Server {
             int named = 0;
             for (Conn c : conns) if (c.named) named++;
             b.append("port=").append(port).append('\n');
+            if (wordAddress != 0) b.append("word=").append(wordAddress & 0xFFFFFFFFL).append('\n');
             b.append("started=").append(String.format("%tT", new Date(startedAt))).append('\n');
             b.append("programs=").append(names()).append('\n');
             b.append("connected=").append(named).append('\n');
@@ -203,7 +205,8 @@ public final class Server {
         if (riscos) {
             try {
                 System.load(System.getProperty("java.home") + "/lib/libriscoswimp.so");
-                wake = nativeWord() != 0;
+                wordAddress = nativeWord();
+                wake = wordAddress != 0;
             } catch (Throwable e) {
                 System.err.println("jdklink: no wake-up word (" + e + "): requests wait for the task's turn");
             }
@@ -308,8 +311,14 @@ public final class Server {
         for (;;) {
             try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
             synchronized (conns) {
-                if (!conns.isEmpty() || lingerFrom == 0
-                    || System.currentTimeMillis() - lingerFrom < linger) continue;
+                // A connection that never said HELLO in 30 s (a program that
+                // froze while connecting) doesn't keep the server.
+                long now = System.currentTimeMillis();
+                boolean active = false;
+                for (Conn c : conns) if (c.named || now - c.acceptedAt < 30_000) active = true;
+                if (active) continue;
+                if (lingerFrom == 0) lingerFrom = now;
+                if (now - lingerFrom < linger) continue;
                 // no program for a while: stop taking connections, then go
                 try { ss.close(); } catch (IOException e) { }
                 if (desk) {
@@ -336,6 +345,7 @@ public final class Server {
         String name = "a program";      // (1.2: HELLO says)
         int handle;
         boolean named;                  // HELLO has been served
+        final long acceptedAt = System.currentTimeMillis();
         volatile boolean serving;       // a request is being served
         Thread thread;
         long requests;
