@@ -22,6 +22,11 @@ messages, and JDKLink 1.2.
 - **0060**, a thread's stack guard zone isn't committed on RISC OS: Java
   sometimes stopped as it started with "insufficient memory … committing
   reserved memory".
+- **Java details shows OpenJDKLink**: whether it's running, since when, the
+  programs using it, how many requests and how long each took in Java, and
+  its heap (from `<Wimp$ScrapDir>.OpenJDK.Link_status`, which the server
+  writes). !OpenJDK's menu has **Quit OpenJDKLink** (shaded when it isn't
+  running), which asks first while programs use it.
 - **JDKLink 1.2** and its server (0061, 0062, **0064**): below. While every
   request being served is waiting (Thread.sleep, a dialog), the server's
   task rests (core 0: 97% → 9% during such a call); a request that computes

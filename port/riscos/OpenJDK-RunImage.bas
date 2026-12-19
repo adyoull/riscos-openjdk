@@ -1,7 +1,8 @@
 REM >!RunImage  OpenJDK for RISC OS: its icon bar icon, Info box and Java details
 REM Copyright (c) 2026, Andrew Youll. GPLv2 + Classpath Exception, as OpenJDK.
 REM Double-clicking !OpenJDK puts it on the icon bar, as RISC OS programs are:
-REM Menu gives Info (the Info box), Java details, Licences, Help and Quit;
+REM Menu gives Info (the Info box), Java details, Licences, Help, the User
+REM guide, Quit OpenJDKLink (JDKLink's server, when it runs) and Quit;
 REM Select opens the Java details window: what this Java is and can do, and
 REM what it finds on this computer (for bug reports: Show as text).
 port$ = "@PORT@"
@@ -88,7 +89,7 @@ IF f% AND 1 THEN w% = 16 * LEN(s$)
 
 REM ---- the icon bar menu ----
 DEF PROCmenu
-DIM menu% 28 + 24 * 6
+DIM menu% 28 + 24 * 7
 $menu% = "OpenJDK"
 menu%?12 = 7 : menu%?13 = 2 : menu%?14 = 7 : menu%?15 = 0
 menu%!16 = 280 : menu%!20 = 44 : menu%!24 = 0
@@ -97,7 +98,8 @@ PROCitem(1, 0, "Java details...")
 PROCitem(2, 0, "Licences...")
 PROCitem(3, 0, "Help")
 PROCitem(4, 2, "User guide")
-PROCitem(5, &80, "Quit")
+PROCitem(5, 0, "Quit OpenJDKLink")
+PROCitem(6, &80, "Quit")
 ENDPROC
 
 DEF PROCitem(n%, f%, t$)
@@ -128,7 +130,9 @@ ENDPROC
 DEF PROCopenmenu(x%)
 PROCinfobox
 menu%!(28 + 4) = infow%
-SYS "Wimp_CreateMenu", , menu%, x% - 64, 96 + 44 * 6
+REM Quit OpenJDKLink is shaded when it isn't running
+IF FNtask("OpenJDKLink") <> 0 THEN menu%!(28 + 24 * 5 + 8) = menu%!(28 + 24 * 5 + 8) AND NOT (1 << 22) ELSE menu%!(28 + 24 * 5 + 8) = menu%!(28 + 24 * 5 + 8) OR (1 << 22)
+SYS "Wimp_CreateMenu", , menu%, x% - 64, 96 + 44 * 7
 ENDPROC
 
 DEF PROCmenusel
@@ -142,7 +146,8 @@ CASE sel% OF
   WHEN 2 : OSCLI("Filer_OpenDir <OpenJDK$Dir>.legal")
   WHEN 3 : OSCLI("Filer_Run <OpenJDK$Dir>.!Help")
   WHEN 4 : PROCguide
-  WHEN 5 : quit% = TRUE
+  WHEN 5 : PROCquitlink
+  WHEN 6 : quit% = TRUE
 ENDCASE
 IF adj% AND NOT quit% THEN SYS "Wimp_CreateMenu", , menu%, 0, 0
 ENDPROC
@@ -273,6 +278,7 @@ ENDIF
 PROCrow("OpenGL:", s$)
 IF FNmodule("MWC") = "" THEN s$ = "First core only (MWC isn't loaded)" ELSE IF FNvar("OpenJDK$MWC") <> "" AND FNvar("OpenJDK$MWC") <> "0" THEN s$ = "On (OpenJDK$MWC), MWC " + FNmodule("MWC") ELSE s$ = "Off (set OpenJDK$MWC 1), MWC " + FNmodule("MWC")
 PROCrow("Worker cores:", s$)
+PROClinkrows
 PROCrow("Fonts", "")
 s$ = STR$FNfiles("<Choices$Write>.GTK.FontCache") + " converted desktop fonts"
 PROCrow("Desktop fonts:", s$)
@@ -297,6 +303,55 @@ b%!0 = detw%
 SYS "Wimp_GetWindowState", , b%
 b%!28 = -1
 SYS "Wimp_OpenWindow", , b%
+ENDPROC
+
+REM JDKLink's server (OpenJDKLink): it writes <Wimp$ScrapDir>.OpenJDK.Link_status
+DEF PROClinkrows
+LOCAL s$, a%, l%
+PROCrow("Java link (OpenJDKLink)", "")
+IF FNtask("OpenJDKLink") = 0 THEN PROCrow("Status:", "Not running: it starts when a program (GNU Octave, say) asks for Java") : ENDPROC
+IF FNstatus("port") = "" THEN PROCrow("Status:", "Running") : ENDPROC
+PROCrow("Status:", "Running since " + FNstatus("started") + ", port " + FNstatus("port"))
+s$ = FNstatus("programs")
+IF s$ = "" THEN
+  l% = VAL(FNstatus("linger"))
+  IF l% = 0 THEN s$ = "No programs (it stays until it's quit)" ELSE s$ = "No programs: it quits " + STR$l% + " s after the last one goes"
+ENDIF
+PROCrow("Used by:", s$)
+a% = VAL(FNstatus("average_us"))
+PROCrow("Requests:", FNstatus("requests") + ", " + STR$(a% DIV 1000) + "." + RIGHT$("00" + STR$((a% MOD 1000) DIV 10), 2) + " ms each in Java")
+PROCrow("Java heap:", FNstatus("heap_mb") + " MB in use of " + FNstatus("heap_max_mb") + " MB")
+ENDPROC
+
+REM a line KEY=value of Link_status ("" if there's none)
+DEF FNstatus(k$)
+LOCAL f%, s$, r$
+f% = OPENIN("<Wimp$ScrapDir>.OpenJDK.Link_status")
+IF f% = 0 THEN =""
+WHILE NOT EOF#f% AND r$ = ""
+  s$ = GET$#f%
+  IF LEFT$(s$, LEN(k$) + 1) = k$ + "=" THEN r$ = MID$(s$, LEN(k$) + 2)
+ENDWHILE
+CLOSE#f%
+=r$
+
+REM Quit OpenJDKLink: asks first while programs use it, then sends Message_Quit
+REM (which it obeys without asking again)
+DEF PROCquitlink
+LOCAL h%, p$, e%, r%
+h% = FNtask("OpenJDKLink")
+IF h% = 0 THEN ENDPROC
+p$ = FNstatus("programs")
+IF p$ <> "" THEN
+  e% = b% + 1536
+  !e% = 0
+  $(e% + 4) = LEFT$("Java is in use by: " + p$, 200) + ". Quit OpenJDKLink anyway? They lose Java until they start it again." + CHR$0
+  SYS "Wimp_ReportError", e%, 1 OR 2 OR 16, "OpenJDK" TO , r%
+  IF r% <> 1 THEN ENDPROC
+ENDIF
+e% = b% + 1800
+e%!0 = 20 : e%!12 = 0 : e%!16 = 0
+SYS "Wimp_SendMessage", 17, e%, h%
 ENDPROC
 
 DEF PROCrow(a$, c$)
@@ -330,6 +385,20 @@ CLOSE#f%
 IF LEFT$(r$, 1) = CHR$34 THEN r$ = MID$(r$, 2, LEN(r$) - 2)
 IF r$ = "" THEN r$ = "?"
 =r$
+
+REM a task's handle, by its name (0 if it isn't running)
+DEF FNtask(name$)
+LOCAL n%, e%, p%, a%, s$, h%
+n% = 0 : h% = 0
+REPEAT
+  SYS "TaskManager_EnumerateTasks", n%, b%, 1024 TO n%, e%
+  FOR p% = b% TO e% - 16 STEP 16
+    a% = p%!4 : s$ = ""
+    WHILE ?a% >= 32 : s$ += CHR$?a% : a% += 1 : ENDWHILE
+    IF s$ = name$ THEN h% = !p%
+  NEXT
+UNTIL n% < 0
+=h%
 
 DEF FNrunning(name$)
 LOCAL n%, e%, p%, a%, s$, found%

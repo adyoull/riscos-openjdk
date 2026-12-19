@@ -95,6 +95,52 @@ public final class Server {
     static long lingerFrom;             // when the last program went (0: in use, or never used)
     static PrintStream log;
 
+    // A status file for !OpenJDK's Java details (<Wimp$ScrapDir>.OpenJDK.Link_status):
+    // rewritten when something changes (at most every 2 s), deleted on quit.
+    static File statusFile;
+    static volatile boolean statusDirty = true;
+    static final java.util.concurrent.atomic.AtomicLong requestsServed = new java.util.concurrent.atomic.AtomicLong();
+    static final java.util.concurrent.atomic.AtomicLong nanosServing = new java.util.concurrent.atomic.AtomicLong();
+    static long startedAt;
+
+    static void writeStatus() {
+        if (statusFile == null) return;
+        StringBuilder b = new StringBuilder();
+        long n = requestsServed.get();
+        Runtime rt = Runtime.getRuntime();
+        synchronized (conns) {
+            int named = 0;
+            for (Conn c : conns) if (c.named) named++;
+            b.append("port=").append(port).append('\n');
+            b.append("started=").append(String.format("%tT", new Date(startedAt))).append('\n');
+            b.append("programs=").append(names()).append('\n');
+            b.append("connected=").append(named).append('\n');
+            b.append("linger=").append(linger / 1000).append('\n');
+        }
+        b.append("requests=").append(n).append('\n');
+        b.append("average_us=").append(n == 0 ? 0 : nanosServing.get() / n / 1000).append('\n');
+        b.append("heap_mb=").append((rt.totalMemory() - rt.freeMemory()) >> 20).append('\n');
+        b.append("heap_max_mb=").append(rt.maxMemory() >> 20).append('\n');
+        try (FileOutputStream o = new FileOutputStream(statusFile)) {
+            o.write(b.toString().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        } catch (IOException e) {
+            // (Java details then says it can't tell)
+        }
+    }
+
+    static void statusWatch() {
+        long last = -1;
+        for (;;) {
+            try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
+            long n = requestsServed.get();
+            if (statusDirty || n != last) {
+                statusDirty = false;
+                last = n;
+                writeStatus();
+            }
+        }
+    }
+
     static synchronized void log(String what) {
         if (log == null) return;
         log.printf("%tT %s%n", new Date(), what);
@@ -133,6 +179,7 @@ public final class Server {
     static void hello(Conn c) {
         synchronized (conns) {
             c.named = true;
+            statusDirty = true;
             tellDesktop();
             log("connect " + c.who() + ", " + conns.size() + " connected");
         }
@@ -142,6 +189,7 @@ public final class Server {
         synchronized (conns) {
             if (!conns.remove(c)) return;
             if (conns.isEmpty()) lingerFrom = System.currentTimeMillis();
+            statusDirty = true;
             tellDesktop();
             if (c.named)
                 log("disconnect " + c.name + ": " + (clean ? "clean (DestroyJavaVM)" : "lost") + ", "
@@ -174,6 +222,10 @@ public final class Server {
         } catch (IOException e) {
             System.err.println("jdklink: no log (" + e + ")");
         }
+        String sp = System.getProperty("jdklink.status",
+            riscos ? "/tmp/OpenJDK/Link_status" : System.getProperty("java.io.tmpdir") + "/jdklink.status");
+        if (!sp.isEmpty()) statusFile = new File(sp);
+        startedAt = System.currentTimeMillis();
         // quits by itself this long after the last program goes (OpenJDK$LinkLinger, seconds)
         linger = 120_000;
         String lv = System.getProperty("jdklink.linger", "").trim();
@@ -187,6 +239,7 @@ public final class Server {
             if (desk) {
                 try { nativeLinkEnd(port); } catch (Throwable e) { }
             }
+            if (statusFile != null) statusFile.delete();
         }));
         ss = new ServerSocket(port, 16, InetAddress.getLoopbackAddress());
         Thread t = new Thread(() -> {
@@ -206,6 +259,10 @@ public final class Server {
             }
         }, "jdklink-accept");
         t.start();
+        writeStatus();
+        Thread st = new Thread(Server::statusWatch, "jdklink-status");
+        st.setDaemon(true);
+        st.start();
         if (desk) {
             try {
                 nativeBlocked(0);
@@ -310,6 +367,7 @@ public final class Server {
                     raised = false;
                     requests++;
                     if (op == BYE) { clean = true; reply(); break; }
+                    long t0 = System.nanoTime();
                     try {
                         handle(op, q);
                         if (op == HELLO && !said) { said = true; hello(this); }
@@ -319,6 +377,8 @@ public final class Server {
                         raised = true;
                         rb.clear();
                     }
+                    nanosServing.addAndGet(System.nanoTime() - t0);
+                    requestsServed.incrementAndGet();
                     reply();
                     } finally {
                         serving = false;
