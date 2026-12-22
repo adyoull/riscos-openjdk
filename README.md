@@ -10,7 +10,7 @@ threads can run on the worker cores. What changed, newest first, is in
 `CHANGELOG.md`; problems found running real applications are in
 `docs/real-app-issues.md`.
 
-**Release 25.0.5-riscos1.2 (19 Dec 2026, port build 52).** Download it from this repository's Releases page; `!OpenJDK.!Help` and the User Guide inside it explain installing and using it.
+**Release 25.0.5-riscos1.3 (22 Dec 2026, port build 53).** Download it from this repository's Releases page; `!OpenJDK.!Help` and the User Guide inside it explain installing and using it.
 
 **Desktop.** Swing and AWT programs open
 ordinary Wimp windows (toolkit `sun.awt.riscos`, natives in
@@ -114,7 +114,7 @@ logging, xml, charsets, zipfs, server, http, https, dns, javac; then the test di
 ## Building
 
 Needs the RISC OS cross toolchain (crossdev, GCC 10.2,
-`arm-riscos-gnueabihf`) with UnixLib 5.0.3.16-rc1 (port build 53, not released; 5.0.3.15 must not be used: it breaks Java's fault handling), and a JDK 25 on the
+`arm-riscos-gnueabihf`) with UnixLib 5.0.3.16 (not 5.0.3.15, which breaks Java's fault handling), and a JDK 25 on the
 build machine. The scripts work in `$OPENJDK_WORK` (default
 `$HOME/openjdk-work`): the JDK in `jdk/` (source in `jdk/src/`, this
 repository's `port/` beside it), this repository as `riscos-openjdk/`, JOGL in

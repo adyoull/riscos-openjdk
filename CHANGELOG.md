@@ -3,6 +3,18 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 22 Dec 2026 — release 25.0.5-riscos1.3 (port build 53)
+
+- `java` and `javagl` are linked with **UnixLib 5.0.3.16** (libunixlib.a
+  sha256 cbb03dcd…; the same code as the 5.0.3.16-rc1 build tested below).
+  It brings 5.0.3.15's changes and fixes its fault handling; it also fixes
+  two threads faulting at about the same time getting each other's
+  registers, which older UnixLibs could do.
+- `javaw` has the Filer start the program (JavawGo), so it works from a
+  TaskWindow again with MWC 1.18.
+- **Tested on the Pi 4 (MWC 1.18):** the core-0 and worker sets (below);
+  JDKLink 41/41 at 0.44 ms a call; javaw from a TaskWindow.
+
 ## 22 Dec 2026 (evening) — javaw no longer starts a task from inside the TaskWindow
 
 On the Pi with MWC 1.18 (22 Dec), a task started with WimpTask from inside
