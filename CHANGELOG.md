@@ -3,6 +3,18 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 22 Dec 2026 — UnixLib 5.0.3.15 (port build 53)
+
+`java` and `javagl` are relinked with UnixLib 5.0.3.15 (libunixlib.a
+sha256 c33fc264…); the JDK's libraries, which take UnixLib from the
+program, are unchanged. Among 5.0.3.15's changes: a thread busy inside
+UnixLib can't keep the others waiting for up to a second on one core,
+`sleep` in a Wimp task idles the core, a thread no longer sleeps holding
+UnixLib's lock (which could stop the desktop), thread priorities with MWC
+1.17 or later, fewer SWIs sent to core 0 for `getenv`, stat and open,
+thread-safe `strtod` and printf floats, and the `lrint`/`rint`/`asprintf`
+fixes. No source changes.
+
 ## 19 Dec 2026 (afternoon) — libjdklink 1.5: no second server; LinkServer can't block
 
 GNU Octave found a desktop freeze on the ARMx6: with OpenJDKLink running
