@@ -13,10 +13,14 @@ the new `JavawGo`, which writes the command into
 it (`Filer_Run`). Tested on the Pi: javaw from a TaskWindow opened
 SwTest's window and the TaskWindow carried on.
 
-**Not for release yet:** build 53's java (UnixLib 5.0.3.15) fails Java's
-fault tests on core 0 (Npe's 5,000-NPE loop and Sof's repeated overflows
-end in SIGSEGV at a pc near 0), which build 52 (5.0.3.14) passes on the
-same machine. Reported to UnixLib.
+**UnixLib 5.0.3.15 broke Java's fault handling** (Npe's 5,000-NPE loop and
+Sof's repeated overflows ended in SIGSEGV at a pc near 0; build 52 with
+5.0.3.14 passed). UnixLib found the cause (P161; fixed by P168, with P170
+for two threads faulting together) and `java` and `javagl` are now linked
+with **5.0.3.16-rc1**: on the Pi (MWC 1.18) the core-0 set (Hello, Bench,
+Npe, Sof, Gc, Par, Proc, Fs, fonts, `-Xint` Npe) and the worker set
+(`OpenJDK$MWC`: Par 2.56× on 4 threads) all pass. Build 53 waits for the
+5.0.3.16 release; don't ship it with 5.0.3.15.
 
 ## 22 Dec 2026 — UnixLib 5.0.3.15 (port build 53)
 

@@ -114,7 +114,7 @@ logging, xml, charsets, zipfs, server, http, https, dns, javac; then the test di
 ## Building
 
 Needs the RISC OS cross toolchain (crossdev, GCC 10.2,
-`arm-riscos-gnueabihf`) with UnixLib 5.0.3.15 (released 22 Dec 2026; port build 53 is linked with it), and a JDK 25 on the
+`arm-riscos-gnueabihf`) with UnixLib 5.0.3.16-rc1 (port build 53, not released; 5.0.3.15 must not be used: it breaks Java's fault handling), and a JDK 25 on the
 build machine. The scripts work in `$OPENJDK_WORK` (default
 `$HOME/openjdk-work`): the JDK in `jdk/` (source in `jdk/src/`, this
 repository's `port/` beside it), this repository as `riscos-openjdk/`, JOGL in
