@@ -1,0 +1,15 @@
+| JavawGo for !OpenJDK: the javaw command. It writes the command into a
+| scrap Obey file and has the Filer start that as a task of its own
+| (Javaw), so that no task is started from inside the TaskWindow it was
+| typed in: on 22 Dec 2026 (Raspberry Pi 4, MWC 1.18) a task started with
+| WimpTask from a TaskWindow broke that TaskWindow ("may have gone wrong").
+| The files are javaw0_go to javaw7_go in <Wimp$ScrapDir>.OpenJDK.
+| Copyright (c) 2026, Andrew Youll. Licensed as OpenJDK: GPLv2 with the
+| Classpath Exception (see the files in legal).
+CDir <Wimp$ScrapDir>.OpenJDK
+If "<OpenJDK$JavawGo>"="" Then Set OpenJDK$JavawGo 7
+SetEval OpenJDK$JavawGo (OpenJDK$JavawGo + 1) MOD 8
+Set OpenJDK$JavawGoFile <Wimp$ScrapDir>.OpenJDK.javaw<OpenJDK$JavawGo>_go
+Echo Run <OpenJDK$Dir>.Javaw %*0 { > <OpenJDK$JavawGoFile> }
+SetType <OpenJDK$JavawGoFile> Obey
+Filer_Run <OpenJDK$JavawGoFile>

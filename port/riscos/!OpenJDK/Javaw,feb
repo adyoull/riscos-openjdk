@@ -1,6 +1,6 @@
 | Javaw for !OpenJDK: java as a desktop task of its own, for programs with
 | windows. RISC OS doesn't let a program in a TaskWindow become a desktop
-| task, so the javaw command starts this with WimpTask. The program's output
+| task, so javaw has the Filer start this (JavawGo). The program's output
 | goes to <Wimp$ScrapDir>.OpenJDK.javaw<n>_out and _err (n counts 0 to 7).
 | Copyright (c) 2026, Andrew Youll. Licensed as OpenJDK: GPLv2 with the
 | Classpath Exception (see the files in legal).

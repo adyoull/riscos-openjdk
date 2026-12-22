@@ -3,6 +3,21 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 22 Dec 2026 (evening) — javaw no longer starts a task from inside the TaskWindow
+
+On the Pi with MWC 1.18 (22 Dec), a task started with WimpTask from inside
+a TaskWindow broke that TaskWindow ("may have gone wrong"); `WimpTask Obey`
+of a two-line Obey file did it too, so it isn't Java's. `javaw` now runs
+the new `JavawGo`, which writes the command into
+`<Wimp$ScrapDir>.OpenJDK.javaw<n>_go` (n 0 to 7) and has the Filer start
+it (`Filer_Run`). Tested on the Pi: javaw from a TaskWindow opened
+SwTest's window and the TaskWindow carried on.
+
+**Not for release yet:** build 53's java (UnixLib 5.0.3.15) fails Java's
+fault tests on core 0 (Npe's 5,000-NPE loop and Sof's repeated overflows
+end in SIGSEGV at a pc near 0), which build 52 (5.0.3.14) passes on the
+same machine. Reported to UnixLib.
+
 ## 22 Dec 2026 — UnixLib 5.0.3.15 (port build 53)
 
 `java` and `javagl` are relinked with UnixLib 5.0.3.15 (libunixlib.a

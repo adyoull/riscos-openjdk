@@ -11,8 +11,9 @@
 | TaskWindow or an Obey file.
 SetMacro Alias$java        Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java %%*0
 | javaw: java for programs with windows, as a desktop task of its own
-| (RISC OS doesn't let one start in a TaskWindow); output in !Scrap
-SetMacro Alias$javaw       WimpTask Run <OpenJDK$Dir>.Javaw %%*0
+| (RISC OS doesn't let one start in a TaskWindow; the Filer starts it,
+| see JavawGo); output in !Scrap
+SetMacro Alias$javaw       Obey <OpenJDK$Dir>.JavawGo %%*0
 SetMacro Alias$javac       Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java --add-modules ALL-DEFAULT -m jdk.compiler/com.sun.tools.javac.Main %%*0
 SetMacro Alias$serialver   Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.compiler/sun.tools.serialver.SerialVer %%*0
 SetMacro Alias$jar         Obey <OpenJDK$Dir>.Modules|MWimpSlot -min 4000K|M<OpenJDK$Dir>.bin.java -m jdk.jartool/sun.tools.jar.Main %%*0
