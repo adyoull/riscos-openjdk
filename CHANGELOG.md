@@ -23,6 +23,13 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
   file, `%h/java%u.log`, couldn't be made.
 - **A JAR's task name keeps its dots** (0065): `showcase-24.09.0.jar` was
   the task "0".
+- **A window is at most the size of the screen** (0066). JGoodies' dialogs
+  call `setSize(width, Integer.MAX_VALUE)` to lay out at a width, and the
+  toolkit allocated a backing image that size, which ran out of memory on
+  the event thread. The showcase's "Exit?" question never appeared, so its
+  close icon did nothing and a desktop shut-down couldn't finish (Daniel's
+  "couldn't get it to quit"). Tested on the ARMX6: close icon, "Exit
+  JGoodies Showcase?", Yes, and it ends (return code 0).
 - `java` and `javagl` are linked with **UnixLib 5.0.3.17-rc2**.
 - **Tested on the ARMX6 (MWC 1.18):** Daniel's JAR by its whole RISC OS
   name and by the RISC OS leaf alone; `user.home` absolute and existing;

@@ -1,0 +1,82 @@
+From 1b3b1059d105444e6acded71e99af549285b85c6 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:50:22 +0000
+Subject: [PATCH] RISC OS: a window is at most the size of the screen
+
+JGoodies' dialogs call setSize(width, Integer.MAX_VALUE) to lay out at a
+width, then set the real height. RWindowPeer took the size as given and
+allocated a backing image for it, which ran out of memory ("Requested
+array size exceeds VM limit") on the event thread, so the dialog never
+appeared. JGoodies' showcase asks "exit?" with one, so its close icon
+did nothing, and a desktop shut-down couldn't finish. Window managers
+elsewhere limit a window to about the screen; this does the same.
+---
+ .../unix/classes/sun/awt/riscos/RToolkit.java |  4 ++++
+ .../classes/sun/awt/riscos/RWindowPeer.java   | 22 +++++++++++++++----
+ 2 files changed, 22 insertions(+), 4 deletions(-)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index 3ab34472d..53aa1d406 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -370,6 +370,10 @@ static RWindowPeer peerFor(int handle) {
+     }
+ 
+     /** A point's screen coordinates (OS units) as pixels from the top left. */
++    /** The screen's size in pixels: the most a window (and its backing image) can be. */
++    static int screenWidth()  { return Math.max(1, screen[0]); }
++    static int screenHeight() { return Math.max(1, screen[1]); }
++
+     static int screenX(int osx) {
+         return px(osx);
+     }
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+index 7747db052..80bcad900 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -189,8 +189,8 @@ void titleChanged(String t) {
+         Rectangle r = target.getBounds();
+         x = r.x;
+         y = r.y;
+-        w = Math.max(1, r.width);
+-        h = Math.max(1, r.height);
++        w = fitWidth(r.width);
++        h = fitHeight(r.height);
+         Color bg = target.getBackground();
+         if (bg != null) {
+             background = bg;
+@@ -225,6 +225,20 @@ static int furniture(boolean decorated, boolean resizable) {
+         return RWimp.F_TITLE | RWimp.F_CLOSE | RWimp.F_BACK | (resizable ? RWimp.F_RESIZE : 0);
+     }
+ 
++    /* A window can't be bigger than the screen on the desktop, as on other
++       systems' window managers. Programs may still ask: JGoodies' dialogs
++       call setSize(width, Integer.MAX_VALUE) to lay out at a width, then set
++       the real height. Taken as given, the backing image for that ran out of
++       memory ("Requested array size exceeds VM limit") on the event thread,
++       so the dialog (the showcase's "exit?") never appeared. */
++    private static int fitWidth(int nw) {
++        return Math.max(1, Math.min(nw, RToolkit.screenWidth()));
++    }
++
++    private static int fitHeight(int nh) {
++        return Math.max(1, Math.min(nh, RToolkit.screenHeight()));
++    }
++
+     private void newBacking(int nw, int nh) {
+         synchronized (lock) {
+             BufferedImage old = backing;
+@@ -389,8 +403,8 @@ public void setVisible(boolean v) {
+ 
+     @Override
+     public void setBounds(int nx, int ny, int nw, int nh, int op) {
+-        nw = Math.max(1, nw);
+-        nh = Math.max(1, nh);
++        nw = fitWidth(nw);
++        nh = fitHeight(nh);
+         if (nw != w || nh != h) {
+             w = nw;
+             h = nh;
+-- 
+2.43.0
+
