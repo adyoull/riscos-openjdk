@@ -1,0 +1,183 @@
+From c746b5cc7c77971a580073deca3895935c9c4bc3 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 12:54:10 +0000
+Subject: [PATCH] RISC OS: Unix-style user.home, user.dir and java.io.tmpdir;
+ RISC OS or Unix names for -jar, -cp and the source file; the task name keeps
+ a JAR's dots
+
+UnixLib gives the home directory as a RISC OS path, which Java took as one
+relative name, and "user.home + /x" made a name half of each form that
+UnixLib couldn't open (a program's log file under user.home failed). The
+three properties are now UnixLib's Unix form.
+
+The launcher already converted unmistakable RISC OS names (a filing
+system, <Var>, $.). It now knows ^. &. %. \. too, and for any other name
+that doesn't exist it tries the RISC OS reading ('/' and '.' swapped), so
+java -jar showcase-24/09/0/jar finds showcase-24.09.0.jar. The same for a
+source file, java Hello/java. The argument loop now looks at the last one.
+
+RToolkit.taskName() took the name after a JAR's last dot, so
+showcase-24.09.0.jar was the task "0".
+---
+ .../unix/native/libjava/java_props_md.c       | 25 +++++++++
+ src/java.base/unix/native/libjli/java_md.c    | 54 ++++++++++++++++---
+ .../unix/classes/sun/awt/riscos/RToolkit.java |  5 +-
+ 3 files changed, 76 insertions(+), 8 deletions(-)
+
+diff --git a/src/java.base/unix/native/libjava/java_props_md.c b/src/java.base/unix/native/libjava/java_props_md.c
+index e45f4bce1..1ccc67784 100644
+--- a/src/java.base/unix/native/libjava/java_props_md.c
++++ b/src/java.base/unix/native/libjava/java_props_md.c
+@@ -358,6 +358,20 @@ static int ParseLocale(JNIEnv* env, int cat, char ** std_language, char ** std_s
+     return 1;
+ }
+ 
++#ifdef __riscos__
++#include <unixlib/local.h>
++/* A RISC OS path in UnixLib's Unix form; a Unix one ("/..."), "?" or NULL as given. */
++static char *
++riscos_props_unix(char *s)
++{
++    char *u;
++    if (s == NULL || s[0] == '/' || strcmp(s, "?") == 0)
++        return s;
++    u = __unixify_std(s, NULL, 0, __RISCOSIFY_FILETYPE_NOTSPECIFIED);
++    return (u != NULL && u[0] != 0) ? u : s;
++}
++#endif
++
+ /* This function gets called very early, before VM_CALLS are setup.
+  * Do not use any of the VM_CALLS entries!!!
+  */
+@@ -541,6 +555,17 @@ GetJavaProperties(JNIEnv *env)
+         }
+     }
+ 
++#ifdef __riscos__
++    /* UnixLib gives the home directory (and may give the current one) as a
++       RISC OS path ("SCSI::HardDisc4.$.!Boot.Choices"). Java takes every
++       path as a Unix one, so "user.home + /x" would make a name that is
++       half of each, which UnixLib can't open, and Java's own path code
++       would see it as one relative name. Give Java UnixLib's Unix form. */
++    sprops.user_home = riscos_props_unix(sprops.user_home);
++    sprops.user_dir = riscos_props_unix(sprops.user_dir);
++    sprops.tmp_dir = riscos_props_unix(sprops.tmp_dir);
++#endif
++
+     sprops.file_separator = "/";
+ #ifdef __riscos__
+     sprops.path_separator = ";";
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index 8191678a7..3bae4e6f1 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -381,7 +381,39 @@ riscos_native_path(const char *s)
+ {
+     return s != NULL && s[0] != '/' &&
+            (strstr(s, "::") != NULL || strstr(s, ":$") != NULL || s[0] == '<' ||
+-            (s[0] == '$' && s[1] == '.') || (s[0] == '@' && s[1] == '.'));
++            (s[1] == '.' && (s[0] == '$' || s[0] == '@' || s[0] == '^' ||
++                             s[0] == '&' || s[0] == '%' || s[0] == '\\')));
++}
++
++/* Neither form is certain for a name like "Foo/jar" or "a.b": it is taken as
++   Unix, as Java takes every name, unless no such file exists and the RISC OS
++   reading of it does ("smart-client-24/09/0/jar", a RISC OS leaf, is the
++   Unix "smart-client-24.09.0.jar"). '/' and '.' swap between the two forms.
++   With want_file, only a regular file counts (for the main class argument,
++   which is a file only in source-file mode). Returns s or a new string. */
++#include <sys/stat.h>
++static char *
++riscos_either_form(const char *s, int want_file)
++{
++    struct stat st;
++    char *t, *c;
++    if (s == NULL || s[0] == 0 || stat(s, &st) == 0)
++        return (char *)s;
++    if (strchr(s, '/') == NULL && strchr(s, '.') == NULL)
++        return (char *)s;
++    t = strdup(s);
++    if (t == NULL)
++        return (char *)s;
++    for (c = t; *c; c++) {
++        if (*c == '/')
++            *c = '.';
++        else if (*c == '.')
++            *c = '/';
++    }
++    if (stat(t, &st) == 0 && (!want_file || S_ISREG(st.st_mode)))
++        return t;
++    free(t);
++    return (char *)s;
+ }
+ 
+ /* A RISC OS path in UnixLib's Unix form ("SDFS::ePic.$.Apps.!Foo.Foo/jar"
+@@ -455,7 +487,7 @@ riscos_unix_path(const char *s)
+ {
+     char *u, *x;
+     if (!riscos_native_path(s))
+-        return (char *)s;
++        return riscos_either_form(s, 0);
+     x = riscos_expand_vars(s);
+     u = __unixify_std(x, NULL, 0, __RISCOSIFY_FILETYPE_NOTSPECIFIED);
+     return u != NULL ? u : x;
+@@ -469,7 +501,7 @@ void
+ riscos_translate_args(int argc, char **argv)
+ {
+     int i;
+-    for (i = 1; i + 1 < argc; i++) {
++    for (i = 1; i < argc; i++) {
+         const char *o = argv[i];
+         /* -XX:SharedArchiveFile=, -XX:ErrorFile= with a RISC OS path (as an
+            Obey file gives <Choices$Write>...) */
+@@ -493,10 +525,12 @@ riscos_translate_args(int argc, char **argv)
+                 continue;
+         }
+         if (strcmp(o, "-jar") == 0) {
+-            argv[i + 1] = riscos_unix_path(argv[i + 1]);
++            if (i + 1 < argc)
++                argv[i + 1] = riscos_unix_path(argv[i + 1]);
+             return;                 /* the rest are the program's arguments */
+         }
+-        if (strcmp(o, "-cp") == 0 || strcmp(o, "-classpath") == 0 || strcmp(o, "--class-path") == 0) {
++        if ((strcmp(o, "-cp") == 0 || strcmp(o, "-classpath") == 0 || strcmp(o, "--class-path") == 0)
++            && i + 1 < argc) {
+             const char *v = argv[i + 1];
+             size_t cap = strlen(v) * 2 + 1024;
+             char *out = malloc(cap), *dup = strdup(v), *tok, *save = NULL;
+@@ -519,8 +553,14 @@ riscos_translate_args(int argc, char **argv)
+             i++;
+             continue;
+         }
+-        if (o[0] != '-')
+-            return;                 /* the main class: the program's arguments follow */
++        if (o[0] != '-') {
++            /* the main class, or in source-file mode the program's source
++               ("java Hello/java", a RISC OS name): the program's arguments follow */
++            size_t l = strlen(o);
++            if (l > 5 && (strcmp(o + l - 5, "/java") == 0 || strcmp(o + l - 5, ".java") == 0))
++                argv[i] = riscos_native_path(o) ? riscos_unix_path(o) : riscos_either_form(o, 1);
++            return;
++        }
+         /* options whose value is the next argument: skip the value, which
+            isn't the main class (java --add-exports M/P=ALL-UNNAMED -cp ...) */
+         {
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+index beeef38db..3ab34472d 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RToolkit.java
+@@ -263,7 +263,10 @@ static String taskName() {
+                 n = n.substring(0, sp);
+             }
+             if (n.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
+-                n = n.substring(Math.max(n.lastIndexOf('/'), n.lastIndexOf('.', n.length() - 5)) + 1, n.length() - 4);
++                // the JAR's leaf without ".jar": the launcher has made the
++                // path a Unix one, so dots in the leaf are part of the name
++                // ("showcase-24.09.0.jar" is "showcase-24.09.0", not "0")
++                n = n.substring(n.lastIndexOf('/') + 1, n.length() - 4);
+             } else {
+                 int dot = n.lastIndexOf('.');
+                 if (dot >= 0 && dot < n.length() - 1) {
+-- 
+2.43.0
+

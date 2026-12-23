@@ -3,6 +3,35 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 23 Dec 2026 — port build 54 (from Daniel Hanlon's report on riscos1.3)
+
+- **RiscJAR 0.15:** a JAR with a long name (Daniel's
+  `smart-client-showcase-24/09/0/jar`) stopped RiscJAR with "String too
+  long": the helper's command line, built as one BASIC string, passed 255
+  characters. It's written in pieces now, with the `<…$Dir>` variables.
+  The error also left the helper's `Run` file open, so every later drag
+  failed with "This file is already open"; the error handler now closes
+  any file RiscJAR had open.
+- **RISC OS or Unix names** for `-jar`, the class path and a source file
+  (patch 0065): a whole RISC OS name (a disc, `<Var>`, `$.`, `@.`, `^.`,
+  `&.`, `%.`, `\.`) is converted, as before; any other name is taken as
+  Unix unless there's no such file and there is one by its RISC OS reading,
+  so `java -jar showcase-24/09/0/jar` finds `showcase-24.09.0.jar`.
+- **`user.home`, `user.dir` and `java.io.tmpdir` are Unix-style** (0065).
+  UnixLib gives the home directory as a RISC OS path, and
+  `user.home + "/x"` made a name half of each form: the showcase's log
+  file, `%h/java%u.log`, couldn't be made.
+- **A JAR's task name keeps its dots** (0065): `showcase-24.09.0.jar` was
+  the task "0".
+- `java` and `javagl` are linked with **UnixLib 5.0.3.17-rc2**.
+- **Tested on the ARMX6 (MWC 1.18):** Daniel's JAR by its whole RISC OS
+  name and by the RISC OS leaf alone; `user.home` absolute and existing;
+  the showcase as the task "smart-client-showcase-24.09.0" with its log
+  file in `<Choices$Write>`; the core-0 and worker sets (Par 2.61×); two
+  Java fault-test programs at once, 8 of 8. Sof once ended with UnixLib's
+  "pthread_yield called with context switching disabled" (1 run in 9),
+  reported to UnixLib.
+
 ## 22 Dec 2026 — release 25.0.5-riscos1.3 (port build 53)
 
 - `java` and `javagl` are linked with **UnixLib 5.0.3.16** (libunixlib.a

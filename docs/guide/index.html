@@ -60,7 +60,7 @@ pre code { background:none; padding:0; }
 <h1>OpenJDK and RiscJAR User Guide</h1>
 <p>Running Java programs on RISC OS, and making them into RISC OS applications</p>
 <p>Start here if you've never used Java before. If you have, the Technical Stuff boxes and Chapter 19 are for you.</p>
-<span class="badge">OpenJDK 25.0.5, RISC OS port 53 &middot; RiscJAR 0.14</span>
+<span class="badge">OpenJDK 25.0.5, RISC OS port 54 &middot; RiscJAR 0.15</span>
 </div>
 </header>
 <main>
@@ -217,8 +217,13 @@ java Hello</code></pre>
 </table>
 <p>The <b>class path</b> (<code>-cp</code>) tells Java where to find a program's classes and JARs. Several are separated by a semicolon, <code>;</code> (not a colon, which RISC OS uses in disc names):</p>
 <pre><code>java -cp /ADFS::HardDisc4/$/MyJava;/ADFS::HardDisc4/$/Lib/extra.jar Main</code></pre>
-<p>For the class path and <code>-jar</code>, RISC OS names work too, and so do names with variables in, such as <code>&lt;MyApp$Dir&gt;.lib.app/jar</code>: Java converts them.</p>
+<p>For <code>-jar</code>, the class path and a program's source file (<code>java Hello.java</code>), RISC OS names work too:</p>
+<ul>
+<li>a whole RISC OS name (with a disc, <code>$.</code>, <code>@.</code>, <code>^.</code>, <code>&amp;.</code>, <code>%.</code> or <code>\.</code>), and names with variables in, such as <code>&lt;MyApp$Dir&gt;.lib.app/jar</code>, are always taken as RISC OS names;</li>
+<li>any other name is taken as a Unix one, unless there's no such file and there is one by its RISC OS reading. So in the directory that holds it, <code>java -jar showcase-24/09/0/jar</code> finds <code>showcase-24.09.0.jar</code>, and <code>java Hello/java</code> runs <code>Hello.java</code>.</li>
+</ul>
 <pre><code>java -jar ADFS::HardDisc4.$.MyJava.app/jar</code></pre>
+<p>Inside Java, every name is Unix-style. Java's own settings (the home directory, <code>user.home</code>, and the current one, <code>user.dir</code>) are given that way too, as <code>/ADFS::HardDisc4.$/!Boot/Choices</code>, so programs can make files under them.</p>
 <div class="box warn"><b class="label">WARNING</b>Java programs whose classes have <code>$</code> in their names (nested classes, such as <code>Main$1.class</code>) can't be run from loose class files, because <code>$</code> can't be in a RISC OS file name. Put such a program in a JAR (<code>jar --create --file app.jar --main-class Main *.class</code> on another computer, or run it from the JAR you were given).</div>
 
 <h4>Memory</h4>
