@@ -30,14 +30,17 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
   close icon did nothing and a desktop shut-down couldn't finish (Daniel's
   "couldn't get it to quit"). Tested on the ARMX6: close icon, "Exit
   JGoodies Showcase?", Yes, and it ends (return code 0).
-- `java` and `javagl` are linked with **UnixLib 5.0.3.17-rc2**.
+- `java` and `javagl` are linked with **UnixLib 5.0.3.17** (libunixlib.a
+  sha256 80e3cce2…; rc2 for the tests below, then the final).
 - **Tested on the ARMX6 (MWC 1.18):** Daniel's JAR by its whole RISC OS
   name and by the RISC OS leaf alone; `user.home` absolute and existing;
   the showcase as the task "smart-client-showcase-24.09.0" with its log
   file in `<Choices$Write>`; the core-0 and worker sets (Par 2.61×); two
   Java fault-test programs at once, 8 of 8. Sof once ended with UnixLib's
   "pthread_yield called with context switching disabled" (1 run in 9),
-  reported to UnixLib.
+  reported to UnixLib. With the 5.0.3.17 final, 3 Sof runs in 30 end with
+  UnixLib's "A signal handler waited for a lock that another thread holds"
+  (reported); the other sets all pass.
 
 ## 22 Dec 2026 — release 25.0.5-riscos1.3 (port build 53)
 
