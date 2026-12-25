@@ -1,0 +1,44 @@
+From 8cd4a9339f40a66e55e55debc6619f87e9da2e85 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 23:37:09 +0000
+Subject: [PATCH] RISC OS: HotSpot's event logs are off by default (the signal
+ handler takes their locks)
+
+---
+ src/hotspot/share/runtime/globals.hpp | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/src/hotspot/share/runtime/globals.hpp b/src/hotspot/share/runtime/globals.hpp
+index 4b32e370d..3d81720e7 100644
+--- a/src/hotspot/share/runtime/globals.hpp
++++ b/src/hotspot/share/runtime/globals.hpp
+@@ -152,6 +152,17 @@ const int ObjectAlignmentInBytes = 8;
+ 
+ #endif // _LP64
+ 
++// RISC OS: the event logs are off unless asked for. HotSpot writes to them
++// from its signal handler (a stack overflow, an implicit null check), and
++// each log takes a mutex that another thread may hold; UnixLib stops a
++// program whose signal handler waits for a lock. -XX:+UnlockDiagnosticVMOptions
++// -XX:+LogEvents turns them on again.
++#ifdef __riscos__
++#define LOG_EVENTS_DEFAULT false
++#else
++#define LOG_EVENTS_DEFAULT true
++#endif
++
+ #define RUNTIME_FLAGS(develop,                                              \
+                       develop_pd,                                           \
+                       product,                                              \
+@@ -453,7 +464,7 @@ const int ObjectAlignmentInBytes = 8;
+   product(bool, MaxFDLimit, true,                                           \
+           "Bump the number of file descriptors to maximum (Unix only)")     \
+                                                                             \
+-  product(bool, LogEvents, true, DIAGNOSTIC,                                \
++  product(bool, LogEvents, LOG_EVENTS_DEFAULT, DIAGNOSTIC,                  \
+           "Enable the various ring buffer event logs")                      \
+                                                                             \
+   product(int, LogEventsBufferEntries, 20, DIAGNOSTIC,                      \
+-- 
+2.43.0
+

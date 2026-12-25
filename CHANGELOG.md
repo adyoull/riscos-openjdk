@@ -3,6 +3,34 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 25 Dec 2026 — release 25.0.5-riscos1.4 (port build 55)
+
+- **A stack overflow or a null pointer no longer sometimes stops Java**
+  (patch 0067). HotSpot's signal handler writes to its event logs (a stack
+  overflow unprotects the guard pages and records the StackOverflowError;
+  an implicit null check records the exception), and each log takes a
+  lock. If another thread held it, the handler waited, and UnixLib 5.0.3.17
+  stops the program ("A signal handler waited for a lock that another
+  thread holds"): 3 Sof runs in 30. On RISC OS the event logs are now off
+  by default (they're only for crash reports);
+  `-XX:+UnlockDiagnosticVMOptions -XX:+LogEvents` turns them on. Leaving
+  out only the memory-protection entry wasn't enough (37 in 40). UnixLib's
+  team found the lock with us.
+- **RiscJAR 0.16:** 0.15 gave its helper the scratch directory as
+  `<Wimp$ScrapDir>.OpenJDK.RiscJAR`, unexpanded (an Obey file doesn't
+  expand variables in a program's arguments). Java could make a file there
+  but not rename one, so RiscJAR waited 90 seconds and found nothing. It
+  writes the names out in full now, still in pieces. Found by dragging
+  Daniel's JAR onto RiscJAR on the ARMX6: with 0.16 it finds the main
+  class, makes `!Smart`, and `!Smart` runs and quits through its "Exit?"
+  question.
+- Everything in build 54 below (RISC OS or Unix names, Unix-style
+  `user.home`, JGoodies' exit dialog), with UnixLib 5.0.3.17.
+- **Tested on the ARMX6 (MWC 1.18):** the core-0 set; Npe 10 more times;
+  Sof 50 runs in 50 with build 55 and no options (40 in 40 with build 54
+  and `-XX:-LogEvents`, which showed the cause); RiscJAR 0.16 with
+  Daniel's JAR, as above.
+
 ## 23 Dec 2026 — port build 54 (from Daniel Hanlon's report on riscos1.3)
 
 - **RiscJAR 0.15:** a JAR with a long name (Daniel's
