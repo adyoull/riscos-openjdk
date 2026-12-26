@@ -3,7 +3,9 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
-## 26 Dec 2026 — port build 56: UnixLib 5.0.3.19
+## 26 Dec 2026 — release 25.0.5-riscos1.4 (port build 56)
+
+Build 56 is build 55 below with UnixLib 5.0.3.19:
 
 - `bin/java` and `bin/javagl` relinked with UnixLib 5.0.3.19 (from
   5.0.3.17). Nothing else changed: the libraries, the class image and
@@ -19,7 +21,7 @@ patches in `patches/` (applied with `git am` on the tag). Newest first.
   cores the set and Sof 10 times pass (19 runs, Par 2.64x with 4 threads,
   no faulted threads); two programs at once, Npe and Sof, 12 of 12.
 
-## 25 Dec 2026 — release 25.0.5-riscos1.4 (port build 55)
+### Port build 55 (25 Dec 2026)
 
 - **A stack overflow or a null pointer no longer sometimes stops Java**
   (patch 0067). HotSpot's signal handler writes to its event logs (a stack
