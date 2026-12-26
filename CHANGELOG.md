@@ -3,6 +3,22 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 26 Dec 2026 — port build 56: UnixLib 5.0.3.19
+
+- `bin/java` and `bin/javagl` relinked with UnixLib 5.0.3.19 (from
+  5.0.3.17). Nothing else changed: the libraries, the class image and
+  RiscJAR are build 55's.
+- What 5.0.3.19 brings Java: `pthread_join` on core 0 no longer waits for
+  ever for a worker-core thread that ended without `pthread_exit` (P185);
+  `getenv` keeps each thread's last 8 values (P186); fixes for desktop
+  programs that repaired a fault (P183, P184). Java already turns on
+  UnixLib's worker default for `OpenJDK$MWC`, so the new core count rule
+  changes nothing for it.
+- Tested on the ARMX6 with MWC 1.24: on core 0 the test set, Npe 11 times
+  and Sof 41 times all pass (60 runs, nothing on stderr); on the worker
+  cores the set and Sof 10 times pass (19 runs, Par 2.64x with 4 threads,
+  no faulted threads); two programs at once, Npe and Sof, 12 of 12.
+
 ## 25 Dec 2026 — release 25.0.5-riscos1.4 (port build 55)
 
 - **A stack overflow or a null pointer no longer sometimes stops Java**
