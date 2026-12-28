@@ -3,7 +3,7 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
-## 28 Dec 2026 — port build 57 (not released yet)
+## 28 Dec 2026 — release 25.0.5-riscos1.5 (port build 57)
 
 Fixes from Chris's reports of Aladin (aladin.cds.unistra.fr/java/Aladin.jar)
 on RISC OS on Linux with MWC. Patches 0068 to 0070.
@@ -29,6 +29,11 @@ on RISC OS on Linux with MWC. Patches 0068 to 0070.
   completely on the Pi, on core 0 and on the workers.
 - Tested with Aladin 12.0 on the Pi 4: DSS2 colour of M31 and M51, typed
   commands with Return, 41,347 collections listed, a clean quit.
+- Checked for regressions on the Pi 4 (MWC 1.27): SwingDemo4 on core 0 and
+  with only `OpenJDK$MWC` (scrolling redraws), ImageJ (a new image, a
+  selection drawn on its canvas, menus), the WorldWind globe with javagl
+  (the GL canvas beside the Swing layer panel) and Logisim all draw and quit
+  cleanly.
 - Not ours: Sesame (Aladin's name lookup, "M31") at cds.unistra.fr now
   redirects to vizier.cfa.harvard.edu, which didn't answer from the Pi or
   from Chrome on a Mac (28 Dec), so object names fail with "Unknown
