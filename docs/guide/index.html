@@ -60,7 +60,7 @@ pre code { background:none; padding:0; }
 <h1>OpenJDK and RiscJAR User Guide</h1>
 <p>Running Java programs on RISC OS, and making them into RISC OS applications</p>
 <p>Start here if you've never used Java before. If you have, the Technical Stuff boxes and Chapter 19 are for you.</p>
-<span class="badge">OpenJDK 25.0.5, RISC OS port 56 &middot; RiscJAR 0.16</span>
+<span class="badge">OpenJDK 25.0.5, RISC OS port 57 &middot; RiscJAR 0.16</span>
 </div>
 </header>
 <main>
@@ -384,10 +384,10 @@ java Hello</code></pre>
 
 <h3 class="chapter" id="ch14"><span>14</span> More cores on a Raspberry Pi 4</h3>
 <p>RISC OS runs everything on one of the Pi 4's four cores. With the <b>MWC</b> module loaded, Java can put its threads on the other three:</p>
-<pre><code>Set OpenJDK$MWC 1
-Set UnixLib$MWCFaults 1</code></pre>
+<pre><code>Set OpenJDK$MWC 1</code></pre>
+<p>That's all: Java turns on what UnixLib needs on the other cores (<code>UnixLib$MWCFaults</code>) for itself while it starts.</p>
 <p>Programs that do several things at once then run faster: work split over four threads ran 2.6 times as fast in our tests. A program with only one busy thread runs at the same speed. Programs with windows take a moment longer to open their first window this way. Java details shows whether it's on.</p>
-<div class="box warn"><b class="label">WARNING</b>These are system variables: everything Java you start afterwards uses the other cores, until you <code>Unset</code> them. <code>UnixLib$MWCFaults</code> also affects other UnixLib programs that use MWC.</div>
+<div class="box warn"><b class="label">WARNING</b>This is a system variable: everything Java you start afterwards uses the other cores, until you <code>Unset</code> it.</div>
 
 <h3 class="chapter" id="ch15"><span>15</span> JNA: Java calling native libraries</h3>
 <p>Some Java programs use <b>JNA</b> to call functions in the computer's own libraries. JNA's native part is built into OpenJDK and works with JNA 5.0 and later, whichever version a program brings. On RISC OS, the C library's functions (from UnixLib) are found as <code>Native.load("c", ...)</code>.</p>

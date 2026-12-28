@@ -1,0 +1,90 @@
+From fce92ec76a869115b0c29c2122c6c0d9fbf2c3d1 Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 17:30:06 +0000
+Subject: [PATCH 68/70] RISC OS: OpenJDK$MWC alone is enough: java turns on
+ UnixLib$MWCFaults while it starts the main thread
+
+Without UnixLib$MWCFaults, UnixLib can't let a worker-core thread repair a fault, so HotSpot's implicit null checks stopped Java at start (Aladin on RISC OS on Linux). The launcher sets it, only if it isn't set, around the pthread_create that brings up MWC, and removes it again.
+---
+ src/java.base/unix/native/libjli/java_md.c | 57 ++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/src/java.base/unix/native/libjli/java_md.c b/src/java.base/unix/native/libjli/java_md.c
+index 3bae4e6f1..0905f4e1b 100644
+--- a/src/java.base/unix/native/libjli/java_md.c
++++ b/src/java.base/unix/native/libjli/java_md.c
+@@ -1744,6 +1744,56 @@ static size_t adjustStackSize(size_t stack_size) {
+ /*
+  * Block current thread and continue execution in a new thread.
+  */
++#ifdef __riscos__
++/* Java on the worker cores needs UnixLib's resumable worker faults: implicit
++   null checks, stack banging and the safepoint poll fault and carry on.
++   UnixLib turns them on at a program's first worker thread, and only when
++   UnixLib$MWCFaults is 1. With OpenJDK$MWC on and that variable not set,
++   it's set just for the moment the Java main thread (the first worker
++   thread) is made, then removed again, so other programs aren't changed.
++   A value the user has set, even 0, is left alone. */
++#define RO_OS_ReadVarVal 0x23
++#define RO_OS_SetVarVal  0x24
++static const char riscos_mwcfaults_var[] = "UnixLib$MWCFaults";
++
++static int
++riscos_mwcfaults_begin(void)
++{
++    char buf[32];
++    _kernel_swi_regs r;
++    if (!riscos_java_mwc)
++        return 0;
++    r.r[0] = (int) riscos_mwcfaults_var;
++    r.r[1] = (int) buf;
++    r.r[2] = -1;                /* only asks whether it exists */
++    r.r[3] = 0;
++    r.r[4] = 0;
++    _kernel_swi(RO_OS_ReadVarVal, &r, &r);
++    if (r.r[2] != 0)
++        return 0;               /* set already */
++    r.r[0] = (int) riscos_mwcfaults_var;
++    r.r[1] = (int) "1";
++    r.r[2] = 1;
++    r.r[3] = 0;
++    r.r[4] = 4;                 /* literal string */
++    return _kernel_swi(RO_OS_SetVarVal, &r, &r) == NULL;
++}
++
++static void
++riscos_mwcfaults_end(int was_set_here)
++{
++    _kernel_swi_regs r;
++    if (!was_set_here)
++        return;
++    r.r[0] = (int) riscos_mwcfaults_var;
++    r.r[1] = 0;
++    r.r[2] = -1;                /* delete */
++    r.r[3] = 0;
++    r.r[4] = 0;
++    _kernel_swi(RO_OS_SetVarVal, &r, &r);
++}
++#endif
++
+ int
+ CallJavaMainInNewThread(jlong stack_size, void* args) {
+     int rslt;
+@@ -1768,7 +1818,14 @@ CallJavaMainInNewThread(jlong stack_size, void* args) {
+     }
+     pthread_attr_setguardsize(&attr, 0); // no pthread guard page on java threads
+ 
++#ifdef __riscos__
++    int ro_faults = riscos_mwcfaults_begin();
++    int ro_made = pthread_create(&tid, &attr, ThreadJavaMain, args);
++    riscos_mwcfaults_end(ro_faults);
++    if (ro_made == 0) {
++#else
+     if (pthread_create(&tid, &attr, ThreadJavaMain, args) == 0) {
++#endif
+         void* tmp;
+         pthread_join(tid, &tmp);
+         rslt = (int)(intptr_t)tmp;
+-- 
+2.43.0
+

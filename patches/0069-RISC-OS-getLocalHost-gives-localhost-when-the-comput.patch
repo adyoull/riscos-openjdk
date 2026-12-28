@@ -1,0 +1,69 @@
+From 92d084e6cfa8b2d17a78aee08134f6c4f868aa7a Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 17:30:07 +0000
+Subject: [PATCH 69/70] RISC OS: getLocalHost gives localhost when the
+ computer's own name can't be looked up
+
+The machine's name is often in neither InetDBase:Hosts nor the DNS, so InetAddress.getLocalHost threw UnknownHostException (Aladin's SAMP hub, CorsHttpServer).
+---
+ .../unix/native/libnet/Inet4AddressImpl.c        | 16 ++++++++++++++++
+ .../unix/native/libnet/Inet6AddressImpl.c        | 16 ++++++++++++++++
+ 2 files changed, 32 insertions(+)
+
+diff --git a/src/java.base/unix/native/libnet/Inet4AddressImpl.c b/src/java.base/unix/native/libnet/Inet4AddressImpl.c
+index fff524e03..0ac518592 100644
+--- a/src/java.base/unix/native/libnet/Inet4AddressImpl.c
++++ b/src/java.base/unix/native/libnet/Inet4AddressImpl.c
+@@ -69,6 +69,22 @@ Java_java_net_Inet4AddressImpl_getLocalHostName(JNIEnv *env, jobject this) {
+         // make sure string is null-terminated
+         hostname[NI_MAXHOST] = '\0';
+     }
++#ifdef __riscos__
++    /* RISC OS: the computer's own name often isn't in InetDBase:Hosts or
++       the DNS, and then InetAddress.getLocalHost() throws (Aladin's SAMP
++       hub stops). Treat it as unset: "localhost", which Java answers with
++       the loopback address. */
++    {
++        struct addrinfo hints, *res = NULL;
++        memset(&hints, 0, sizeof(hints));
++        hints.ai_family = AF_INET;
++        if (hostname[0] == '\0' || getaddrinfo(hostname, NULL, &hints, &res) != 0) {
++            strcpy(hostname, "localhost");
++        } else {
++            freeaddrinfo(res);
++        }
++    }
++#endif
+     return (*env)->NewStringUTF(env, hostname);
+ }
+ 
+diff --git a/src/java.base/unix/native/libnet/Inet6AddressImpl.c b/src/java.base/unix/native/libnet/Inet6AddressImpl.c
+index 833543569..a9bfac81c 100644
+--- a/src/java.base/unix/native/libnet/Inet6AddressImpl.c
++++ b/src/java.base/unix/native/libnet/Inet6AddressImpl.c
+@@ -70,6 +70,22 @@ Java_java_net_Inet6AddressImpl_getLocalHostName(JNIEnv *env, jobject this) {
+         // make sure string is null-terminated
+         hostname[NI_MAXHOST] = '\0';
+     }
++#ifdef __riscos__
++    /* RISC OS: the computer's own name often isn't in InetDBase:Hosts or
++       the DNS, and then InetAddress.getLocalHost() throws (Aladin's SAMP
++       hub stops). Treat it as unset: "localhost", which Java answers with
++       the loopback address. */
++    {
++        struct addrinfo hints, *res = NULL;
++        memset(&hints, 0, sizeof(hints));
++        hints.ai_family = AF_INET;
++        if (hostname[0] == '\0' || getaddrinfo(hostname, NULL, &hints, &res) != 0) {
++            strcpy(hostname, "localhost");
++        } else {
++            freeaddrinfo(res);
++        }
++    }
++#endif
+     return (*env)->NewStringUTF(env, hostname);
+ }
+ 
+-- 
+2.43.0
+

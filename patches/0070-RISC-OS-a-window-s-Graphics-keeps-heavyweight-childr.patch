@@ -1,0 +1,74 @@
+From 5ef2a0e0a6daae37e6e3ac50e33a70bb33187eae Mon Sep 17 00:00:00 2001
+From: Andrew Youll <adyoull@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 17:30:08 +0000
+Subject: [PATCH 70/70] RISC OS: a window's Graphics keeps heavyweight children
+ out even after setClip
+
+Swing's RepaintManager paints a heavyweight root with g.setClip(rect), which replaced the clip that keeps child windows (an applet inside a JFrame) out, so the frame's opaque content pane painted over them (Aladin's sky view, toolbar and panels). getGraphics now uses SunGraphics2D.constrain, which setClip can't widen.
+---
+ .../classes/sun/awt/riscos/RComponentPeer.java | 18 ++++++++++++++++--
+ .../classes/sun/awt/riscos/RWindowPeer.java    | 12 +++++++-----
+ 2 files changed, 23 insertions(+), 7 deletions(-)
+
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RComponentPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RComponentPeer.java
+index 4f009bb41..4f190d61c 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RComponentPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RComponentPeer.java
+@@ -341,8 +341,7 @@ public ColorModel getColorModel() {
+     public Graphics getGraphics() {
+         Graphics2D g = (Graphics2D) window.rawGraphics();
+         Point p = inWindow();
+-        g.translate(p.x, p.y);
+-        g.setClip(baseClip());
++        constrainTo(g, p.x, p.y, target.getWidth(), target.getHeight(), baseClip());
+         Color fg = target.getForeground();
+         g.setColor(fg != null ? fg : Color.BLACK);
+         Color bg = target.getBackground();
+@@ -354,6 +353,21 @@ public Graphics getGraphics() {
+         return g;
+     }
+ 
++    /**
++     * Moves g's origin to (x, y) and confines it to w x h there, less what
++     * isn't in area (its coordinates; null: all of it). Unlike a clip, a
++     * later setClip() can't widen this, as with a native child window,
++     * which nothing outside can draw on.
++     */
++    static void constrainTo(Graphics2D g, int x, int y, int w, int h, Shape area) {
++        if (g instanceof sun.java2d.SunGraphics2D sg) {
++            sg.constrain(x, y, w, h, area == null ? null : Region.getInstance(area, null));
++        } else {
++            g.translate(x, y);
++            g.setClip(area != null ? area : new Rectangle(0, 0, w, h));
++        }
++    }
++
+     /** RepaintArea sets a rectangle clip: put back what the component may not draw on. */
+     void reclip(Graphics g) {
+         ((Graphics2D) g).clip(baseClip());
+diff --git a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+index 80bcad900..bbecbc418 100644
+--- a/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
++++ b/src/java.desktop/unix/classes/sun/awt/riscos/RWindowPeer.java
+@@ -475,11 +475,13 @@ public Graphics getGraphics() {
+             g = backing.createGraphics();
+         }
+         if (heavyChildren > 0) {
+-            // as with native child windows: the window can't draw over them
+-            java.awt.Shape clip = RComponentPeer.clipWithoutHeavyChildren(target, w, h);
+-            if (clip != null) {
+-                g.setClip(clip);
+-            }
++            // as with native child windows: the window can't draw over them.
++            // A constraint, not a clip: Swing's RepaintManager calls setClip()
++            // on a top-level's Graphics, and a plain clip would let it paint
++            // the window's own background over a heavyweight component inside
++            // (Aladin's applet: the whole window but a few parts came out blank).
++            RComponentPeer.constrainTo(g, 0, 0, w, h,
++                RComponentPeer.clipWithoutHeavyChildren(target, w, h));
+         }
+         g.setColor(target.getForeground() != null ? target.getForeground() : Color.BLACK);
+         g.setBackground(background);
+-- 
+2.43.0
+

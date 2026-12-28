@@ -3,6 +3,37 @@
 OpenJDK 25 for RISC OS (jdk25u, tag `jdk-25.0.5-ga`). The JDK changes are the
 patches in `patches/` (applied with `git am` on the tag). Newest first.
 
+## 28 Dec 2026 — port build 57 (not released yet)
+
+Fixes from Chris's reports of Aladin (aladin.cds.unistra.fr/java/Aladin.jar)
+on RISC OS on Linux with MWC. Patches 0068 to 0070.
+
+- **`OpenJDK$MWC` is enough by itself** (patch 0068). Without
+  `UnixLib$MWCFaults`, UnixLib can't let a worker-core thread repair a
+  fault, so HotSpot's first implicit null check on a worker stopped Java at
+  start. The launcher now sets `UnixLib$MWCFaults` around the
+  `pthread_create` that brings MWC up (UnixLib reads it only then), and
+  only if it isn't set already, then removes it again. Tested on the Pi 4
+  (MWC 1.27): Aladin with only `OpenJDK$MWC` ran with 21 threads on the
+  workers and quit cleanly; `UnixLib$MWCFaults` was unset before and after.
+- **`InetAddress.getLocalHost` gives `localhost`** when the computer's own
+  name is in neither `InetDBase:Hosts` nor the DNS (patch 0069), as it
+  often isn't on RISC OS. Aladin's SAMP hub threw UnknownHostException at
+  start.
+- **Heavyweight children are no longer painted over** (patch 0070).
+  Swing's RepaintManager paints a frame with `g.setClip(rect)`, which
+  replaced the clip that keeps child windows out, so a JFrame's content
+  pane painted over the JApplet inside it (Aladin's sky view, toolbar and
+  panels were grey or half drawn). The toolkit now uses
+  `SunGraphics2D.constrain`, which `setClip` can't widen. Aladin draws
+  completely on the Pi, on core 0 and on the workers.
+- Tested with Aladin 12.0 on the Pi 4: DSS2 colour of M31 and M51, typed
+  commands with Return, 41,347 collections listed, a clean quit.
+- Not ours: Sesame (Aladin's name lookup, "M31") at cds.unistra.fr now
+  redirects to vizier.cfa.harvard.edu, which didn't answer from the Pi or
+  from Chrome on a Mac (28 Dec), so object names fail with "Unknown
+  astronomical object ... or network access failed". Coordinates work.
+
 ## 26 Dec 2026 — release 25.0.5-riscos1.4 (port build 56)
 
 Build 56 is build 55 below with UnixLib 5.0.3.19:

@@ -183,7 +183,8 @@ cores.
   check is an explicit `cmp`/trapping load (`riscos_null_trap`).
 - Safepoint polls in C1 code test the polling word instead of faulting.
 - `OpenJDK$MWC` (not `UnixLib$MWC`) decides whether Java's threads go to the
-  workers; `UnixLib$MWCFaults 1` is needed for faults on a worker to resume.
+  workers. Java turns on UnixLib's worker faults (`UnixLib$MWCFaults`) itself
+  while it starts, so faults on a worker resume without setting it (build 57).
 - vfork, fork and exec only work on core 0; ProcessBuilder's vfork runs on a
   core-0 helper thread. A vfork child runs to completion before the parent
   goes on.
