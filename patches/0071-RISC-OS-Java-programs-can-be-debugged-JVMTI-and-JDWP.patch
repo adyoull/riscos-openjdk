@@ -1,0 +1,89 @@
+From a48bde5853daa5263e5d57fd157016c10198168e Mon Sep 17 00:00:00 2001
+From: David Sharp <22786950+davidpsharp@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 20:14:45 +0000
+Subject: [PATCH] RISC OS: Java programs can be debugged (JVMTI and JDWP)
+
+With the jvmti and services features on, HotSpot loads libjdwp. Two things
+then need changing for RISC OS:
+- attachListener_posix.cpp: UnixLib has no SO_PEERCRED or struct ucred, so
+  the check of the peer's user and group is left out.
+- libdt_socket: a blocking accept, recv or send waits inside the Internet
+  module, and every thread stops with it. So wait in UnixLib's poll first,
+  100 ms at a time, as libnet does.
+---
+ src/hotspot/os/posix/attachListener_posix.cpp |  2 +-
+ .../unix/native/libdt_socket/socket_md.c      | 20 +++++++++++++++++++
+ 2 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/src/hotspot/os/posix/attachListener_posix.cpp b/src/hotspot/os/posix/attachListener_posix.cpp
+index a4bc49c6b..864e4e8db 100644
+--- a/src/hotspot/os/posix/attachListener_posix.cpp
++++ b/src/hotspot/os/posix/attachListener_posix.cpp
+@@ -266,7 +266,7 @@ PosixAttachOperation* PosixAttachListener::dequeue() {
+     }
+ 
+     // get the credentials of the peer and check the effective uid/guid
+-#ifdef LINUX
++#if defined(LINUX) && !defined(__riscos__)
+     struct ucred cred_info;
+     socklen_t optlen = sizeof(cred_info);
+     if (::getsockopt(s, SOL_SOCKET, SO_PEERCRED, (void *)&cred_info, &optlen) ==
+diff --git a/src/jdk.jdwp.agent/unix/native/libdt_socket/socket_md.c b/src/jdk.jdwp.agent/unix/native/libdt_socket/socket_md.c
+index 9f93f642c..538cf89e9 100644
+--- a/src/jdk.jdwp.agent/unix/native/libdt_socket/socket_md.c
++++ b/src/jdk.jdwp.agent/unix/native/libdt_socket/socket_md.c
+@@ -75,10 +75,27 @@ dbgsysFinishConnect(int fd, int timeout) {
+     return rv;
+ }
+ 
++/* RISC OS: a blocking call waits inside the Internet module, and the whole
++   program (every thread) stops with it. So wait here first, in UnixLib's
++   poll, a little at a time, as libnet does. */
++#ifdef __riscos__
++static void ro_wait(int fd, short what) {
++    struct pollfd p;
++    int rv;
++    do {
++        p.fd = fd; p.events = what; p.revents = 0;
++        rv = poll(&p, 1, 100);
++    } while (rv == 0 || (rv < 0 && errno == EINTR));
++}
++#else
++#define ro_wait(fd, what)
++#endif
++
+ int
+ dbgsysAccept(int fd, struct sockaddr *name, socklen_t *namelen) {
+     int rv;
+     for (;;) {
++        ro_wait(fd, POLLIN);
+         rv = accept(fd, name, namelen);
+         if (rv >= 0) {
+             return rv;
+@@ -94,6 +111,7 @@ dbgsysRecvFrom(int fd, char *buf, size_t nBytes,
+                   int flags, struct sockaddr *from, socklen_t *fromlen) {
+     int rv;
+     do {
++        ro_wait(fd, POLLIN);
+         rv = recvfrom(fd, buf, nBytes, flags, from, fromlen);
+     } while (rv == -1 && errno == EINTR);
+ 
+@@ -115,6 +133,7 @@ int
+ dbgsysRecv(int fd, char *buf, size_t nBytes, int flags) {
+     int rv;
+     do {
++        ro_wait(fd, POLLIN);
+         rv = recv(fd, buf, nBytes, flags);
+     } while (rv == -1 && errno == EINTR);
+ 
+@@ -125,6 +144,7 @@ int
+ dbgsysSend(int fd, char *buf, size_t nBytes, int flags) {
+     int rv;
+     do {
++        ro_wait(fd, POLLOUT);
+         rv = send(fd, buf, nBytes, flags);
+     } while (rv == -1 && errno == EINTR);
+ 
+-- 
+2.43.0
+
